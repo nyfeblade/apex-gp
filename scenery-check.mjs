@@ -22,6 +22,30 @@ if (!process.argv[2]) {
   const scene = new T.Scene()
   const world = environment(scene, textures)
   scene.updateMatrixWorld(true)
+  // Each card maps one complete spectator. Check all widths and heights
+  // including the inside and outside of bends, where bay lengths differ.
+  const crowd = scene.getObjectByName('Grandstand spectators')
+  const { position, uv, spectator, fabric } = crowd.geometry.attributes
+  for (const attr of [uv, spectator, fabric])
+    assert.equal(attr.count, position.count)
+  const poses = new Set()
+  const corner = (i) => V().fromBufferAttribute(position, i)
+  for (let i = 0; i < position.count; i += 4) {
+    const width = corner(i).distanceTo(corner(i + 1))
+    const height = corner(i).distanceTo(corner(i + 3))
+    assert(width > 0.38 && width < 0.84, 'Seating width ' + width)
+    assert(height > 0.95 && height < 1.25, 'Seated torso height ' + height)
+    assert.equal(spectator.getY(i), 0)
+    assert.equal(spectator.getY(i + 3), 1)
+    assert.equal(spectator.getZ(i), spectator.getZ(i + 3))
+    assert(spectator.getW(i) > 0)
+    const left = Math.min(uv.getX(i), uv.getX(i + 1))
+    const right = Math.max(uv.getX(i), uv.getX(i + 1))
+    assert(left >= 0 && right <= 1 && right - left < 0.13)
+    assert(uv.getY(i) > 0 && uv.getY(i + 3) < 1 && uv.getY(i + 3) > uv.getY(i))
+    poses.add(left + '_' + uv.getY(i))
+  }
+  assert.equal(poses.size, 30)
   // The wheel rotates, but every suspended cabin must remain level
   // and follow the rim in both forward playback and backward seeks.
   const cabins = scene.getObjectByName('Observation wheel cabins')

@@ -229,7 +229,13 @@ const profile = [
   [201, -78, 255, 51, 51, 0.035, 950],
   [206, -85, 272, 52, 53, 0.03, 968],
   [210, -95, 300, 54, 54, 0.015, 986],
-  [212, -110, 330, 54, 56, 0, 1024],
+  [212, -110, 319, 54, 55, 0, 995],
+  [212, -110, 334, 55, 55, 0, 997],
+  [212, -110, 354, 55, 54, 0, 999],
+  [212, -110, 376, 56, 56, 0, 1003],
+  [212, -110, 411, 57, 58, 0, 1009],
+  [212, -110, 452, 58, 59, 0, 1015],
+  [212, -110, 497, 59, 60, 0, 1024],
 ]
 function forearm(mount, s, mat) {
   const geometry = new T.BufferGeometry()
@@ -280,32 +286,83 @@ function forearm(mount, s, mat) {
   const axial = V(),
     across = V(),
     up = V()
+  const rotation = new T.Quaternion(),
+    forward = V(0, 0, 1)
   let last = 3.14
   return (angle) => {
     if (Math.abs(angle - last) < 0.00024) return
     last = angle
-    // The wrist follows the wheel. The elbow opens away from the ribcage
-    // at full lock instead of trying to follow the knuckles into the dash.
+    // Grip, shoulder and elbow in the yoke mount's millimetre coordinates.
+    // Seed the elbow from the two nominal link lengths. At lock the
+    // raised elbow swings outward, the other folds down beside the seat.
     const sine = Math.sin(angle),
-      cosine = Math.cos(angle),
-      lock = Math.abs(angle)
+      cosine = Math.cos(angle)
+    const lift = Math.max(0, s * sine)
+    const over = 1 - cosine
+    const shoulder = V(s * (145 - 9 * lift), -156 - 95 * lift, 445 - 63 * lift)
+    const wrist = V(
+      s * 158 * cosine + 8 * sine,
+      s * 158 * sine - 8 * cosine,
+      68,
+    )
+    const reach = shoulder.clone().sub(wrist)
+    const len = reach.length()
+    reach.normalize()
+    const pole = V(
+      s * (-0.045 + 0.26 * lift + 0.68 * over * over * lift + 0.12 * over),
+      -1,
+      -0.3,
+    )
+    pole.addScaledVector(reach, -pole.dot(reach)).normalize()
+    const along = (len * len + 285 * 285 - 294 * 294) / (2 * len)
+    const elbow = wrist
+      .clone()
+      .addScaledVector(reach, along)
+      .addScaledVector(pole, Math.sqrt(Math.max(0, 285 * 285 - along * along)))
+    // The upper arm tucks against the side bolster as the hand crosses.
+    const tuck = T.MathUtils.smoothstep(lift, 0.22, 0.96)
+    elbow.y = Math.min(elbow.y, -158)
+    elbow.z = Math.min(elbow.z, 272 - 116 * tuck)
+    elbow.x = s * Math.min(155, Math.abs(elbow.x) + tuck * over * 24)
+    const armAxis = elbow.clone().sub(wrist).normalize()
+    const upper = shoulder.clone().sub(elbow).normalize()
+    const palmAxis = V(
+      -s * 0.16 * cosine + 0.15 * sine,
+      -s * 0.16 * sine - 0.15 * cosine,
+      1,
+    ).normalize()
+    // Curves blend each joint tangent into the straight section
+    // of the forearm. Cloth ring spacing now follows the anatomy at lock.
+    const entry = mid[8]
     for (let j = 0; j < profile.length; j++) {
       const [x, y, z] = profile[j]
-      const f = T.MathUtils.smoothstep(z, 52, 237)
-      const blend = 1 - (1 - f) ** 1.5
-      const tx = s * x * cosine - y * sine,
-        ty = s * x * sine + y * cosine
-      const elbow = s * (x - 19 * lock - 11)
-      mid[j].set(
-        tx + (elbow - tx) * blend,
-        ty + (-Math.max(0, z - 28) * 0.89 - ty) * blend,
-        z + blend * (-32 * lock - 19 * s * sine),
-      )
+      const p = mid[j]
+      if (z <= 32) {
+        p.set(s * x * cosine - y * sine, s * x * sine + y * cosine, z)
+      } else if (z < 112) {
+        const t = (z - 32) / 80
+        const h = t * t * (3 - 2 * t)
+        const start = (1 - t) * (1 - t) * t * 80
+        const end = (t - 1) * t * t * 80
+        p.copy(entry)
+          .multiplyScalar(1 - h)
+          .addScaledVector(palmAxis, start)
+        p.addScaledVector(wrist, h).addScaledVector(armAxis, 44 * h + end)
+      } else if (z < 268) {
+        p.copy(wrist).addScaledVector(
+          armAxis,
+          44 + ((z - 112) * (elbow.distanceTo(wrist) - 94)) / 156,
+        )
+      } else {
+        const t = Math.min(1, (z - 268) / 100)
+        p.copy(elbow).addScaledVector(armAxis, -50 * (1 - t) ** 2)
+        p.addScaledVector(upper, 50 * t * t + Math.max(0, z - 368))
+      }
     }
     for (let j = 0; j < profile.length; j++) {
       const m = mid[j],
         z = profile[j][2]
-      const twist = angle * (1 - T.MathUtils.smoothstep(z, 59, 261))
+      const twist = angle * (1 - T.MathUtils.smoothstep(z, 55, 311))
       axial
         .subVectors(
           mid[Math.min(profile.length - 1, j + 1)],
@@ -313,9 +370,12 @@ function forearm(mount, s, mat) {
         )
         .normalize()
       axial
-        .lerp(up.set(0, 0, 1), 1 - T.MathUtils.smoothstep(z, 35, 113))
+        .lerp(up.set(0, 0, 1), 1 - T.MathUtils.smoothstep(z, 29, 77))
         .normalize()
+      // Rotate the grip frame onto the tangent by the shortest arc. A
+      // projected horizontal axis would collapse as a wrist approached 90°.
       across.set(Math.cos(twist), Math.sin(twist), 0)
+      across.applyQuaternion(rotation.setFromUnitVectors(forward, axial))
       up.crossVectors(axial, across).normalize()
       across.crossVectors(up, axial)
       for (let i = 0; i <= N; i++) {
@@ -330,25 +390,49 @@ function forearm(mount, s, mat) {
     }
     p.needsUpdate = true
     geometry.computeVertexNormals()
+    const normals = geometry.attributes.normal
+    for (let i = 0; i < p.count; i += N + 1) {
+      axial
+        .fromBufferAttribute(normals, i)
+        .add(across.fromBufferAttribute(normals, i + N))
+        .normalize()
+      normals.setXYZ(i, axial.x, axial.y, axial.z)
+      normals.setXYZ(i + N, axial.x, axial.y, axial.z)
+    }
   }
 }
 
 // Finger centres trace the grip all the way around to the rear paddles.
-function digit(points, s) {
+function digit(points, s, thumb = false) {
   const center = new T.CatmullRomCurve3(
     points.map(([x, y, z]) => V(s * x, y, z)),
   )
-  const n = 16,
+  const n = thumb ? 32 : 16,
     k = 24,
     geo = new T.TubeGeometry(center, n, 1, k, false)
   const p = geo.attributes.position
   for (let i = 0; i <= n; i++) {
     const o = center.getPointAt(i / n)
-    const a = (i / n) * (points.length - 1),
+    const a =
+        (thumb ? center.getUtoTmapping(i / n) : i / n) * (points.length - 1),
       j = Math.min(points.length - 2, Math.floor(a))
     const r = T.MathUtils.lerp(points[j][3], points[j + 1][3], a - j)
+    // Keep both mirrored thumb seams on the back of the digit. The
+    // dorsal face follows the knuckle around the rim into the thumb rest.
+    const axis = center.getTangentAt(i / n)
+    const dorsal = V(0, 1, 0).cross(axis).normalize().multiplyScalar(s)
+    const side = axis.clone().cross(dorsal)
     for (let q = 0; q <= k; q++) {
       const index = i * (k + 1) + q
+      if (thumb) {
+        const theta = TAU * (q / k - 0.5)
+        const v = o
+          .clone()
+          .addScaledVector(dorsal, 0.94 * r * Math.cos(theta))
+          .addScaledVector(side, -r * Math.sin(theta))
+        p.setXYZ(index, v.x, v.y, v.z)
+        continue
+      }
       const v = V()
         .fromBufferAttribute(p, index)
         .sub(o)
@@ -407,15 +491,24 @@ export function driversArms(mount, pivot, badges, getTeam) {
           c.fillRect(x, y, 2, 2)
         }
       }
+      // Surface-locked piping and a rubberised grip panel. A separate
+      // raised strip can float clear of the knuckle when seen edge-on.
+      for (const sign of [-1, 1]) {
+        const edge = 64 + sign * 21
+        c.fillStyle = '#141821'
+        c.fillRect(0, edge, w, sign * 44)
+        c.fillStyle = '#999ea6'
+        c.fillRect(0, edge, w, sign * 2)
+        c.fillStyle = '#c9cdd4'
+        for (let x = 4; x < 241; x += 10)
+          c.fillRect(x, edge - sign * 4, 6, sign * 1.5)
+      }
     }),
   })
-  const stitch = new T.MeshStandardMaterial({ roughness: 0.74 })
   const dark = new T.MeshStandardMaterial({ color: 0x0b0d13, roughness: 0.7 })
   const paddles = []
   const fingers = [],
-    seams = [],
     panels = [],
-    contacts = [],
     arm = []
   for (let s of [-1, 1]) {
     arm.push(forearm(mount, s, cloth))
@@ -444,70 +537,28 @@ export function driversArms(mount, pivot, badges, getTeam) {
     }
     paddles.push({ s, hand })
     mesh(hand, new RoundedBoxGeometry(40, 40, 7, 2, 3), dark, V(-s * 26, 7, -9))
-    // Separate heel and distal phalanx resting on the inner ridge.
+    // The heel is nested in the palm, then the thumb bends inward and
+    // relaxes onto the inner lip beside the wheel controls.
     panels.push(
       digit(
         [
-          [163, -13, 47, 12],
-          [151, -4, 53, 19],
-          [139, 10, 54, 18],
-          [128, 18, 49, 15],
-          [122, 22, 41, 14],
-          [119, 25, 33, 13],
-          [118, 28, 27, 10],
-          [118, 28, 21, 0.5],
+          [161, -11, 42, 12],
+          [147, 0, 53, 20],
+          [135, 12, 53, 18],
+          [124, 21, 47, 15],
+          [117, 26, 39, 13],
+          [114, 28, 32, 12],
+          [114, 28, 26, 9],
+          [114, 28, 22, 0.3],
         ],
         s,
+        true,
       ),
     )
-    contacts.push(
-      digit(
-        [
-          [152, -2, 50, 8],
-          [137, 3, 50, 15],
-          [127, 10, 49, 13],
-          [119, 18, 43, 11],
-          [115, 20, 35, 9],
-          [116, 25, 26, 4],
-          [117, 26, 24, 0.2],
-        ],
-        s,
-      ),
-    )
-    seams.push(
-      digit(
-        [
-          [149, -1, 71, 0.4],
-          [139, 10, 72.4, 1.2],
-          [129, 18, 64.3, 1.3],
-          [119, 22, 54.4, 1.28],
-          [113, 24, 48.5, 1.14],
-          [109, 27, 40.5, 1.05],
-          [106, 29, 33, 0.15],
-        ],
-        s,
-      ),
-    )
-    for (let j = 0; j < 3; j++) {
-      const x = 148 + j * 6
-      seams.push(
-        digit(
-          [
-            [x + 1, 29, 40, 0.3],
-            [x, 39, 28, 0.87],
-            [x, 42, 21, 0.82],
-            [x + 1, 43, 16, 0.3],
-          ],
-          s,
-        ),
-      )
-    }
   }
   for (const [parts, mat] of [
     [fingers, trim],
     [panels, thumb],
-    [seams, stitch],
-    [contacts, dark],
   ])
     mesh(pivot, mergeGeometries(parts), mat).receiveShadow = true
   let team = -1,
@@ -518,7 +569,6 @@ export function driversArms(mount, pivot, badges, getTeam) {
       team = getTeam()
       cloth.map?.dispose()
       cloth.map = gloveTexture(team, badges)
-      stitch.color.set(team === 3 ? '#39e3cb' : '#d6d6dc')
     }
     for (const update of arm) update(pivot.rotation.z)
     if (!dt || !p) pulse = 0

@@ -9,8 +9,11 @@ export function rigLights(scene, quality = 2) {
   const key = new T.DirectionalLight(0xffe6d0, 2.3)
   const rim = new T.DirectionalLight(0xffd7ad, 2.8)
   const fill = new T.DirectionalLight(0xb2d4ff, 0.62)
-  const practical = new T.PointLight(0xff2120, 1.1, 4.3)
-  scene.add(key, key.target, fill, rim, ambient, practical)
+  // The red service lamp is shielded above the bench. Keep its pool
+  // of light on the equipment and away from faces and the upper set.
+  const practical = new T.SpotLight(0xff4330, 1.1, 4.3, 1.18, 0.78)
+  practical.target.position.set(-0.13, 0, -0.67)
+  scene.add(key, key.target, fill, rim, ambient, practical, practical.target)
   key.position.set(-3.63, 4.45, 3.61)
   key.target.position.set(0, 1.01, 0.52)
   key.castShadow = quality > 0

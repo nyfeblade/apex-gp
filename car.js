@@ -10,6 +10,72 @@ import { panels } from './collisions.js'
 import { instruments } from './cockpit.js'
 import { artwork as teamArt } from './custom.js'
 export { colors, names }
+// OpenWeld stores each half of the hoop as a separate tube beginning
+// at the centre pillar. Rebuild a continuous rail through the baked
+// sections so grazing light can travel across the driver's sight line.
+function sweptHalo(source, coarse) {
+  const { position: p, normal: n, color: c } = source.attributes
+  const around = coarse ? 4 : 12
+  const rings = p.count / (2 * (around + 1))
+  if (!Number.isInteger(rings) || rings < 5) return null
+  const path = []
+  const v = V()
+  for (let i = 1 - rings; i < rings; i++) {
+    const first = (Math.abs(i) + (i > 0 ? rings : 0)) * (around + 1)
+    const center = V()
+    for (let j = 0; j < around; j++)
+      center.add(v.fromBufferAttribute(p, first + j))
+    center.multiplyScalar(1 / around)
+    if (!i && Math.abs(center.x) > 0.001) return null
+    path.push(center)
+  }
+  // A continuous tangent at the pillar, fading back to the measured
+  // profile before the first bend in each rail.
+  const peak = path[rings - 1]
+  peak.x = 0
+  for (const center of path) {
+    const w = 1 - T.MathUtils.smoothstep(Math.abs(center.x), 0.051, 0.144)
+    center.z = T.MathUtils.lerp(center.z, peak.z + 2.42 * center.x ** 2, w)
+    center.y = T.MathUtils.lerp(center.y, peak.y + 0.74 * center.x ** 2, w)
+  }
+  const steps = 2 * (rings - 1),
+    sides = coarse ? 6 : 20
+  const g = new T.TubeGeometry(
+    new T.CatmullRomCurve3(path),
+    steps,
+    0.029,
+    sides,
+    false,
+  )
+  const { position, normal, uv } = g.attributes
+  const colors = new Float32Array(position.count * 3)
+  const axis = V(),
+    dir = V()
+  for (let i = 0; i < position.count; i++) {
+    const ring = Math.floor(i / (sides + 1)) - (rings - 1)
+    const first = (Math.abs(ring) + (ring > 0 ? rings : 0)) * (around + 1)
+    axis.fromBufferAttribute(normal, i)
+    // Transfer baked occlusion from the nearest radial normals.
+    let weight = 0,
+      total = 0
+    for (let j = 0; j < around; j++) {
+      const b = Math.max(0, axis.dot(dir.fromBufferAttribute(n, first + j)))
+      const influence = b ** (coarse ? 3 : 10)
+      weight += influence
+      total += c.getX(first + j) * influence
+    }
+    const shade = total / Math.max(0.0001, weight)
+    colors.fill(shade, i * 3, i * 3 + 3)
+    const arcing = Math.atan2(position.getX(i), -position.getZ(i) - 0.319)
+    const facing = axis.z * Math.cos(arcing) - axis.x * Math.sin(arcing)
+    const tilt = Math.atan2(axis.y, facing)
+    uv.setXY(i, 0.5 + arcing / 6.22, 0.5 + (tilt - 0.77) * 0.63)
+  }
+  g.setAttribute('color', new T.BufferAttribute(colors, 3))
+  g.name = 'Continuous halo'
+  return g
+}
+
 export function garage(tex) {
   const { raw, coarse, nodes, materials } = JSON.parse(
     new TextDecoder().decode(inflateSync(bytes(DATA.car))),
@@ -347,6 +413,13 @@ export function garage(tex) {
           1,
         ),
       )
+      if (k === 'Body_Halo') {
+        const joined = sweptHalo(g, data === coarse)
+        if (joined) {
+          parts[k] = joined
+          continue
+        }
+      }
       // The old gasket and both hinge pins share materials with the body.
       // Split the centre post out so only this mesh can fade at eye level.
       if (k === 'Body_Ink' || k === 'Body_Titanium' || k === 'Body_Aero') {
@@ -389,7 +462,6 @@ export function garage(tex) {
           case 'Halo':
             {
               let right = Math.atan2(x, -z - 0.319)
-              let rise = 0.752 + 0.026 * Math.min(1, Math.abs(right) * 0.84)
               let nx = g.attributes.normal.getX(i / 3),
                 ny = g.attributes.normal.getY(i / 3),
                 nz = g.attributes.normal.getZ(i / 3)

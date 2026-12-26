@@ -9,3 +9,7 @@ Call face.act with a capture object of normalized 0–1 coefficients. Left and R
 Bilateral channels accept Left and Right suffixes on browInnerUp, browOuterUp, browDown, eyeBlink, eyeSquint, eyeWide, cheekSquint, noseSneer, mouthSmile, mouthFrown, mouthUpperUp, mouthLowerDown, mouthStretch, mouthPress and mouthDimple. Additional channels include jawOpen, jawForward, jawLeft, jawRight, cheekPuff, mouthLeft, mouthRight, mouthClose, mouthRollUpper, mouthRollLower, mouthShrugUpper, mouthShrugLower, mouthFunnel and mouthPucker. A single browInnerUp coefficient sets both sides unless overridden.
 
 The source geometry, core expression units, clothes and texture atlas use the MakeHuman project's CC0 assets. See LICENSES.txt for the original CC0 notices and source URLs. The new asymmetric controls, facial muscles and corrective sculpts are mathematical combinations of these assets. Human performance curves are supplied independently by the caller.
+
+## Skin shading
+
+Run `node face-source/occlusion.mjs` from the game directory after replacing `media/face-rig.dat`. It bakes a short-range occlusion weight per face vertex from the neutral skin and hair meshes. The weights are stored alongside the rig checksum in `face-source/occlusion.json`. The browser keeps the weight attached to its vertex through facial motion. The eye sockets use the posed eyelids for local shadowing. Run `node model-check.mjs` to verify that the weights match the rig.

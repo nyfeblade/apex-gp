@@ -418,7 +418,7 @@ function roadMat(tex) {
  float grooves=1.-.12*(1.-smoothstep(.007,.021,abs(fract(z*.057+.006*sin(x))-.5)));
  contrast*=grooves;
  diffuseColor.rgb*=surface*contrast*burn*(1.+.154*side)*(1.-.43*grid);
- 
+
  `,
     )
   }
@@ -783,56 +783,236 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
       envMapIntensity: 1.45,
     }),
   )
-  // Map seated spectators in alternating groups to the actual stepped rows.
-  // Split the rows for parallax and avoid aligning identical faces vertically.
+  // The photo atlas contains three rows of people, with unequal widths.
+  // Keep a camera, raised hand or hat together with its owner. The lower
+  // edge of each crop is the knee line, not the concrete under the seat.
+  const rows = [
+    [20, 326, [2, 177, 305, 472, 600, 741, 926, 1081, 1219, 1394, 1534]],
+    [355, 669, [2, 159, 277, 464, 598, 774, 912, 1074, 1215, 1400, 1534]],
+    [699, 1022, [2, 178, 302, 478, 606, 785, 918, 1086, 1234, 1403, 1534]],
+  ]
   const crowdTex = tile(tex.grandstand)
   crowdTex.colorSpace = T.SRGBColorSpace
   const fans = new Buff(
-    makeMat({ map: crowdTex, roughness: 1, alphaTest: 0.46 }),
+    new T.MeshLambertMaterial({
+      map: crowdTex,
+      side: T.DoubleSide,
+      vertexColors: true,
+      alphaTest: 0.49,
+    }),
+    false,
   )
-  // Let each small group of spectators shift their weight independently.
-  // Anchor the lower edge of the card to the seat even in a replay.
+  const pose = [],
+    shirts = []
   const wind = { value: 0 }
   fans.mat.onBeforeCompile = (shader) => {
     shader.uniforms.clockWind = wind
     shader.vertexShader =
-      'uniform float clockWind;\n' +
+      `
+      attribute vec4 spectator;
+      attribute vec3 fabric;
+      varying vec3 vFabric;
+      varying vec2 vBody;
+      uniform float clockWind;
+    ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        `#include <begin_vertex>
-      float sway = smoothstep(.1, .87, fract(3. * uv.y));
-      float phase = dot(position,vec3(.32,1.5,.65));
-      transformed.y += sway * (.026 * sin(phase + 2.1 * clockWind)
-                    + .08 * pow(max(0.,sin(phase*.6 - 3.*clockWind)), 6.));
-      transformed.z += .043 * sway * sin(phase*1.45 + clockWind*2.4);`,
+        `
+      #include <begin_vertex>
+      vFabric=fabric;
+      float upper=spectator.y, phase=spectator.z;
+      vBody=vec2(sign(spectator.x),upper);
+      vec3 along=normalize(cross(vec3(0.,1.,0.),normal));
+      vec3 face=vec3(-along.z,0.,along.x);
+      vec3 delta=cameraPosition-position+along*spectator.x;
+      vec3 eye=normalize(vec3(delta.x,1.,delta.z));
+      // Allow a limited change in profile at oblique passing angles so
+      // shoulders retain volume without turning squarely to the camera.
+      float turn=dot(eye,along)*.36*clamp(6.*dot(eye,face),-1.,1.);
+      float c=sqrt(1.-turn*turn);
+      transformed+=spectator.x*((c-1.)*along-turn*face);
+      // Independent breathing and brief reactions. Preserve the knee line.
+      float t=phase+clockWind*spectator.w;
+      float reaction=pow(max(0.,sin(.49*t+phase)),10.);
+      transformed+=upper*(along*(.018*sin(.86*t)+.026*reaction*cos(2.4*t))
+                        +face*(.014*sin(.63*t)+.036*reaction));
+      transformed.y+=upper*(.009*sin(1.2*t)+reaction*(.036+.022*sin(4.*t)));
+    `,
+      )
+    shader.fragmentShader =
+      'varying vec3 vFabric; varying vec2 vBody;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        // Restrict colour changes to saturated team shirts, light jerseys
+        // and caps. Keep the original facial tones, lenses and skin detail.
+        vec3 cloth=diffuseColor.rgb;
+        float warm=smoothstep(3.2,5.4,cloth.r/(cloth.g+.008));
+        float neutral=(1.-smoothstep(.08,.29,abs(cloth.r-cloth.b)/(cloth.g+.026)))*smoothstep(.045,.18,cloth.g);
+        float navy=smoothstep(.006,.027,cloth.b-cloth.r)*(1.-smoothstep(.07,.18,cloth.g));
+        float area=1.-smoothstep(.46,.61,vBody.y);
+
+        float mask=max((neutral+navy)*area, warm)*step(.01, vFabric.r+vFabric.g);
+        float energy=dot(cloth,vec3(.32,.57,.11))*(1.+warm*.81+navy*1.7);
+        vec3 dye=energy*vFabric;
+        diffuseColor.rgb=mix(cloth,dye,clamp(mask,0.,1.));
+        float edge=1.-smoothstep(.68,1.,abs(vBody.x));
+        diffuseColor.rgb*=mix(.69,1.,edge);
+      `,
       )
   }
-  function audience(a, row, n, width = 8.14, shade = 1) {
-    const stride = width / 3
-    for (let group = 0; group < 3; group++) {
-      const k = row * 79 + n * 391 + group * 47 + 41
-      const j = Math.abs(Math.floor(623 * Math.sin(k)))
-      const z = -0.5 * width + group * stride
-      const strip = (j + row) % 3
-      const u = (j % 6) * 0.1
-      const v = [0.683, 0.349, 0.009][strip]
-      const h = [0.305, 0.3, 0.293][strip]
-      const flip = j % 2
-      const offset = 0.051 * Math.cos(k)
-      const height = 1.19 + 0.095 * Math.sin(k * 13.22)
-      const left = u + 0.5 * flip,
-        right = u + 0.5 * (1 - flip)
-      fans.quad(
-        a(z, 0, offset),
-        a(z + stride, 0, offset),
-        a(z + stride, height, offset + 0.054),
-        a(z, height, offset + 0.054),
-        C([0xfff9ef, 0xcbe2ff, 0xdce2e5, 0xfff7e3][j % 4]).multiplyScalar(
-          shade,
-        ),
-        [left, v, right, v + h],
-        0.36,
+  // Shuffle the entire set before reusing a pose. An isolated generator
+  // keeps the rest of the venue unchanged when the attendance varies.
+  let crowdSeed = 93591,
+    cursor = 30
+  const sample = () =>
+    ((crowdSeed = Math.imul(crowdSeed, 1664525) + 1013904223) >>> 0) /
+    4294967296
+  const deck = Array.from({ length: 30 }, (_, i) => i)
+  const dyes = [
+    0xd82937, 0xf2a128, 0x3386cb, 0x19a299, 0x6e82b1, 0xd7e2ec, 0x49536d,
+    0x206782,
+  ].map((c) => C(c).multiplyScalar(1.45))
+  function audience(a, row, n, width = 8.14, shade = 1, gallery = false) {
+    const span = a(-width / 2, 0, 0).distanceTo(a(width / 2, 0, 0))
+    const count = Math.max(1, Math.floor(span / (gallery ? 0.67 : 0.548)))
+    const stride = width / count
+
+    // Benches on each tier, a concrete upstand on the pit straight and
+    // exposed legs and shoes beside the stairs, where the view opens up.
+    const left = -width / 2,
+      right = width / 2
+    mass.quad(
+      a(left, 0, 0.208),
+      a(right, 0, 0.208),
+      a(right, 0.39, 0.208),
+      a(left, 0.39, 0.208),
+      0x252d3a,
+      undefined,
+      0.45,
+    )
+    mass.quad(
+      a(left, 0.39, 0.065),
+      a(right, 0.39, 0.065),
+      a(right, 0.39, 0.405),
+      a(left, 0.39, 0.405),
+      0x364456,
+    )
+    if (row === 0 && !gallery) {
+      mass.quad(
+        a(left, 0, -0.84),
+        a(right, 0, -0.84),
+        a(right, 0.456, -0.84),
+        a(left, 0.456, -0.84),
+        0x65747d,
+        undefined,
+        0.63,
       )
+      mass.quad(
+        a(left, 0.456, -0.84),
+        a(right, 0.456, -0.84),
+        a(right, 0.456, -0.74),
+        a(left, 0.456, -0.74),
+        0x9daab3,
+      )
+    }
+    for (let i = 0; i < count; i++) {
+      const mid = (i + 0.5 - count * 0.5) * stride
+      if (sample() < (gallery ? 0.12 : 0.034)) {
+        mass.quad(
+          a(mid - stride * 0.4, 0.39, 0.32),
+          a(mid + stride * 0.4, 0.39, 0.32),
+          a(mid + stride * 0.36, 0.87, 0.38),
+          a(mid - stride * 0.36, 0.87, 0.38),
+          0x385376,
+          undefined,
+          0.46,
+        )
+        continue
+      }
+      if (cursor === 30) {
+        for (let k = 29; k > 0; k--) {
+          const q = Math.floor((k + 1) * sample())
+          ;[deck[k], deck[q]] = [deck[q], deck[k]]
+        }
+        cursor = 0
+      }
+      const id = deck[cursor++],
+        col = id % 10
+      const [top, bottom, cuts] = rows[Math.floor(id / 10)]
+      const x0 = (cuts[col] + 1) / 1536,
+        x1 = (cuts[col + 1] - 1) / 1536
+      const flip = sample() < 0.5
+      const half = stride * (gallery ? 0.427 : 0.5) + stride * 0.025 * sample()
+      const ht = 1.018 + sample() * 0.144
+      const knee = 0.306 + 0.068 * sample()
+      const lean = (sample() - 0.51) * 0.14
+      const twist = (sample() - 0.5) * 0.093
+      const x = mid + stride * (sample() - 0.5) * 0.067
+      const q = sample() * 0.097 - 0.121
+      const tone = C(0xfff9f1).multiplyScalar(shade * (0.76 + 0.31 * sample()))
+      const dye =
+        sample() < 0.49
+          ? null
+          : dyes[
+              sample() < 0.31
+                ? n % dyes.length
+                : Math.floor(sample() * dyes.length)
+            ]
+      const phase = sample() * Math.PI * 2,
+        rate = 1.58 + 1.06 * sample()
+      const a0 = a(x - half, knee, q - twist),
+        a1 = a(x + half, knee, q + twist)
+      const upper =
+        half *
+        (0.75 + 0.2 * Math.min(1, (cuts[col + 1] - cuts[col] - 110) / 66))
+      const b0 = a(x - upper, knee + ht, q + 0.096 + lean - twist),
+        b1 = a(x + upper, knee + ht, q + 0.096 + lean + twist)
+      const w = a0.distanceTo(a1) * 0.5
+      fans.quad(
+        a0,
+        a1,
+        b1,
+        b0,
+        tone,
+        [flip ? x1 : x0, 1 - bottom / 1024, flip ? x0 : x1, 1 - top / 1024],
+        0.46,
+      )
+      for (let j = 0; j < 4; j++) {
+        pose.push(j === 0 || j === 3 ? -w : w, j > 1 ? 1 : 0, phase, rate)
+        shirts.push(dye?.r ?? 0, dye?.g ?? 0, dye?.b ?? 0)
+      }
+      if (
+        !gallery &&
+        ((n % 3 === 1 && i === 0) || (n % 3 === 0 && i === count - 1))
+      ) {
+        const cloth = sample() < 0.5 ? 0x293343 : 0x4b4a4d
+        for (const side of [-1, 1]) {
+          const foot = x + side * stride * (0.163 + 0.068 * sample())
+          const u = stride * (0.105 + 0.034 * sample())
+          mass.quad(
+            a(foot - u, 0.026, q - 0.066),
+            a(foot + u, 0.026, q - 0.066),
+            a(foot + u * 1.32, knee + 0.018, q),
+            a(foot - u * 1.32, knee + 0.018, q),
+            cloth,
+            undefined,
+            0.51,
+          )
+          const toe = foot + (sample() - 0.48) * stride * 0.127
+          const depth = q - 0.162 - sample() * 0.087
+          mass.quad(
+            a(toe - u * 0.73, -0.009, depth),
+            a(toe + u * 0.73, -0.009, depth),
+            a(foot + u, 0.087, q - 0.058),
+            a(foot - u, 0.087, q - 0.058),
+            0x1c2330,
+            undefined,
+            0.39,
+          )
+        }
+      }
     }
   }
   function stand(s, x, n, rows = 12) {
@@ -1259,7 +1439,14 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
       for (let j = -4; j < 4; j += 1.34)
         cube(bars, a(-2.62, y + 0.313, j), 0.046, 0.71, 0.058, grey, r, f)
       if ((i + Math.floor(y)) % 5 === 0) continue
-      audience((z, h, q) => a(-2.27 + q, y - 0.38 + h, -z), Math.round(y), i)
+      audience(
+        (z, h, q) => a(-2.27 + q, y - 0.38 + h, -z),
+        Math.round(y),
+        i,
+        7.91,
+        0.88,
+        true,
+      )
     }
     for (let j = -4; j < 4; j += 1.28)
       cube(bars, a(-2.13, 11.98, j), 0.112, 0.862, 0.28, 0x677780, r, f)
@@ -1573,7 +1760,18 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
     }
   }
   ads.finish(scene).receiveShadow = true
-  for (let b of [mass, bars, glass, fans, flags, boards, leds]) b.finish(scene)
+  const spectators = fans.finish(scene)
+  spectators.name = 'Grandstand spectators'
+  spectators.receiveShadow = true
+  spectators.geometry.setAttribute(
+    'spectator',
+    new T.Float32BufferAttribute(pose, 4),
+  )
+  spectators.geometry.setAttribute(
+    'fabric',
+    new T.Float32BufferAttribute(shirts, 3),
+  )
+  for (let b of [mass, bars, glass, flags, boards, leds]) b.finish(scene)
   return lights
 }
 function surroundings(scene, { solid, rails }, tex, footprints) {

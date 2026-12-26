@@ -74,7 +74,7 @@ function loft(parent, m, rows, options = {}) {
     n = options.n || 48
   const folds = options.folds || 0
   const panel = options.sleeve || options.front
-  const ring = panel ? n + 1 : n
+  const ring = panel || options.band ? n + 1 : n
   // Put the UV seam under the arm. Each sleeve and both sides of the
   // jacket can then carry their own lettering without a mirrored copy.
   const pleats = []
@@ -87,7 +87,9 @@ function loft(parent, m, rows, options = {}) {
       ? j / (rows.length - 1)
       : (h - rows[0][0]) / (rows.at(-1)[0] - rows[0][0])
     for (let i = 0; i < ring; i++) {
-      const a = (tau * i) / n - (panel ? ((options.sleeve || 1) * pi) / 2 : 0),
+      const a =
+          (tau * i) / n -
+          (panel ? ((options.sleeve || 1) * pi) / 2 : options.band ? pi : 0),
         x = Math.sin(a),
         f = Math.cos(a)
       const elbow =
@@ -106,7 +108,10 @@ function loft(parent, m, rows, options = {}) {
           pinch * 0.69 * Math.sin(v * 96 + 7 * f + 2 * Math.cos(v * 8 + x * 3)))
       const px = offset + x * (w + wrinkle),
         pz = z + f * (d + wrinkle)
-      points.push(px, h, pz)
+      // Give the nape a little more height, then scoop the front clear of the chin.
+      const rise =
+        options.band || options.rolled ? -0.004 * f + 0.001 * (1 - f * f) : 0
+      points.push(px, h + rise, pz)
       if (options.front) {
         const s = 0.76 * x + 0.24 * x ** 9
         uv.push(
@@ -237,6 +242,29 @@ function uniform(driver) {
         ],
         2,
         [6, 3],
+      )
+      // Armpit gusset and double stitching under the shoulder panel.
+      const yoke = [
+        [331, -6],
+        [304, 56],
+        [274, 117],
+        [272, 186],
+        [291, 262],
+        [354, 342],
+        [425, 393],
+      ]
+      line('#080a135e', yoke, 7)
+      line(
+        '#ffe7c355',
+        yoke.map(([x, y]) => [x - 5, y]),
+        2,
+        [6, 4],
+      )
+      line(
+        '#ffe7c333',
+        yoke.map(([x, y]) => [x + 5, y]),
+        2,
+        [6, 4],
       )
       if (driver)
         for (let j = 0; j < 8; j++)
@@ -583,6 +611,48 @@ function sleeves(driver, fabric) {
     })
   return { upper: make(true), lower: make(false) }
 }
+// Use the same arm solution for gestures and gripping props, but keep the
+// upper seam of the sleeve sewn to the yoke as the arm turns underneath.
+// Blend progressively down the sleeve. Use only the rotation of the joint,
+// so neither the fabric nor its normals shrink on large arm raises.
+function fitShoulder(cap, side) {
+  const { position, normal } = cap.geometry.attributes
+  const bins = 80
+  const groups = Array.from({ length: bins + 1 }, () => [])
+  for (let i = 0; i < position.count; i++) {
+    const local = V().fromBufferAttribute(position, i)
+    const y = local.y
+    if (y < -0.116) continue
+    const inside = smooth(-side * local.x, -0.05, 0.05)
+    const w = smooth(y + 0.033 * inside, -0.08, 0.042)
+    if (w > 0)
+      groups[Math.round(w * bins)].push({
+        i,
+        local,
+        n: V().fromBufferAttribute(normal, i),
+      })
+  }
+  const inv = new T.Quaternion(),
+    zero = new T.Quaternion(),
+    q = new T.Quaternion(),
+    v = V()
+  position.setUsage(T.DynamicDrawUsage)
+  normal.setUsage(T.DynamicDrawUsage)
+  return (rotation) => {
+    inv.copy(rotation).invert()
+    for (let j = 1; j < groups.length; j++) {
+      if (!groups[j].length) continue
+      q.slerpQuaternions(zero, inv, j / bins)
+      for (const { i, local, n } of groups[j]) {
+        v.copy(local).applyQuaternion(q)
+        position.setXYZ(i, v.x, v.y, v.z)
+        v.copy(n).applyQuaternion(q)
+        normal.setXYZ(i, v.x, v.y, v.z)
+      }
+    }
+    position.needsUpdate = normal.needsUpdate = true
+  }
+}
 function arm(parent, side, driver, sleeve, trim, piping, skin) {
   const upper = group(parent),
     lower = group(parent)
@@ -590,25 +660,28 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
   const fore = 0.251,
     bicep = 0.278
   const b = driver ? 0.064 : 0.06
-  loft(
+  const cap = loft(
     upper,
     sleeve.upper,
     sections(
       [
-        [-bicep - 0.025, 0.031, 0.031],
-        [-bicep, 0.048, 0.055],
-        [-0.22, 0.056, 0.056],
-        [-0.149, b, 0.066],
-        [-0.057, b + 0.009, 0.078],
-        [-0.005, b + 0.006, 0.069],
-        [0.034, b * 0.82, 0.052],
-        [0.057, 0.026, 0.026],
-        [0.06, 0.011, 0.011],
+        [-bicep - 0.025, 0.031, 0.031, 0, 0],
+        [-bicep, 0.048, 0.055, 0, 0],
+        [-0.22, 0.056, 0.056, 0, 0],
+        [-0.149, b, 0.066, 0, 0],
+        [-0.061, b + 0.008, 0.077, -0.001, 0],
+        [-0.022, b + 0.008, 0.078, -0.002, -side * 0.002],
+        [0.008, b + 0.004, 0.071, -0.004, -side * 0.005],
+        [0.029, b * 0.94, 0.06, -0.005, -side * 0.012],
+        [0.043, b * 0.75, 0.046, -0.008, -side * 0.021],
+        [0.054, 0.035, 0.029, -0.009, -side * 0.029],
+        [0.059, 0.013, 0.015, -0.009, -side * 0.04],
       ],
       6,
     ),
     { folds: 0.0033, sleeve: side, upper: true },
   )
+  const fit = fitShoulder(cap, side)
   const forearm = loft(
     lower,
     sleeve.lower,
@@ -653,6 +726,7 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
       down,
       elbow.clone().sub(shoulder).normalize(),
     )
+    fit(upper.quaternion)
     lower.position.copy(elbow)
     lower.quaternion.setFromUnitVectors(
       down,
@@ -691,6 +765,63 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
     return hand
   }
 }
+function standCollar(trunk, driver, fabric) {
+  // The outer band, seam allowances and label share a continuous unwrap
+  // round the neck. The folded lining is separate so it can turn inwards.
+  const ribbon = paint(1536, 192, (c, w, h) => {
+    c.fillStyle = '#0e131e'
+    c.fillRect(0, 0, w, h)
+    const grad = c.createLinearGradient(0, 46, 0, 161)
+    grad.addColorStop(0, '#790e20')
+    grad.addColorStop(0.06, driver ? '#bb1125' : '#d21e36')
+    grad.addColorStop(0.24, driver ? '#cf182d' : '#df2334')
+    grad.addColorStop(0.81, driver ? '#bb1224' : '#cf192e')
+    grad.addColorStop(1, '#780e21')
+    c.fillStyle = grad
+    c.fillRect(0, 46, w, 115)
+    for (let j = 0; j < w; j += 6) {
+      c.fillStyle = '#ffffff19'
+      c.fillRect(j, 0, 2, 36)
+      c.fillStyle = '#08080d36'
+      c.fillRect(j + 2, 0, 2, 38)
+    }
+    for (const y of [35, 55, 151, 170]) {
+      c.fillStyle = '#0a061248'
+      c.fillRect(0, y, w, 4)
+      c.fillStyle = '#fff7dd88'
+      for (let x = 0; x < w; x += 11) c.fillRect(x, y - 1, 7, 2.6)
+    }
+    for (const x of [557, 979]) {
+      c.fillStyle = '#0c1421'
+      c.fillRect(x - 82, 63, 164, 55)
+      c.strokeStyle = '#f6dfbe45'
+      c.lineWidth = 1.6
+      c.setLineDash([5, 3])
+      c.strokeRect(x - 78, 66, 156, 49)
+      c.fillStyle = '#f6efe2'
+      c.font = '36px barlow'
+      c.textAlign = 'center'
+      c.fillText('VELOCE', x, 103, 134)
+    }
+  })
+  loft(
+    trunk,
+    standard(0xffffff, { ...fabric, map: ribbon }),
+    [
+      [0.446, 0.096, 0.087, -0.012],
+      [0.453, 0.099, 0.087, -0.012],
+      [0.459, 0.099, 0.088, -0.012],
+      [0.468, 0.096, 0.086, -0.013],
+      [0.483, 0.091, 0.082, -0.014],
+      [0.491, 0.084, 0.078, -0.014],
+      [0.499, 0.079, 0.074, -0.014],
+      [0.503, 0.073, 0.068, -0.014],
+      [0.505, 0.064, 0.063, -0.014],
+      [0.502, 0.055, 0.051, -0.014],
+    ],
+    { band: true, rolled: true, n: 84, folds: 0.0008 },
+  )
+}
 export function actor(scene, who) {
   const driver = who === 'nico',
     side = driver ? 1 : -1
@@ -700,7 +831,23 @@ export function actor(scene, who) {
   trunk.add(head.root)
   const weave = fabricPattern()
   const shirt = driver ? 0xc6142c : 0x161c27
-  const fabric = { bumpMap: weave, bumpScale: 0.00043, roughness: 0.78 }
+  const fabric = {
+    bumpMap: weave,
+    bumpScale: 0.012,
+    roughness: 0.84,
+    onBeforeCompile(shader) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+      // Soft grazing reflection and woven variation on the fireproof cloth.
+      float fuzz=pow(clamp(1.-dot(normal,normalize(vViewPosition)),0.,1.),3.);
+      float thread=texture2D(bumpMap,vBumpMapUv).g;
+      outgoingLight*=.928+thread*.19;
+      outgoingLight+=fuzz*(.019+.098*diffuseColor.rgb);
+      #include <opaque_fragment>`,
+      )
+    },
+  }
   const cloth = standard(shirt, fabric)
   const sleeve = sleeves(driver, fabric)
   const suit = standard(0xffffff, {
@@ -739,18 +886,7 @@ export function actor(scene, who) {
     ),
     { folds: 0.0026, front: true, n: 92 },
   )
-  loft(trunk, trim, [
-    [0.444, 0.097, 0.087, -0.011],
-    [0.46, 0.095, 0.083, -0.013],
-    [0.497, 0.081, 0.077, -0.014],
-    [0.502, 0.073, 0.069, -0.015],
-    [0.504, 0.064, 0.063, -0.013],
-  ])
-  loft(trunk, driver ? cloth : piping, [
-    [0.456, 0.098, 0.087, -0.013],
-    [0.488, 0.085, 0.08, -0.014],
-    [0.49, 0.083, 0.078, -0.014],
-  ])
+  standCollar(trunk, driver, fabric)
   // A soft inner facing sits under the chin and hides the shirt opening
   // on low-angle shots as the head turns.
   loft(
@@ -776,24 +912,24 @@ export function actor(scene, who) {
     const strap = rounded(
       trunk,
       driver ? cloth : trim,
-      0.118 * k,
-      0.011,
-      0.082,
+      0.104 * k,
+      0.012,
+      0.078,
       0.005,
-      side * 0.144 * k,
-      0.462,
+      side * 0.142 * k,
+      0.464,
       -0.006,
     )
     strap.rotation.z = -side * 0.224
     const seam = rounded(
       strap,
       piping,
-      0.012,
+      0.01,
       0.0015,
-      0.082,
+      0.078,
       0.0005,
-      side * 0.019,
-      0.0059,
+      side * 0.022,
+      0.0064,
       0,
     )
     // Wrap the webbing over the shoulder, instead of bridging the two
@@ -802,7 +938,7 @@ export function actor(scene, who) {
       const attr = layer.geometry.attributes.position
       for (let j = 0; j < attr.count; j++) {
         const z = attr.getZ(j)
-        attr.setY(j, attr.getY(j) - 0.0075 * (z / 0.041) ** 2)
+        attr.setY(j, attr.getY(j) - 0.005 * (z / 0.039) ** 2)
       }
       layer.geometry.computeVertexNormals()
     }
@@ -873,7 +1009,7 @@ export function actor(scene, who) {
     )
   }
   // Overlapping placket, stitched collar edge and textile waist strap.
-  rounded(trunk, trim, 0.036, 0.033, 0.012, 0.004, 0.006, 0.478, 0.069)
+  rounded(trunk, trim, 0.036, 0.033, 0.012, 0.004, 0.006, 0.473, 0.069)
   rounded(
     trunk,
     driver ? cloth : trim,
@@ -882,10 +1018,10 @@ export function actor(scene, who) {
     0.009,
     0.003,
     0.008,
-    0.479,
+    0.475,
     0.076,
   )
-  rounded(trunk, piping, 0.019, 0.004, 0.002, 0.001, 0.012, 0.48, 0.081)
+  rounded(trunk, piping, 0.019, 0.004, 0.002, 0.001, 0.012, 0.476, 0.081)
   loft(trunk, trim, [
     [-0.05, k * 0.189, 0.137, -0.006],
     [-0.038, 0.189 * k, 0.137, -0.006],

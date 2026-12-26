@@ -2,6 +2,7 @@
 // https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
 // https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
 import * as T from 'three'
+import occlusion from './face-source/occlusion.json' with { type: 'json' }
 import { inflateSync, strFromU8 } from 'fflate'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -268,6 +269,7 @@ function complexion(mesh, fem) {
   const g = mesh.geometry,
     p = g.attributes.position,
     n = g.attributes.normal
+  const cavities = occlusion[fem ? 'mara' : 'nico']
   const shades = new Float32Array(p.count * 3),
     stubble = new Float32Array(p.count)
   const ramp = (x, a, b) => T.MathUtils.smoothstep(x, a, b)
@@ -306,11 +308,22 @@ function complexion(mesh, fem) {
       0.96 * mouth -
       0.69 * nostril -
       0.21 * temple
+    // Local colour bleed in skin softens the blue channel less than
+    // the red one. Keep the deepest occlusion out of the moving lips.
+    const cavity =
+      ((cavities[i] ?? 0) / 255) * (1 - 0.62 * lip) * (1 - 0.38 * eye)
+    const flush = gauss((x - 8) / 16, (y + 15) / 11) * face
+    const chin = gauss(x / 21, (h + 13) / 4) * face
+    const tint = k * (1 - 0.087 * chin)
     shades.set(
       [
-        k * (1 + 0.033 * cheek - 0.053 * lip),
-        k * (1 - 0.097 * cheek - 0.36 * lip - 0.095 * eye),
-        k * (1 - 0.11 * cheek - 0.32 * lip - 0.062 * eye),
+        tint * (1 + 0.033 * cheek - 0.053 * lip) * (1 - 0.54 * cavity),
+        tint *
+          (1 - 0.12 * cheek - 0.34 * lip - 0.095 * eye - 0.088 * flush) *
+          (1 - 0.72 * cavity),
+        tint *
+          (1 - 0.13 * cheek - 0.31 * lip - 0.062 * eye - 0.096 * flush) *
+          (1 - 0.78 * cavity),
       ],
       3 * i,
     )
@@ -386,6 +399,19 @@ function complexion(mesh, fem) {
     float central=(1.-smoothstep(12.,32.,x0)) * smoothstep(-45.,-20.,y0);
     float mouthGloss=(1.-smoothstep(4.,9.,abs(h0))) * (1.-smoothstep(17.,29.,x0));
     float skinOil=max(central,mouthGloss)*smoothstep(68.,84.,mm.z);
+    // Shallow labial furrows relax with the lips. Use rest space and
+    // fade by their footprint so they don't flicker on a wide shot.
+    float lipMask=mouthGloss*smoothstep(83.,95.,mm.z);
+    float furrow=sin(mm.x*4.38+.32*h0+1.18*sin(mm.x*1.77)+.84*sin(h0*.41));
+    float crease=pow(max(furrow,0.),4.)*lipMask*(1.-smoothstep(.46,.92,fwidth(mm.x)));
+    diffuseColor.rgb*=1.-.09*crease;
+    // Mild underlying pigmentation remains readable at portrait distance.
+    float blood=(sin(mm.x*.374+cos(mm.y*.45))+.62*sin(mm.y*.541+.39*mm.x)
+          +.31*cos(1.12*mm.y+1.43*mm.x))*smoothstep(37.,73.,mm.z);
+    diffuseColor.rgb*=1.+vec3(.011,-.013,-.018)*blood;
+    float freckles=smoothstep(.83,.96,pore)*(1.-smoothstep(9.,26.,abs(y0-1.)))*smoothstep(73.,86.,mm.z);
+    diffuseColor.rgb*=1.-vec3(.09,.13,.15)*freckles;
+
    `,
         )
         .replace(
@@ -399,7 +425,7 @@ function complexion(mesh, fem) {
           `
       #include <normal_fragment_maps>
       vec2 skinBump=vec2(dFdx(pore),dFdy(pore));
-      normal=normalize(normal+vec3(skinBump*.064*detail,0.));
+      normal=normalize(normal+vec3(skinBump*.081*detail+vec2(dFdx(crease),dFdy(crease))*.042,0.));
       `,
         )
         .replace(
@@ -412,7 +438,10 @@ function complexion(mesh, fem) {
       float ear=smoothstep(.055,.076,abs(vSkin.x))*(1.-smoothstep(.018,.05,vSkin.z));
       float neck=(1.-smoothstep(-.12,-.065,vSkin.y))*(1.-smoothstep(.028,.07,vSkin.z));
       outgoingLight+=diffuseColor.rgb*vec3(.102,.052,.047)*(.55+edgeGlow+ear*1.34);
-      outgoingLight*=1.-.28*neck;
+      outgoingLight*=1.-.34*neck;
+      float oral=(1.-smoothstep(0.,10.,abs(h0)))*(1.-smoothstep(16.,24.,x0))*
+       (1.-smoothstep(79.,92.,mm.z-(lipLine-44.75)));
+      outgoingLight*=1.-.72*oral;
       #include <opaque_fragment>`,
         )
   }
@@ -442,17 +471,18 @@ function locks(root, fem) {
   }
   const vertices = [],
     normals = [],
+    fibres = [],
     colors = [],
     idx = []
   const v = (points) => points.map((p) => V(...p))
   function strand(keys, radius, shade) {
     const line = new T.CatmullRomCurve3(v(keys))
-    const n = radius < 0.0004 ? 9 : radius < 0.0011 ? 16 : 24,
+    const n = radius < 0.0004 ? 8 : radius < 0.0011 ? 13 : 21,
       k = radius < 0.0011 ? 3 : 5
     line.arcLengthDivisions = n * 2
     const frames = line.computeFrenetFrames(n, false)
     const base = vertices.length / 3,
-      c = new T.Color(fem ? 0x37211b : 0x201718).multiplyScalar(shade)
+      c = new T.Color(fem ? 0x38241b : 0x251b18).multiplyScalar(shade)
     for (let j = 0; j <= n; j++) {
       const u = j / n,
         center = line.getPointAt(u),
@@ -461,7 +491,12 @@ function locks(root, fem) {
           (0.12 +
             0.88 * Math.pow(Math.sin(Math.PI * Math.pow(u, 1.16)), 0.66)) *
           (1 - u * 0.67)
-      const tint = 0.55 + 0.51 * Math.sin(Math.PI * u) + 0.36 * u
+      const tint = 0.37 + 0.64 * Math.sin(Math.PI * u) + 0.41 * u
+      const shaft = frames.tangents[j]
+      const scalp = center
+        .clone()
+        .sub(V(0, 0.028, -0.007))
+        .normalize()
       for (let a = 0; a < k; a++) {
         const m = (a * 2 * Math.PI) / k
         const normal = frames.normals[j]
@@ -469,7 +504,10 @@ function locks(root, fem) {
           .multiplyScalar(Math.sin(m))
           .addScaledVector(frames.binormals[j], Math.cos(m))
         vertices.push(...center.clone().addScaledVector(normal, r).toArray())
-        normals.push(...normal.toArray())
+        // Broad bundles share a smooth groom normal, while their actual
+        // centreline controls the two specular lobes.
+        normals.push(...normal.lerp(scalp, 0.54).normalize().toArray())
+        fibres.push(shaft.x, shaft.y, shaft.z, shade)
         colors.push(c.r * tint, c.g * tint, c.b * tint)
         if (j) {
           const i = base + (j - 1) * k + a,
@@ -480,7 +518,7 @@ function locks(root, fem) {
     }
   }
   function curl(points, width) {
-    strand(points, width, 0.54 + rand() * 0.77)
+    strand(points, width * (fem ? 0.91 : 0.74), 0.68 + rand() * 0.78)
     for (let a = 0; a < 2; a++) {
       const shift = (rand() - 0.5) * 0.006
       strand(
@@ -489,7 +527,7 @@ function locks(root, fem) {
           y + 0.001 + rand() * 0.003,
           z + (0.001 + rand() * 0.003),
         ]),
-        0.00045 + rand() * 0.00047,
+        0.00032 + rand() * 0.00041,
         0.86 + rand() * 1.51,
       )
     }
@@ -557,14 +595,15 @@ function locks(root, fem) {
         z = 0.101 - 0.035 * w * w,
         y = 0.105 - 0.029 * w * w + rand() * 0.008,
         k = rand() - 0.5
-      const end = 0.064 + rand() * 0.026 - 0.01 * w * w
+      const end =
+        0.062 + rand() * 0.029 - 0.009 * w * w - 0.007 * Math.sin(w * 6.2)
       curl(
         [
           [x - 0.009, y - 0.006, z - 0.033],
           [x - 0.013, y + 0.004, z - 0.02],
           [x + 0.021 * k, y - 0.007, z - 0.003],
-          [x + 0.016 * k + 0.004, (y + end) / 2, z + 0.006],
-          [x + 0.02 * k, end, z + 0.006],
+          [x + 0.014 * k + 0.003, (y + end) / 2, z + 0.006],
+          [x + 0.021 * k, end, z + 0.006],
           [x + 0.015 * k - 0.004, end - 0.001, z + 0.003],
         ],
         0.0026 + rand() * 0.0029,
@@ -693,10 +732,185 @@ function locks(root, fem) {
         0.9 + rand() * 1.7,
       )
     }
+
+  // Crown to nape. Follow the two different cuts around the skull,
+  // drawing the lengths inwards below the ear and feathering the ends.
+  for (const side of sides) {
+    const count = fem ? 113 : 94
+    for (let i = 0; i < count; ++i) {
+      const t = (i + rand()) / count
+      const a = t * (fem ? 1.44 : 1.27)
+      const sideDrop = Math.sin(a) ** 2
+      const w = 0.007 * (rand() - 0.5)
+      const length = rand() * 0.018
+      const arc = (h, r, angle = 0) => {
+        const phi =
+          a + angle * Math.min(1, 6 * t) + 0.01 * Math.sin(43 * t + 13 * h)
+        return [side * Math.sin(phi) * r, h, -Math.cos(phi) * r]
+      }
+      const lift = 0.002 * rand() + w
+      if (fem) {
+        const radius =
+          0.113 - 0.026 * sideDrop + lift + 0.006 * Math.sin(a * 3) ** 2
+        const y = -0.065 - 0.014 * sideDrop - length
+        const points = [
+          arc(0.119, 0.065, 0.03),
+          arc(0.097, radius - 0.014, 0.04),
+          arc(0.052, radius + 0.003, 0.04),
+          arc(0.012, radius + 0.006, 0.019),
+          arc(-0.028, radius - 0.002, -0.009),
+          arc(y + 0.013, radius - 0.018, 0.001),
+          arc(y, radius - 0.024 + lift, -0.012),
+        ]
+        strand(points, 0.0016 + rand() * 0.0014, 0.88 + rand() * 0.85)
+        strand(
+          points.map(([x, y, z]) => [x + side * 0.002, y + lift, z - 0.002]),
+          0.00037,
+          1.3 + rand() * 0.95,
+        )
+      } else {
+        const radius = 0.107 - 0.027 * sideDrop + lift
+        const y = -0.042 + 0.016 * sideDrop - length
+        strand(
+          [
+            arc(0.112, radius - 0.018, 0.04),
+            arc(0.084, radius + 0.001, 0.022),
+            arc(0.047, radius + 0.003, 0.032),
+            arc(0.012, radius - 0.006, 0.021),
+            arc(y + 0.017, radius - 0.019, -0.009),
+            arc(y, radius - 0.032, 0),
+          ],
+          0.00046 + rand() * 0.00059,
+          0.92 + rand() * 0.93,
+        )
+      }
+    }
+    if (fem) {
+      // A few longer, fine lengths curve down in front of the comms cups.
+      for (let i = 0; i < 52; i++) {
+        const p = rand(),
+          curl = 0.004 * Math.sin(7 * p) + rand() * 0.0018
+        const end = -0.068 - 0.027 * rand()
+        const x = 0.064 + 0.008 * p,
+          z = 0.061 - 0.013 * p
+        strand(
+          [
+            [side * 0.053, 0.075, 0.061],
+            [side * (x - 0.004), 0.041, z + 0.006],
+            [side * (x + 0.002), 0.008, z + 0.007],
+            [side * (x + 0.003), -0.027, z + 0.004],
+            [side * (x + curl), -0.061, z - 0.001],
+            [side * (x - 0.009 + curl), end, z + 0.005],
+          ],
+          0.00035 + rand() * 0.0007,
+          0.87 + 1.25 * rand(),
+        )
+      }
+    }
+  }
+  for (const side of sides) {
+    if (fem) {
+      for (let i = 0; i < 75; i++) {
+        const t = rand(),
+          w = rand() * 0.004,
+          x = 0.075 - 0.006 * t + w,
+          z = -0.025 + 0.074 * t
+        strand(
+          [
+            [side * (x - 0.015), 0.092, z + 0.005],
+            [side * (x + 0.001), 0.069, z + 0.006],
+            [side * (x + 0.004), 0.027, z + 0.004],
+            [side * (x + 0.004), -0.024, z],
+            [side * (x + 0.002), -0.051, z - 0.006],
+            [
+              side * (x - 0.006),
+              -0.072 - 0.011 * t - rand() * 0.009,
+              z - 0.006,
+            ],
+          ],
+          0.00082 + rand() * 0.001,
+          0.95 + rand() * 0.83,
+        )
+      }
+      // A layer over the temples bridges the crown and the radio band.
+      for (let i = 0; i < 49; i++) {
+        const t = rand(),
+          z = 0.063 * t,
+          w = rand() * 0.007
+        strand(
+          [
+            [side * 0.01, 0.133, z + 0.003],
+            [side * 0.044, 0.133 - 0.013 * t, z + 0.014],
+            [side * (0.071 + w - 0.008 * t), 0.105 - 0.007 * t, z + 0.012],
+            [side * (0.084 + w - 0.013 * t), 0.071, z + 0.001],
+            [side * (0.08 - 0.01 * t), 0.03, z - 0.012],
+          ],
+          0.001 + rand() * 0.0016,
+          0.68 + rand() * 0.83,
+        )
+      }
+    } else {
+      // Shorter growth above the ears blends into the curl line.
+      for (let i = 0; i < 159; i++) {
+        const t = rand(),
+          z = -0.042 + 0.098 * t
+        const x = 0.081 - Math.max(0, z - 0.006) * 0.29 + rand() * 0.003
+        const h = 0.011 + 0.022 * rand() + 0.015 * Math.sin(t * 3.14159)
+        strand(
+          [
+            [side * (x - 0.011), 0.086, z + 0.008],
+            [side * (x - 0.002), 0.072, z + 0.009],
+            [side * x, 0.054, z + 0.005],
+            [side * (x - 0.002), h, z - 0.003],
+            [side * (x - 0.007), h - 0.014, z - 0.007],
+          ],
+          0.00041 + rand() * 0.00043,
+          0.64 + rand() * 0.68,
+        )
+      }
+    }
+  }
+  // Break the hard line at the part or fringe with a veil of short,
+  // separated hairs. Tips follow each lock with slightly different curves.
+  for (let i = 0; i < (fem ? 80 : 125); i++) {
+    const n = rand() - 0.5
+    if (fem) {
+      const dx = rand() * 0.008 - 0.004
+      strand(
+        [
+          [0.018 + dx, 0.102, 0.075],
+          [0.029 + dx, 0.096 + 0.017 * n, 0.097],
+          [0.048 + dx, 0.078 + 0.023 * n, 0.091],
+          [0.06 + dx, 0.06 + 0.024 * n, 0.076],
+          [0.065 + dx, 0.03 + 0.032 * n, 0.061],
+          [0.069 + dx, 0.004 + 0.029 * n, 0.055],
+        ],
+        0.00022 + rand() * 0.00061,
+        0.9 + rand() * 1.58,
+      )
+    } else {
+      const x = 0.125 * n
+      const z = 0.105 - 0.132 * n * n,
+        y = 0.105 - 0.096 * n * n
+      const b = rand() * 0.012 - 0.006
+      strand(
+        [
+          [x - 0.009, y - 0.012, z - 0.031],
+          [x - 0.012, y + 0.012 + b, z - 0.016],
+          [x + b, y, z + 0.004],
+          [x + 0.003 + b, y - 0.016, z + 0.009],
+          [x + 0.01 + b, y - 0.025 - rand() * 0.015, z + 0.003],
+        ],
+        0.00021 + rand() * 0.00042,
+        0.83 + rand() * 1.7,
+      )
+    }
+  }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  g.setAttribute('fibre', new T.Float32BufferAttribute(fibres, 4))
   g.setIndex(idx)
   const cap = new T.Mesh(
     g,
@@ -706,8 +920,166 @@ function locks(root, fem) {
       roughness: 0.74,
     }),
   )
+  // The narrow glint follows the cuticle and a softer, coloured band
+  // follows the light refracted through a fibre. Use the garage lights in
+  // view space so the highlights move with the actor and camera.
+  cap.material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute vec4 fibre; varying vec4 vFibre;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n vFibre=vec4(normalMatrix*fibre.xyz,fibre.w);',
+      )
+    shader.fragmentShader =
+      'varying vec4 vFibre;\n' +
+      shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+        #if NUM_DIR_LIGHTS > 0
+          vec3 axis=normalize(vFibre.xyz);
+          vec3 viewDir=normalize(vViewPosition);
+          float shift=.018*(vFibre.w-1.);
+          for(int i=0;i<NUM_DIR_LIGHTS;i++){
+            vec3 lightDir=directionalLights[i].direction;
+            vec3 halfDir=normalize(lightDir+viewDir);
+            float t=dot(axis,halfDir)+shift;
+            float primary=exp(-57.*(t+.08)*(t+.08));
+            float secondary=exp(-21.*(t-.13)*(t-.13));
+            float wrap=smoothstep(-.38,.74,dot(normal,lightDir));
+            outgoingLight+=wrap*directionalLights[i].color*
+              (.0046*primary+diffuseColor.rgb*.29*secondary);
+          }
+        #endif
+        #include <opaque_fragment>`,
+      )
+  }
   cap.receiveShadow = cap.castShadow = true
   root.add(cap)
+}
+
+// Follow the actual lid margins through each captured expression. Reference
+// points are millimetres on the neutral head, mirrored for the other socket.
+// Fitting a curve to three moving samples per lid keeps the shadow on the
+// eyelid as the globe rotates independently of the lashes and skin.
+function cornea(eye, skin, fem, side) {
+  const { position, bindPosition: rest } = skin.geometry.attributes
+  const near = (x, y, z) => {
+    let idx = 0,
+      d = Infinity
+    for (let i = 0; i < rest.count; i++) {
+      const r =
+        (rest.getX(i) * 1000 - side * x) ** 2 +
+        (rest.getY(i) * 1000 - y) ** 2 +
+        (rest.getZ(i) * 1000 - z) ** 2
+      if (r < d) {
+        idx = i
+        d = r
+      }
+    }
+    return idx
+  }
+  const upper = fem
+    ? [
+        near(21.95, 17.46, 84.44),
+        near(29.51, 19.32, 85.96),
+        near(38.25, 18.33, 84.56),
+      ]
+    : [
+        near(23.91, 17.96, 96.04),
+        near(31.27, 19.8, 97.08),
+        near(40.44, 18.87, 94.79),
+      ]
+  const lower = fem
+    ? [near(21.8, 12, 83.2), near(29.63, 10.56, 84.95), near(38, 11.35, 82.9)]
+    : [near(24, 13.1, 94.9), near(31.65, 12.26, 96.1), near(40, 12.86, 91.3)]
+  const top = V(),
+    bottom = V()
+  function curve(points, coeff) {
+    const [a, b, c] = points
+    const x = (i) => side * position.getX(i) * 1000 - 31
+    const y = (i) => position.getY(i) * 1000
+    const u = x(a),
+      v = x(b),
+      w = x(c)
+    const slope = (y(b) - y(a)) / (v - u)
+    const k = ((y(c) - y(b)) / (w - v) - slope) / (w - u)
+    const m = slope - k * (v + u)
+    coeff.set(y(b) - v * (m + k * v), m, k)
+  }
+  eye.material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      orbit: { value: eye.matrix },
+      topLid: { value: top },
+      lowerLid: { value: bottom },
+      irisTone: {
+        value: fem ? V(0.074, 0.043, 0.019) : V(0.074, 0.034, 0.016),
+      },
+    })
+    shader.vertexShader =
+      'uniform mat4 orbit; varying vec2 vSocket; varying vec3 vCornea;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvSocket=(orbit*vec4(position,1.)).xy*1000.;\nvCornea=normalMatrix*vec3(position.xy, .0105);',
+      )
+    shader.fragmentShader =
+      'uniform vec3 topLid,lowerLid,irisTone; varying vec2 vSocket; varying vec3 vCornea;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+      float sx=abs(vSocket.x)-31.;
+      vec3 axis=vec3(1.,sx,sx*sx);
+      float topGap=dot(topLid,axis)-vSocket.y;
+      float gap=vSocket.y-dot(lowerLid,axis);
+      float ao=(.35+.65*smoothstep(-.56,4.95,topGap))*
+        (.68+.32*smoothstep(-.16,1.8,gap))*(1.-.42*smoothstep(6.,13.,abs(sx)));
+      float corner=1.-smoothstep(0.,4.4,sx+13.);
+      // The two irises occupy separate tiles in the eye map. Preserve
+      // the fine fibres and scleral veins, with a dark limbal ring.
+      vec2 a=vMapUv-vec2(.29167,.29167);
+      vec2 b=vMapUv-vec2(.70833,.702);
+      vec2 disk=dot(a,a)<dot(b,b)?a:b;
+      float radius=length(disk)/.115;
+      float edge=clamp(fwidth(radius),.013,.19);
+      float pupil=smoothstep(.312-edge,.36+edge,radius);
+      float ring=1.-smoothstep(.77-edge,.986+edge,radius);
+      float iris=1.-smoothstep(.96-edge,1.03+edge,radius);
+      float fibre=sqrt(max(0.,diffuseColor.r));
+      float grain=clamp(.14+fibre*2.78,.35,1.53);
+      vec3 stroma=irisTone*grain*(1.06-.54*disk.y/.115);
+      vec3 pigment=mix(vec3(.006,.005,.006),mix(vec3(.022,.016,.014),stroma,ring),pupil);
+      vec3 white=mix(diffuseColor.rgb,vec3(.52,.47,.42),.25);
+      white=mix(white,vec3(.42,.145,.128),corner*.74);
+      diffuseColor.rgb=mix(white,pigment,iris);
+    `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+      // Reflections belong to the wet cornea. Anchor two garage light
+      // strips to view space, separately from the turning iris texture.
+      vec3 viewDir=normalize(vViewPosition);
+      vec3 reflected=reflect(-viewDir,normalize(vCornea));
+      float filterWidth=clamp(length(fwidth(reflected.xy))*.38,.008,.13);
+      vec2 d=reflected.xy-vec2(-.291,.217);
+      float glint=1.-smoothstep(.87-filterWidth*4.,1.1+filterWidth*4.,length(d*vec2(7.6,14.7)));
+      float seam=1.-.52*(1.-smoothstep(.003,.008+filterWidth,abs(d.x+.043)));
+      vec2 strip=abs(reflected.xy-vec2(.495,.12));
+      float bounce=(1.-smoothstep(.019,.04+filterWidth,strip.y))*(1.-smoothstep(.035,.145,strip.x));
+      float tear=(1.-smoothstep(.06,.19+fwidth(gap),abs(gap-.15)))*
+         smoothstep(1.,2.5,topGap)*(1.-smoothstep(5.,10.,abs(sx)));
+      float sky=smoothstep(-.4,.49,reflected.y)*.03;
+      outgoingLight=outgoingLight*ao+diffuseColor.rgb*ao*.19;
+      outgoingLight+=vec3(.55,.69,.91)*sky*ao;
+      outgoingLight+=smoothstep(-.42,1.32,topGap)*smoothstep(.18,.72,reflected.z)*
+        (vec3(1.54,1.43,1.28)*seam*glint+vec3(.23,.32,.40)*bounce+.092*tear);
+      #include <opaque_fragment>`,
+        )
+  }
+  return () => {
+    curve(upper, top)
+    curve(lower, bottom)
+  }
 }
 
 export function face(who) {
@@ -723,7 +1095,8 @@ export function face(who) {
     name = fem ? 'Mara' : 'Nico'
   const root = new T.Group(),
     moving = [],
-    eyes = []
+    eyes = [],
+    sockets = []
   const make = (part, key, traits) => {
     const geo = loadGeometry(bundle[who][part])
     const mesh = new T.Mesh(
@@ -747,7 +1120,7 @@ export function face(who) {
     roughness: 0.52,
     color: 0xf4e7d6,
     emissiveMap: texture('teeth'),
-    emissive: 0x2e2725,
+    emissive: 0x685f58,
   })
   const teethColor = teeth.geometry.attributes.position
   const shades = []
@@ -765,6 +1138,14 @@ export function face(who) {
   }
   teeth.geometry.setAttribute('color', new T.Float32BufferAttribute(shades, 3))
   teeth.material.vertexColors = true
+  // The teeth share the head's shadow but pick up a little diffuse
+  // bounce from the lips. Darken the back molars and lower teeth.
+  teeth.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vColor.rgb;',
+    )
+  }
   const throat = new T.Mesh(
     new T.SphereGeometry(1, 20, 16),
     new T.MeshStandardMaterial({ color: 0x280c11, roughness: 1 }),
@@ -795,37 +1176,16 @@ export function face(who) {
   })
   for (const s of sides) {
     const eye = make('eye' + s, 'eye', {
-      roughness: 0.235,
-      color: 0xe5edf3,
-      emissiveMap: texture('eye'),
-      emissive: 0x5e6264,
+      roughness: 0.395,
+      color: 0xf1eadd,
       alphaTest: 0.28,
     })
-    // The baked eye map is strongly red under the garage practicals. Keep
-    // the pupil dark and bring out a hazel iris and a cooler sclera.
-    eye.material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
-        #include <color_fragment>
-        float eyeLight=dot(diffuseColor.rgb,vec3(.30,.59,.11));
-        float iris=1.-smoothstep(.08,.32,eyeLight);
-        diffuseColor.rgb=mix(diffuseColor.rgb,eyeLight*vec3(1.19,1.05,.85),iris*.66);
-      `,
-      )
-    }
     const center = fem
       ? V(0.02993 * s, 0.016, 0.06991)
       : V(0.0305 * s, 0.0182, 0.0805)
     eye.geometry.translate(-center.x, -center.y, -center.z)
     eye.position.copy(center)
-    const glint = new T.Mesh(
-      new T.SphereGeometry(0.00072, 10, 8),
-      new T.MeshBasicMaterial({ color: 0xfff4dd }),
-    )
-    glint.scale.set(1.42, 0.68, 1)
-    glint.position.set(-0.0025, 0.002, 0.01689)
-    eye.add(glint)
+    sockets.push(cornea(eye, skin, fem, s))
     eyes.push(eye)
   }
   if (fem) {
@@ -902,6 +1262,7 @@ export function face(who) {
     creases(weights)
     for (const pose of moving) pose(weights)
     if (root.parent) bend()
+    for (const step of sockets) step()
     for (const eye of eyes)
       eye.rotation.set(
         -eyeY * 0.2 + 0.004 * Math.sin(3.81 * t),
