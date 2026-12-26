@@ -114,6 +114,19 @@ const lens = () =>
     c.fillStyle = '#080b12'
     c.fillRect(0, 0, w, 71)
     c.fillRect(0, 242, w, 14)
+    // Thin laminated tear-off edges. The curved shield itself reflects
+    // the same track probe as the paint instead of baking a sky photograph.
+    for (const y of [76, 229, 235]) {
+      c.fillStyle = y === 76 ? '#98a9b973' : '#dabfc949'
+      c.fillRect(10, y, 1004, 1.8)
+    }
+    for (const x of [115, 909]) {
+      c.beginPath()
+      c.ellipse(x, 163, 69, 25, 0, 0, 2 * PI)
+      c.strokeStyle = '#cbc9cf45'
+      c.lineWidth = 1.3
+      c.stroke()
+    }
     c.fillStyle = '#f3f5fa'
     c.fillRect(225, 64, 574, 2)
     c.textAlign = 'center'
@@ -236,6 +249,31 @@ function fittings() {
       V(),
       col,
     )
+  // Form the lower gasket on the same pinched jaw stations as the shell.
+  const ledge = (radius, height, front, back, amount) =>
+    Array.from({ length: 57 }, (_, i) => {
+      const a = (i * PI) / 28
+      return local(
+        radius * Math.sin(a) * (1 - amount * Math.max(0, Math.cos(a))),
+        height,
+        (front + back - (back - front) * Math.cos(a)) / 2,
+      )
+    })
+  edge(ledge(113, 601, -153, 210, 0.18), 0.0048, black)
+  edge(ledge(104, 596, -144, 199, 0.18), 0.0031, '#40424a')
+  // Corrugated, inset chin intake. Follow the compound curve of the jaw.
+  for (let j = 0; j < 4; j++) {
+    const row = Array.from({ length: 12 }, (_, i) => {
+      const x = (i / 11 - 0.5) * 54
+      return local(x, 665 - j * 5.5, -155.7 - j * 1.4 + 0.0075 * x * x)
+    })
+    edge(row, 0.0018, '#0b0c10')
+    edge(
+      row.map((p) => p.clone().add(V(0, 0.0017, 0))),
+      0.00066,
+      '#848895',
+    )
+  }
   for (const row of [0, 1]) {
     const border = Array.from({ length: 49 }, (_, i) => shield(i / 48, row))
     edge(border, row ? 0.0038 : 0.003, black)
@@ -254,12 +292,26 @@ function fittings() {
       pin(p, 0.006, 0.008, black, a)
       pin(p, 0.0032, 0.011, silver, a)
     }
+    // Chin strap anchor and head-restraint tether eye behind the shield pivot.
+    pin(local(s * 137, 682, 117), 0.012, 0.011, black, 0)
+    pin(local(s * 143, 682, 117), 0.009, 0.004, silver, 0)
+    pin(local(s * 146, 682, 117), 0.005, 0.003, '#3c3e42', 0)
+    edge(
+      [
+        local(s * 145, 682, 118),
+        local(s * 139, 681, 139),
+        local(s * 124, 677, 161),
+        local(s * 100, 669, 188),
+      ],
+      0.0032,
+      black,
+    )
     // Moulded air scoops with black mouths at the brow.
     const duct = new T.SphereGeometry(1, 16, 10).scale(0.016, 0.007, 0.03)
-    part(duct, local(s * 65, 849, -68), '#30343c', [-0.78, -s * 0.2, 0])
+    part(duct, local(s * 65, 849, -69), '#30343c', [-0.82, -s * 0.34, 0])
     part(
       new T.SphereGeometry(1, 16, 8).scale(0.011, 0.005, 0.003),
-      local(s * 69, 833, -88),
+      local(s * 72, 833, -88),
       black,
       [-0.45, -s * 0.25, 0],
     )
@@ -280,7 +332,9 @@ let shared
 export function racingHelmet(parent, hero) {
   if (!shared) {
     shared = {
-      high: shell(72),
+      high: shell(88),
+      seal: new T.SphereGeometry(1, 26, 12).scale(0.106, 0.064, 0.12),
+      padding: new T.MeshStandardMaterial({ color: 0x181922, roughness: 0.88 }),
       low: shell(24),
       fittings: fittings(),
       hardware: new T.MeshStandardMaterial({
@@ -291,10 +345,13 @@ export function racingHelmet(parent, hero) {
       visor: new T.MeshPhysicalMaterial({
         map: lens(),
         roughness: 0.115,
-        metalness: 0.6,
+        metalness: 0.54,
+        iridescence: 0.26,
+        iridescenceIOR: 1.37,
+        iridescenceThicknessRange: [180, 355],
         clearcoat: 1,
         clearcoatRoughness: 0.09,
-        envMapIntensity: 0.86,
+        envMapIntensity: 1.12,
       }),
     }
   }
@@ -313,6 +370,10 @@ export function racingHelmet(parent, hero) {
   const glass = mesh(group, shieldMesh, shared.visor)
   const rig = mesh(group, shared.fittings, shared.hardware)
   head.castShadow = head.receiveShadow = glass.receiveShadow = true
+  // Dark, padded neck seal closes the underside when seen from a low camera.
+  const seal = mesh(group, shared.seal, shared.padding, V(0, -0.177, 0))
+  seal.receiveShadow = true
+  rig.receiveShadow = true
   let last = -1,
     age = 0
   group.pose = (team, num, p, dt, distance) => {
@@ -322,7 +383,7 @@ export function racingHelmet(parent, hero) {
       finish.map = graphic(team, num, hero)
     }
     head.geometry = distance > 19 ? shared.low : shared.high
-    rig.visible = distance < 16
+    seal.visible = rig.visible = distance < 16
     age = p ? age + dt : 0
     const corner = clamp((p?.frontAngle || 0) * 2.7, -0.26, 0.26)
     const idle =

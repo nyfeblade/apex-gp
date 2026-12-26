@@ -1,3 +1,4 @@
+import { racingHardware } from './race-hardware.js'
 import { racingHelmet } from './helmet.js'
 import { damageVisuals, refreshFinish } from './wreck.js'
 import * as T from 'three'
@@ -13,6 +14,7 @@ export function garage(tex) {
   const { raw, coarse, nodes, materials } = JSON.parse(
     new TextDecoder().decode(inflateSync(bytes(DATA.car))),
   )
+  const fitHardware = racingHardware()
   const library = {},
     smallParts = {}
   // Tyre markings use the actual angular width of each graphic.
@@ -52,14 +54,63 @@ export function garage(tex) {
       if (t === 5)
         for (let j = 0; j < 6; j++)
           arc(218, 21, '#ddef52', (j * TAU) / 6, (j * TAU) / 6 + 0.38)
+      // Recesses, balanced fastener spacing and a machined shoulder on the
+      // wheel cover. Leave the centre clear for the rotating retention nut.
       arc(134, 4, '#4c4d47')
+      for (let j = 0; j < 48; j++) {
+        const a = (j * TAU) / 48
+        arc(292, 17, '#080a0e', a, a + 0.086)
+        arc(283, 1.8, '#676970', a, a + 0.086)
+        arc(151, 9, '#15181f', a, a + 0.066)
+      }
+      arc(272, 2, '#b8bbc660')
+      arc(168, 3, '#080a0e')
+      arc(173, 1.6, '#b8bcc440')
+      for (let i = 0; i < 16; i++) {
+        c.save()
+        c.rotate((i * TAU) / 16)
+        c.fillStyle = '#090b11'
+        c.beginPath()
+        c.arc(0, -185, 5.5, 0, TAU)
+        c.fill()
+        c.fillStyle = '#706e68'
+        c.fillRect(-2, -187, 4, 3)
+        c.restore()
+      }
+      // Moulded sidewall ribs, a compound indicator and a batch barcode.
+      for (let i = 0; i < 168; i++)
+        arc(344, 9, '#45454c', (i * TAU) / 168, (i * TAU) / 168 + 0.009)
+      for (let i = 0; i < 4; i++) {
+        c.save()
+        c.rotate((i * PI) / 2 + PI / 4)
+        if (i % 2) {
+          c.fillStyle = '#b8b7ac'
+          c.fillRect(-35, -425, 70, 20)
+          c.fillStyle = '#1c1d22'
+          for (let n = -32; n < 31; n += 3)
+            c.fillRect(n, -423, ((n * n) % 5) * 0.5 + 0.5, 16)
+        } else {
+          label(
+            c,
+            'R18  •  ' +
+              ['S', 'M', 'H'][
+                selection ?? (racing && [1, 3].includes(t) ? 0 : 1)
+              ],
+            0,
+            -416,
+            17,
+            '#8b8886',
+          )
+        }
+        c.restore()
+      }
       for (let j = 0; j < 8; j++)
         arc(
           393,
           11,
           compound,
-          (j * Math.PI) / 4 + 0.283,
-          (j * Math.PI) / 4 + 0.502,
+          (j * PI) / 4 + (j % 2 ? 0.16 : 0.452),
+          (j * PI) / 4 + (j % 2 ? 0.333 : 0.625),
         )
       arc(455, 3, '#313337')
       if (racing) {
@@ -105,8 +156,11 @@ export function garage(tex) {
               : 'APEX'
         for (let [k, l] of [...word].entries()) {
           c.save()
-          c.rotate((j * PI) / 2 + (k - (word.length - 1) / 2) * 0.127)
-          label(c, l, 0, -395, 65, compound)
+          c.rotate(
+            (j * PI) / 2 +
+              (k - (word.length - 1) / 2) * (word.length > 4 ? 0.105 : 0.119),
+          )
+          label(c, l, 0, -394, word.length > 4 ? 54 : 62, compound)
           c.restore()
         }
       }
@@ -199,10 +253,10 @@ export function garage(tex) {
       // The original hoop ran across the centre of the visor. Raise its
       // forward span and taper the support down to the existing chassis.
       const material = k.split('_')[1]
-      // The new articulated helmet replaces the static OpenWeld shells.
+      // The articulated helmet and webbing replace the display props.
       if (
         k.startsWith('Body_') &&
-        ['Crown', 'Visor', 'Bone'].includes(material)
+        ['Crown', 'Visor', 'Bone', 'Blue'].includes(material)
       )
         continue
       if (
@@ -231,6 +285,45 @@ export function garage(tex) {
               pos[i] = Math.round(
                 (pos[i] * 100) / (data === coarse ? 185 : 275),
               )
+          }
+        }
+      }
+      // Join the two moulded front-wing sections on the centreline.
+      // The halves remain distinct for corner damage and front jack lifts.
+      if (k.startsWith('WingL_') || k.startsWith('WingR_')) {
+        for (let i = 0; i < pos.length; i += 3)
+          if (Math.abs(pos[i]) <= 333) pos[i] = 0
+      }
+      // Shape the mirror fences around the housing. The old horizontal
+      // splitter and vertical plate formed a rectangular frame around the glass.
+      if (k === 'Body_Aero' || k === 'Body_Carbon') {
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = Math.abs(pos[i]),
+            y = pos[i + 1],
+            z = pos[i + 2]
+          if (z < -5100 || z > -3450) continue
+          if (
+            k === 'Body_Aero' &&
+            x > 6990 &&
+            x < 7360 &&
+            y > 6610 &&
+            y < 7600
+          ) {
+            const u = T.MathUtils.clamp((z + 4950) / 1140, 0, 1)
+            pos[i] = Math.sign(pos[i]) * (6990 + (x - 7180) * 0.71)
+            pos[i + 1] = Math.round(6735 + (y - 6635) * (0.46 + 0.25 * u))
+            pos[i + 2] = Math.round(-4340 + (z + 4370) * 0.76)
+          }
+          if (
+            k === 'Body_Carbon' &&
+            x > 4640 &&
+            x < 7370 &&
+            y > 6600 &&
+            y < 6740
+          ) {
+            pos[i] = Math.sign(pos[i]) * (5980 + (x - 6020) * 0.87)
+            pos[i + 1] = Math.round(6730 + (y - 6670) * 0.55)
+            pos[i + 2] = Math.round(-4350 + (z + 4200) * 0.75)
           }
         }
       }
@@ -445,9 +538,9 @@ export function garage(tex) {
       m.roughnessMap = tex.rubberR
       m.normalMap = tex.rubberN
       m.map = tex.rubber
-      m.normalScale.set(0.26, 0.5)
+      m.normalScale.set(0.22, 0.35)
       m.roughness = 1.08
-      m.envMapIntensity = 0.67
+      m.envMapIntensity = 0.53
       m.onBeforeCompile = (shader) => {
         shader.uniforms.wear = { value: wear }
         shader.fragmentShader =
@@ -469,10 +562,41 @@ export function garage(tex) {
       m.bumpMap = woven
       m.bumpScale = 0.00006
     }
-    if (type === 'Aero' || type === 'Carbon') m.envMapIntensity = 0.39
+    if (type === 'Aero' || type === 'Carbon') m.envMapIntensity = 0.34
+    if (type === 'Carbon' || type === 'CarbonEdge') {
+      m.roughness = 0.55
+      m.specularIntensity = 0.49
+      m.metalness = 0.21
+    }
+    // Inboard carbon lies under the overhang of the sidepods. Bake in
+    // their sky occlusion so distant shadow cascades cannot light the floor.
+    if (type === 'Carbon' || type === 'Aero') {
+      m.onBeforeCompile = (shader) => {
+        shader.vertexShader =
+          'varying float recess;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `
+          #include <begin_vertex>
+          recess = (1.-smoothstep(.092,.14,position.y)) *
+             smoothstep(-1.,-.45,position.z) * (1.-smoothstep(1.,1.75,position.z)) *
+             (1.-smoothstep(.66,.96,abs(position.x)));
+          `,
+          )
+        shader.fragmentShader =
+          'varying float recess;\n' +
+          shader.fragmentShader.replace(
+            '#include <opaque_fragment>',
+            `
+          outgoingLight *= mix(1.,.23,recess);
+          #include <opaque_fragment>
+          `,
+          )
+      }
+    }
     if (type === 'Scarlet') m.envMapIntensity = 1.04
     if (type === 'Aero') {
-      m.roughness = 0.52
+      m.roughness = 0.55
       m.envMapIntensity = 0.26
       m.clearcoat = 0.034
       m.specularIntensity = 0.32
@@ -497,7 +621,8 @@ export function garage(tex) {
       transparent: true,
       depthWrite: false,
       alphaTest: 0.035,
-      roughness: 0.54,
+      roughness: 0.46,
+      metalness: 0.13,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
@@ -650,8 +775,6 @@ export function garage(tex) {
             c = g.attributes.color,
             p = g.attributes.position
           let col = t === 'Scarlet' ? red : new T.Color(materials[t].color)
-          if (t === 'Blue')
-            col = new T.Color().setHSL((number * 0.41) % 1, 0.87, 0.52)
           for (let i = 0; i < c.count; i++) {
             const v = c.getX(i)
             c.setXYZ(i, v * col.r, v * col.g, v * col.b)
@@ -717,6 +840,7 @@ export function garage(tex) {
       }
       return panel
     }
+    const showHardware = fitHardware(car, wheels)
     const damage = damageVisuals(car, links, levels, nodes, parts)
     const rigid = levels.filter(
       ([o]) =>
@@ -741,6 +865,7 @@ export function garage(tex) {
         driver.team !== current
       )
         livery(colors[driver.team], driver.num)
+      showHardware(distance)
       helmet.pose(
         fixed < 0 ? current : fixed,
         fixed < 0 ? numbers[current][0] : number,

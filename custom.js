@@ -18,6 +18,78 @@ export function artwork() {
     const stamp = ['VECTOR', 'QUASAR', 'PULSE', 'LYRA', 'DASH', 'AXIOM'][t]
     const text = names[t].toUpperCase(),
       dark = '#0a1018'
+    const sponsor = ['Kinetic', 'NOVA', 'Arcus', 'Prism', 'Auro', 'Toroid'][t]
+    // Work in the flattened panel space and keep the lettering clear of
+    // inlet lips, cooling louvres, the spine and the return of the floor.
+    function branding(c, n, w, h, back) {
+      const forward = (u) => (back ? 1 - u : u) * w
+      const print = (
+        str,
+        x,
+        y,
+        size,
+        width,
+        color = 'white',
+        face = 'barlow',
+      ) => label(c, str, forward(x), h * y, h * size, color, face, w * width)
+      function mark(x, y, r, ink) {
+        c.save()
+        c.translate(forward(x), h * y)
+        c.transform(1, 0, -0.25, 1, 0, 0)
+        const size = h * r
+        c.fillStyle = ink
+        for (let j = -1; j <= 1; j++) {
+          const len = size * (1 - 0.21 * Math.abs(j))
+          c.fillRect(j * size * 0.35 - size * 0.125, -len / 2, size * 0.25, len)
+        }
+        c.restore()
+      }
+      if (n === 'Pontoon') {
+        // The secondary line runs along the carbon cut-out at the sill.
+        print(text, 0.42, 0.469, 0.409, 0.42)
+        print('APEX GP', 0.425, 0.806, 0.111, 0.177, accent)
+        mark(0.145, 0.38, 0.115, accent)
+        print(stamp, 0.15, 0.503, 0.078, 0.089)
+        print(sponsor, 0.717, 0.62, 0.104, 0.105, accent)
+        print('R A C I N G', 0.716, 0.711, 0.04, 0.072)
+        return true
+      }
+      if (n === 'Cowl') {
+        print(num, 0.348, 0.419, 0.387, 0.235)
+        print(stamp, 0.411, 0.81, 0.1, 0.212, accent)
+        print(sponsor, 0.582, 0.595, 0.125, 0.164)
+        mark(0.63, 0.781, 0.067, 'white')
+        print('APEX', 0.695, 0.795, 0.057, 0.082)
+        print('HYBRID', 0.205, 0.579, 0.053, 0.096)
+        return true
+      }
+      if (n === 'Nose') {
+        print(num, 0.5, 0.353, 0.089, 0.335)
+        mark(0.5, 0.19, 0.037, accent)
+        print(stamp, 0.5, 0.25, 0.018, 0.228)
+        print(sponsor, 0.5, 0.525, 0.027, 0.33)
+        print('R A C I N G', 0.5, 0.553, 0.008, 0.213)
+        print(text, 0.5, 0.779, 0.043, 0.61, accent)
+        print('APEX  GP', 0.5, 0.84, 0.02, 0.37)
+        return true
+      }
+      if (n === 'Fore') {
+        print(short[t], 0.53, 0.417, 0.351, 0.308)
+        print(sponsor, 0.535, 0.747, 0.146, 0.275, accent)
+        return true
+      }
+      if (n === 'Keel') {
+        mark(0.331, 0.42, 0.16, accent)
+        mark(0.669, 0.42, 0.16, accent)
+        return true
+      }
+      if (n === 'Flap') {
+        for (const u of [0.225, 0.775]) print(text, u, 0.51, 0.47, 0.184)
+        return true
+      }
+      return false
+    }
+
     for (let [n, w, h, a, b, z] of [
       ['Cowl', 1536, 640, num, stamp, 2],
       ['Pontoon', 2048, 512, text, 'APEX GP', 2],
@@ -57,34 +129,21 @@ export function artwork() {
             c.translate(w, 0)
             c.scale(-1, 1)
           }
+          if (branding(c, n, w, h, !!i)) {
+            c.restore()
+            continue
+          }
           let y = n === 'Vane' ? (i ? 0.275 : 0.59) : b ? 0.37 : 0.5
           label(
             c,
             a,
             w / 2,
             h * y,
-            n === 'Vane' ? (i ? 38 : 57) : n === 'Nose' ? 184 : h * 0.65,
+            n === 'Vane' ? (i ? 38 : 57) : n === 'Blade' ? h * 0.53 : h * 0.56,
             'white',
             'barlow',
-            n === 'Vane'
-              ? 260
-              : n === 'Halo'
-                ? 426
-                : n === 'Nose'
-                  ? 165
-                  : w * 0.69,
+            n === 'Vane' ? 260 : n === 'Halo' ? 426 : w * 0.635,
           )
-          if (b)
-            label(
-              c,
-              b,
-              w / 2,
-              h * 0.787,
-              n === 'Nose' ? 85 : h * 0.128,
-              accent,
-              'barlow',
-              w * 0.6,
-            )
           if (n === 'Halo')
             for (let s of [-1, 1])
               label(c, stamp, w / 2 + s * 570, 72, 69, accent)

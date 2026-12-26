@@ -1,7 +1,20 @@
+import { gloves } from './pit-gloves.js'
+import {
+  helmet,
+  shield,
+  gasket,
+  socket as wrenchSocket,
+  housing,
+  muffler,
+  hinge,
+  opticalCoating,
+  toolFinish,
+  alloy,
+} from './pit-hardware.js'
 import { wardrobe, livery } from './suit.js'
 import { swatch } from './livery.js'
 import * as T from 'three'
-import { V, mesh, paint, label, clamp, lerp } from './base.js'
+import { V, paint, clamp, lerp } from './base.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 const ink = 0x111521,
   rubber = 0x161a21,
@@ -9,75 +22,6 @@ const ink = 0x111521,
   steel = 0xb4bec8,
   yellow = 0xffc819
 const up = V(0, 1, 0)
-// A lower jaw, brow and small crown follow a racing helmet profile.
-function helmetShell() {
-  const rows = [
-    [-0.139, 0.093, 0.113, 0.033],
-    [-0.132, 0.121, 0.151, 0.033],
-    [-0.094, 0.133, 0.164, 0.023],
-    [-0.053, 0.135, 0.166, 0.015],
-    [-0.016, 0.139, 0.16, 0.005],
-    [0.051, 0.135, 0.148, -0.005],
-    [0.088, 0.121, 0.129, -0.006],
-    [0.117, 0.099, 0.106, -0.006],
-    [0.135, 0.074, 0.078, -0.006],
-    [0.147, 0.046, 0.05, -0.006],
-    [0.152, 0, 0, 0],
-  ]
-  const pos = [],
-    uv = [],
-    ind = []
-  for (let j = 0; j < rows.length; j++)
-    for (let i = 0; i <= 40; i++) {
-      const [y, w, d, z] = rows[j],
-        a = (i * Math.PI) / 20 - Math.PI / 2
-      const k = pos.length / 3
-      pos.push(Math.sin(a) * w, y, z + Math.cos(a) * d)
-      uv.push(i / 40, (y + 0.139) / 0.291)
-      if (i < 40 && j < rows.length - 1)
-        ind.push(k, k + 1, k + 41, k + 41, k + 1, k + 42)
-    }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(ind)
-  g.computeVertexNormals()
-  return g
-}
-const helmet = helmetShell()
-// Section rings follow the curvature of the helmet shell. The outside
-// edge of the lens lies on a rubber gasket instead of cutting the shell.
-function eyeport(lens) {
-  const xyz = [],
-    uv = [],
-    indices = [],
-    n = 36,
-    m = 9
-  for (let j = 0; j <= m; j++)
-    for (let i = 0; i <= n; i++) {
-      const u = i / n,
-        v = j / m
-      const a = (u - 0.5) * (lens ? 2.65 : 2.77)
-      const side = Math.abs(Math.sin(a))
-      const y =
-        (v - 0.47) * (lens ? 0.105 : 0.128) * (1 - 0.38 * side ** 3) +
-        0.005 * side
-      const w = (lens ? 0.145 : 0.1435) - 0.008 * (y / 0.075) ** 2
-      const d =
-        (lens ? 0.177 : 0.173) - (0.022 * y) / 0.075 - 0.005 * (y / 0.075) ** 2
-      const k = xyz.length / 3
-      xyz.push(Math.sin(a) * w, y, 0.014 + Math.cos(a) * d)
-      uv.push(u, v)
-      if (j < m && i < n)
-        indices.push(k, k + 1, k + n + 1, k + 1, k + n + 2, k + n + 1)
-    }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
-  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(indices)
-  g.computeVertexNormals()
-  return g
-}
 // A curved toe, narrow midfoot, padded heel and shaped outsole.
 function racingBoot(sole) {
   const rows = sole
@@ -132,9 +76,7 @@ function racingBoot(sole) {
   g.computeVertexNormals()
   return g
 }
-const shield = eyeport(true),
-  gasket = eyeport(false),
-  boot = racingBoot(false),
+const boot = racingBoot(false),
   sole = racingBoot(true)
 function soleHeight(angle) {
   const vertices = sole.attributes.position
@@ -146,11 +88,12 @@ function soleHeight(angle) {
   return h
 }
 const digit = new T.CapsuleGeometry(1, 1, 3, 6)
-const cube = new RoundedBoxGeometry(1, 1, 1, 2, 0.085),
+const cube = new RoundedBoxGeometry(1, 1, 1, 1, 0.105),
   unit = new T.SphereGeometry(1, 22, 15),
   tube = new T.CylinderGeometry(1, 1, 1, 18)
 export function teamRig(root, badges, detailed) {
   const tailoring = wardrobe(root, detailed)
+  const fingers = detailed ? gloves(root) : null
   let kit
   const surface = new T.MeshStandardMaterial({ roughness: 0.59 })
   const clothMat = new T.MeshStandardMaterial({ roughness: 0.86 })
@@ -186,37 +129,17 @@ export function teamRig(root, badges, detailed) {
     }),
   })
   const hard = new T.MeshStandardMaterial({ roughness: 0.23, metalness: 0.51 })
-  const lens = new T.MeshPhysicalMaterial({
-    metalness: 0.69,
-    clearcoat: 1,
-    clearcoatRoughness: 0.075,
-    roughness: 0.091,
-    envMapIntensity: 1.22,
-    map: paint(768, 192, (c, w, h) => {
-      const g = c.createLinearGradient(0, 0, 0, h)
-      for (const [t, col] of [
-        [0, '#0c1723'],
-        [0.22, '#36567c'],
-        [0.43, '#a1b9cc'],
-        [0.49, '#637184'],
-        [0.57, '#101928'],
-        [1, '#040509'],
-      ])
-        g.addColorStop(t, col)
-      c.fillStyle = g
-      c.fillRect(0, 0, w, h)
-      for (let i = 0; i < 16; i++) {
-        c.fillStyle = i % 3 ? '#c3d6fb68' : '#efffffba'
-        c.fillRect(i * 48, 31 + 18 * Math.sin(i * 0.32), 35, 4)
-        c.fillStyle = '#080c1999'
-        c.fillRect(i * 48, 71, 11, (i % 5) * 6 + 21)
-      }
-      c.fillStyle = '#090d18'
-      c.fillRect(0, 0, w, 20)
-      c.fillStyle = '#879296'
-      c.fillRect(0, 19, w, 2)
-      label(c, 'P I T    /    C R E W', 384, 10, 15, '#f1f1f1', 'tall')
-    }),
+  const lens = opticalCoating()
+  const machined = alloy(),
+    enclosure = toolFinish()
+  const led = new T.MeshBasicMaterial({ toneMapped: false })
+  const accentMetal = new T.MeshStandardMaterial({
+    roughness: 0.314,
+    metalness: 0.33,
+  })
+  const contactMaterial = new T.MeshStandardMaterial({
+    roughness: 0.56,
+    metalness: 0.11,
   })
   const shadow = new T.MeshBasicMaterial({
     transparent: true,
@@ -308,7 +231,6 @@ export function teamRig(root, badges, detailed) {
     const normal = hand.normal?.clone().normalize() || tangent(up, out, r)
     const palm = tangent(hand.fingers || out, normal, r)
     const across = normal.clone().cross(palm).normalize()
-    const rot = basis(across, palm, normal.clone().negate())
     const at = (x, y, z) => vec(vec(vec(hand, across, x), palm, y), normal, z)
     // Handedness follows the local palm frame throughout wrist rotation.
     // Testing against the body axis could flip the thumb at a quarter-turn.
@@ -329,7 +251,16 @@ export function teamRig(root, badges, detailed) {
         axes(delta),
       )
     }
-    ball(hand, 0.047, 0.052, 0.028, ink, clothMat, rot)
+    if (!detailed)
+      ball(
+        hand,
+        0.047,
+        0.052,
+        0.028,
+        ink,
+        clothMat,
+        basis(across, palm, normal.clone().negate()),
+      )
     // The heel of the glove bridges the rotated palm and the actual sleeve.
     const wrist = vec(hand, out, -0.041)
     ball(wrist, 0.039, 0.044, 0.033, 0x12151c, clothMat, axes(out))
@@ -369,6 +300,7 @@ export function teamRig(root, badges, detailed) {
         ),
       )
     }
+    if (fingers) return fingers.glove(at, skin, across, thumb, wrist, radius)
     const thumbRoot = at(0.035 * thumb, -0.023, 0)
     const thumbMid = skin(0.049 * thumb, -0.041, 0.015)
     const thumbEnd = skin(0.027 * thumb, -0.064, 0.014)
@@ -379,20 +311,10 @@ export function teamRig(root, badges, detailed) {
       const length = [0.084, 0.091, 0.085, 0.071][n]
       const base = at(x, 0.023, radius ? -0.004 : 0.001)
       const hinge = skin(x, length * 0.52, 0.013)
-      const mid = skin(x * 0.99, length * 0.78)
       const pad = skin(x * 0.954, length, 0.01)
       bone(base, hinge, 0.0116, 0x242934)
-      if (detailed) {
-        bone(hinge, mid, 0.0111, 0x1c222d)
-        bone(mid, pad, 0.0104, 0x292f38)
-        ball(at(x, 0.023, 0.017), 0.0102, 0.015, 0.009, 0x2f3542, clothMat, rot)
-        box(at(x, 0.021, 0.025), 0.012, 0.011, 0.003, 0x484e58, clothMat, rot)
-      } else bone(hinge, pad, 0.0111)
+      bone(hinge, pad, 0.0111)
     }
-    if (!detailed) return
-    box(at(0, -0.008, 0.027), 0.049, 0.006, 0.004, 0xc9cfd5, clothMat, rot)
-    box(at(0, -0.017, 0.026), 0.046, 0.004, 0.004, accent, clothMat, rot)
-    box(at(0, -0.023, 0.024), 0.041, 0.003, 0.003, 0x555c68, clothMat, rot)
   }
   function mechanic(x, z, f, lean, height, hands, kneel = false, pose = {}) {
     hands = hands.map((h) => contact(h, f))
@@ -469,57 +391,243 @@ export function teamRig(root, badges, detailed) {
     )
     const hp = (a, b, c) => head.clone().add(V(a, b, c).applyQuaternion(face))
     put(helmet, kit.shell, 0xffffff, head, 1, 1, 1, face)
-    ball(hp(0, -0.129, 0.027), 0.121, 0.022, 0.145, ink, surface, face)
-    put(gasket, hard, 0x10121b, head, 1, 1, 1, face)
-    put(shield, lens, 0xe8f2ff, head, 1, 1, 1, face)
-    box(hp(0, -0.098, 0.184), 0.084, 0.039, 0.015, ink, hard, face)
+    // Zip guard and padded collar. Keep all fasteners in the torso frame
+    // so that the belt sits below the ribs when the crew leans forward.
+    const worn = (x, y, z) => hip.clone().add(V(x, y, z).applyQuaternion(suit))
     if (detailed) {
-      box(hp(0, -0.118, 0.181), 0.079, 0.005, 0.013, grey, hard, face)
-      box(hp(0, 0.141, 0.042), 0.042, 0.01, 0.027, ink, hard, face)
-      box(hp(0, -0.097, 0.192), 0.006, 0.031, 0.004, grey, hard, face)
-    }
-    for (const i of [-1, 1]) {
-      ball(hp(0.139 * i, 0.003, 0.025), 0.008, 0.033, 0.034, ink, hard, face)
-      ball(hp(0.146 * i, 0.003, 0.025), 0.004, 0.018, 0.018, steel, hard, face)
-      ball(hp(0.151 * i, 0.003, 0.025), 0.003, 0.011, 0.011, rubber, hard, face)
-      if (detailed)
-        ball(
-          hp(0.154 * i, 0.003, 0.025),
-          0.002,
-          0.005,
-          0.005,
-          steel,
-          hard,
-          face,
-        )
-      if (detailed) {
-        for (let k = 0; k < 3; k++)
-          box(
-            hp(0.022 * i, -0.086 - 0.011 * k, 0.192),
-            0.032,
-            0.005,
-            0.004,
-            0x04060a,
-            hard,
-            face,
-          )
-        ball(
-          hp(0.051 * i, 0.118, 0.058),
-          0.026,
-          0.014,
-          0.039,
-          ink,
-          surface,
-          face,
+      const width = 0.128 * bulk
+      box(
+        worn(0, 0.109, width),
+        0.063,
+        0.042,
+        0.014,
+        0x151d26,
+        contactMaterial,
+        suit,
+      )
+      box(
+        worn(0, 0.108, width + 0.009),
+        0.044,
+        0.026,
+        0.006,
+        grey,
+        machined,
+        suit,
+      )
+      box(
+        worn(-0.009, 0.108, width + 0.013),
+        0.012,
+        0.025,
+        0.005,
+        accent,
+        accentMetal,
+        suit,
+      )
+      // Belt radio on the wheel-gun and jack operators. The short lead
+      // runs from the helmet socket through the shoulder and down the back.
+      if (kneel || index === 13 || index === 15) {
+        const pack = (x, y, z) => worn(x + 0.069, y + 0.117, z - 0.133 * bulk)
+        box(pack(0, 0, 0), 0.083, 0.128, 0.055, ink, contactMaterial, suit)
+        box(
+          pack(0, -0.006, -0.028),
+          0.071,
+          0.092,
+          0.009,
+          0x1f242d,
+          contactMaterial,
+          suit,
         )
         box(
-          hp(0.052 * i, 0.127, 0.064),
+          pack(0, -0.015, -0.033),
+          0.073,
+          0.014,
+          0.004,
+          accent,
+          contactMaterial,
+          suit,
+        )
+        for (let j = 0; j < 4; j++)
+          box(
+            pack(0, 0.026 - 0.008 * j, -0.034),
+            0.046,
+            0.003,
+            0.003,
+            0x05070b,
+            contactMaterial,
+            suit,
+          )
+        rod(
+          pack(-0.027, 0.059, 0),
+          pack(-0.027, 0.079, 0),
+          0.007,
+          grey,
+          machined,
+        )
+        rod(
+          pack(0.024, 0.052, 0),
+          pack(0.024, 0.135, 0),
+          0.005,
+          ink,
+          contactMaterial,
+        )
+        const lead = new T.CatmullRomCurve3([
+          pack(-0.027, 0.077, 0),
+          worn(0.047, 0.24, -0.159 * bulk),
+          worn(0.106, 0.365, -0.155 * bulk),
+          worn(0.119, 0.49, -0.157 * bulk),
+          vec(vec(collar, front, -0.145), across, 0.089),
+          hp(0.081, -0.065, -0.128),
+          hp(0.068, -0.065, -0.097),
+        ]).getPoints(18)
+        for (let j = 1; j < lead.length; j++)
+          rod(lead[j - 1], lead[j], 0.0048, 0x0b0d13, contactMaterial)
+        box(
+          worn(0.116, 0.427, -0.15 * bulk),
+          0.03,
           0.023,
+          0.026,
+          ink,
+          contactMaterial,
+          suit,
+        )
+      }
+    }
+
+    ball(hp(0, -0.105, 0.016), 0.112, 0.033, 0.138, ink, surface, face)
+    put(gasket, contactMaterial, 0x080912, head, 1, 1, 1, face)
+    put(
+      shield,
+      lens,
+      [0xffffff, 0xfff3e2, 0xe6fbff][index % 3],
+      head,
+      1,
+      1,
+      1,
+      face,
+    )
+    // Recessed chin intake, central bridge and crown extractor.
+    box(
+      hp(0, -0.098, 0.189),
+      0.076,
+      0.039,
+      0.012,
+      0x070810,
+      contactMaterial,
+      face,
+    )
+    box(hp(0, -0.099, 0.196), 0.006, 0.036, 0.002, grey, hard, face)
+    if (detailed) {
+      box(
+        hp(0, -0.121, 0.188),
+        0.061,
+        0.005,
+        0.008,
+        grey,
+        contactMaterial,
+        face,
+      )
+      box(hp(0, 0.147, 0.036), 0.041, 0.009, 0.031, ink, contactMaterial, face)
+      box(
+        hp(0, 0.145, 0.051),
+        0.028,
+        0.004,
+        0.006,
+        0x02030b,
+        contactMaterial,
+        face,
+      )
+    }
+    for (const i of [-1, 1]) {
+      const pivot = hp(0.137 * i, 0.002, 0.027)
+      const pin = face.clone().multiply(axes(V(i, 0, 0)))
+      put(hinge, contactMaterial, 0x111521, pivot, 1, 1, 1, pin)
+      put(
+        tube,
+        machined,
+        steel,
+        hp(0.151 * i, 0.002, 0.027),
+        0.014,
+        0.004,
+        0.014,
+        pin,
+      )
+      put(
+        tube,
+        hard,
+        rubber,
+        hp(0.154 * i, 0.002, 0.027),
+        0.009,
+        0.003,
+        0.009,
+        pin,
+      )
+      if (detailed) {
+        box(hp(0.156 * i, 0.002, 0.027), 0.002, 0.009, 0.002, steel, hard, face)
+        const fin = face
+          .clone()
+          .multiply(
+            new T.Quaternion().setFromEuler(new T.Euler(-0.71, 0, -i * 0.29)),
+          )
+        box(
+          hp(0.049 * i, 0.122, 0.054),
+          0.034,
+          0.013,
+          0.043,
+          0x181e27,
+          contactMaterial,
+          fin,
+        )
+        box(
+          hp(0.049 * i, 0.111, 0.071),
+          0.022,
+          0.009,
           0.006,
-          0.017,
-          rubber,
-          surface,
-          face,
+          0x04060a,
+          contactMaterial,
+          fin,
+        )
+        for (let j = 0; j < 3; j++) {
+          box(
+            hp(0.02 * i, -0.086 - 0.011 * j, 0.195),
+            0.027,
+            0.003,
+            0.003,
+            0x48505c,
+            contactMaterial,
+            face,
+          )
+        }
+        // Split visor tear-off post and two snap rivets by the jaw line.
+        const post = face.clone().multiply(axes(V(i * 0.74, 0.03, 0.67)))
+        put(
+          tube,
+          hard,
+          steel,
+          hp(0.112 * i, 0.006, 0.119),
+          0.006,
+          0.012,
+          0.006,
+          post,
+        )
+        put(
+          tube,
+          hard,
+          ink,
+          hp(0.117 * i, 0.006, 0.124),
+          0.004,
+          0.004,
+          0.004,
+          post,
+        )
+        put(
+          tube,
+          hard,
+          steel,
+          hp(0.131 * i, -0.066, 0.034),
+          0.006,
+          0.004,
+          0.006,
+          pin,
         )
       }
       const seat = axis(0.099 * i, 0, 0),
@@ -581,6 +689,24 @@ export function teamRig(root, badges, detailed) {
             clothMat,
           )
         }
+        box(
+          local(0, 0.033, -0.077),
+          0.055,
+          0.036,
+          0.009,
+          0x0f141c,
+          contactMaterial,
+          shoe,
+        )
+        box(
+          local(0, 0.032, -0.082),
+          0.036,
+          0.009,
+          0.003,
+          accent,
+          contactMaterial,
+          shoe,
+        )
         box(local(0, 0.052, 0.059), 0.093, 0.021, 0.006, ink, clothMat, shoe)
         box(local(0, 0.055, 0.065), 0.044, 0.006, 0.004, accent, clothMat, shoe)
       }
@@ -605,30 +731,98 @@ export function teamRig(root, badges, detailed) {
   }
   function gun(side, x, y, z, hit) {
     const pt = (a, b = 0, c = 0) => V(side * (x + a), y + b, z + c)
-    rod(pt(0), pt(0.122), 0.034, steel)
-    rod(pt(0.01), pt(0.064), 0.04, grey)
-    for (let k = 0; k < 6; k++) {
-      const a = 0.015 + 0.008 * k
-      rod(pt(a), pt(a + 0.0027), 0.041, steel)
+    const barrel = axes(V(side, 0, 0))
+    put(wrenchSocket, machined, 0xffffff, pt(0), 1, 1, 1, barrel)
+    // Annular recesses on the machined drive socket catch the light as
+    // it leaves the nut. The tip stays at the gun's original origin.
+    if (detailed)
+      for (let i = 0; i < 5; i++) {
+        const a = 0.017 + i * 0.009
+        rod(pt(a), pt(a + 0.003), 0.0407, grey, contactMaterial)
+      }
+    put(housing, enclosure, 0xffffff, pt(0), 1, 1, 1, barrel)
+    put(muffler, machined, 0xe0e5ee, pt(0), 1, 1, 1, barrel)
+    rod(pt(0.071), pt(0.08), 0.033, 0x171d24)
+    rod(pt(0.081), pt(0.084), 0.033, 0xe4b451, accentMetal)
+    rod(pt(0.108), pt(0.111), 0.061, 0xa5aeb7, machined)
+    rod(pt(0.144), pt(0.151), 0.0725, team, accentMetal)
+    rod(pt(0.241), pt(0.253), 0.0746, team, accentMetal)
+    rod(pt(0.256), pt(0.258), 0.0705, 0xb7bec5, machined)
+    // Fasteners around the front gearbox and the finned exhaust.
+    for (let k = 0; k < 8; k++) {
+      const theta = (2 * Math.PI * k) / 8
+      const screw = V(0, Math.cos(theta), Math.sin(theta))
+      const rot = axes(screw)
+      put(
+        tube,
+        machined,
+        steel,
+        vec(pt(0.127), screw, 0.063),
+        0.0045,
+        0.004,
+        0.0045,
+        rot,
+      )
+      put(
+        tube,
+        hard,
+        ink,
+        vec(pt(0.127), screw, 0.0655),
+        0.0023,
+        0.001,
+        0.0023,
+        rot,
+      )
     }
-    rod(pt(0.096), pt(0.145), 0.058, 0x2a3039)
-    rod(pt(0.111), pt(0.117), 0.061, steel)
-    rod(pt(0.115), pt(0.311), 0.067, ink)
-    rod(pt(0.152), pt(0.254), 0.071, hit ? yellow : team)
     rod(pt(0.228), pt(0.26, -0.156), 0.03, rubber)
     rod(pt(0.256, -0.136), pt(0.26, -0.161), 0.033, grey)
     rod(pt(0.203, -0.053), pt(0.208, -0.096), 0.009, yellow)
-    rod(pt(0.287), pt(0.399, 0.01), 0.03, steel)
-    rod(pt(0.396, 0.01), pt(0.415, 0.012), 0.036, hit ? 0x30ff84 : yellow)
-    for (let k = 0; k < 7; k++) {
-      const a = 0.267 + 0.007 * k
-      rod(pt(a), pt(a + 0.0035), 0.069, grey)
-    }
-    rod(pt(0.362), pt(0.39), 0.038, ink)
-    for (let n = -1; n <= 1; n += 2) {
-      box(pt(0.195, 0.002, n * 0.069), 0.064, 0.025, 0.005, ink)
-      for (let j = 0; j < 4; j++)
-        box(pt(0.174 + j * 0.014, 0.003, n * 0.072), 0.006, 0.017, 0.005, steel)
+    rod(pt(0.35), pt(0.376), 0.037, 0x20242e)
+    rod(pt(0.375), pt(0.383), 0.039, team, accentMetal)
+    rod(pt(0.391), pt(0.41), 0.037, 0x191c24)
+    rod(pt(0.401), pt(0.405), 0.038, hit ? 0x44fc7a : 0xff9c12, led)
+    rod(pt(0.41), pt(0.415), 0.026, 0x0a0c10)
+    for (const n of [-1, 1]) {
+      // Tool status readout mounted on the tangential flat of the housing.
+      box(
+        pt(0.196, 0.001, 0.071 * n),
+        0.075,
+        0.032,
+        0.006,
+        0x242d37,
+        contactMaterial,
+      )
+      box(
+        pt(0.196, 0.001, 0.074 * n),
+        0.063,
+        0.025,
+        0.004,
+        0x06080c,
+        contactMaterial,
+      )
+      for (let j = 0; j < 6; j++) {
+        const pos = 0.173 + j * 0.009
+        box(
+          pt(pos, 0.005, 0.0765 * n),
+          0.006,
+          0.007,
+          0.0015,
+          hit || j < 3 ? (hit ? 0x53eaaa : 0xffba39) : 0x272c33,
+          led,
+        )
+        box(pt(pos, -0.005, 0.0765 * n), 0.005, 0.002, 0.0015, 0xcaced2, hard)
+      }
+      for (const d of [-1, 1])
+        put(
+          tube,
+          machined,
+          steel,
+          pt(0.196 + 0.034 * d, 0.001, 0.074 * n),
+          0.002,
+          0.002,
+          0.002,
+          axes(V(0, 0, n)),
+        )
     }
     // Positive coupler engagement, flexible strain relief and a continuous
     // hose loop outside the kneeling leg. Its top is fixed to the reel.
@@ -680,6 +874,7 @@ export function teamRig(root, badges, detailed) {
   function begin(col, detail, t, id) {
     kit = livery(id, detail, badges)
     tailoring.start(kit)
+    fingers?.begin()
     index = 0
     time = t
     team = swatch[id]
@@ -688,6 +883,7 @@ export function teamRig(root, badges, detailed) {
   }
   function end() {
     tailoring.end()
+    fingers?.end()
     for (const list of sets.values()) {
       list.instanceMatrix.needsUpdate = true
       list.instanceColor.needsUpdate = true

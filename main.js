@@ -800,7 +800,7 @@ async function init() {
       cam.rotateZ(0.6 * shock * Math.sin(time * 58))
     } else cam.rotateZ(motion * camLean * (view === 0 ? 0.7 : 0.28))
     cam.updateProjectionMatrix()
-    shadow(pos.clone().addScaledVector(dir, 6))
+    shadow(cinema(player) ? pos : pos.clone().addScaledVector(dir, 6))
     const n = r.countdown > 0 ? Math.floor((4.25 - r.countdown) / 0.635) : 0
     env.lights.forEach((m, i) => m.color.set(i < n ? 0xff1017 : 0x381215))
   }
@@ -932,6 +932,22 @@ async function init() {
       : film.active() === 'intro'
         ? 'intro' + options.weather
         : ''
+    // Give small details a tighter shadow texel footprint in the garage
+    // and during service. On track keep the full width for nearby traffic.
+    const close = !playing || (playing && cinema(r.player))
+    const span = close ? 5 : 15
+    if (key.shadow.camera.right !== span) {
+      Object.assign(key.shadow.camera, {
+        left: -span,
+        right: span,
+        top: span * 0.94,
+        bottom: -span * 0.94,
+      })
+      key.shadow.camera.updateProjectionMatrix()
+      key.shadow.normalBias = close ? 0.0027 : 0.009
+      key.shadow.bias = close ? -0.000043 : -0.00018
+      key.shadow.needsUpdate = true
+    }
     key.shadow.autoUpdate = !staticPose
     if (staticPose && staticPose !== shadowScene) key.shadow.needsUpdate = true
     shadowScene = staticPose

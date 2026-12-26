@@ -278,6 +278,26 @@ function floorMap() {
       c.fillRect(rnd() * 600, y + rnd() * 52, 70 + rnd() * 440, 1.6)
     }
   }
+  // Match the perimeter cabinets and their four casters. The photo
+  // lights reach the floor through the open garage even on low detail.
+  function contact(x, z, width, depth, colour) {
+    c.save()
+    c.translate((x + 5) * 153.6, (z + 3.5) * 153.6)
+    c.scale(width * 153.6, depth * 153.6)
+    const fade = c.createRadialGradient(0, 0, 0, 0, 0, 1)
+    fade.addColorStop(0, colour)
+    fade.addColorStop(1, '#06090f00')
+    c.fillStyle = fade
+    c.fillRect(-1, -1, 2, 2)
+    c.restore()
+  }
+  for (const s of [-1, 1]) {
+    const mid = s * 3.39
+    contact(mid, -1.13, 0.79, 0.71, '#08090ddb')
+    for (const ax of [-0.24, 0.24])
+      for (const az of [-0.24, 0.24])
+        contact(mid + ax, -1.13 + az, 0.102, 0.086, '#080910fa')
+  }
   const edge = c.createLinearGradient(0, 0, 0, 172)
   edge.addColorStop(0, '#00040ce6')
   edge.addColorStop(1, '#05070d00')
@@ -611,7 +631,23 @@ export function filmSet(scene) {
       for (const az of [-0.24, 0.24]) {
         const u = x - s * 0.23 + ax,
           v = -1.13 + az
-        rod([u, 0.135, v], [u, 0.246, v], 0.034, metal)
+        box(u, 0.251, v, 0.13, 0.027, 0.15, ink)
+        rod([u, 0.187, v], [u, 0.245, v], 0.044, metal)
+        for (const side of [-1, 1]) {
+          box(u, 0.145, v + side * 0.05, 0.068, 0.127, 0.012, metal, steel)
+          rod(
+            [u, 0.102, v + side * 0.037],
+            [u, 0.102, v + side * 0.043],
+            0.059,
+            ink,
+          )
+          rod(
+            [u, 0.102, v + side * 0.051],
+            [u, 0.102, v + side * 0.061],
+            0.022,
+            metal,
+          )
+        }
         rod([u, 0.102, v - 0.04], [u, 0.102, v + 0.04], 0.1, rubber, matte)
       }
     // Stencilled station panels at the ends of the electronics wall.

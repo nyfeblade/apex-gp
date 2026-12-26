@@ -58,15 +58,57 @@ export function livery(index, accent, badge) {
       rear = w * 0.75
     strip(front - 5, 0, 10, 550, '#1b1525a8')
     strip(front, 0, 2, 550, '#ffffff55')
+    for (let y = 49; y < 526; y += 8) {
+      strip(front - 4, y, 4, 3, '#b5b8bd')
+      strip(front + 1, y + 3, 4, 3, '#929698')
+    }
+    strip(front - 10, 69, 20, 34, '#242a39')
+    strip(front - 5, 81, 10, 39, '#888d93')
+    strip(front - 2, 95, 4, 19, '#19222b')
     crest(front - 83, 182, 1.36)
     label(c, short[index], front + 85, 176, 72, 'white', 'barlow', 135)
     label(c, 'MOTORSPORT', front + 88, 221, 22, 'white', 'cond', 130)
-    crest(rear, 213, 2.37)
+    crest(rear, 213, 2.02)
     label(c, names[index].toUpperCase(), rear, 370, 68, light, 'barlow', 345)
     label(c, 'FORMULA    /    RACING', rear, 435, 27, light, 'cond', 303)
-    for (const x of [front - 114, front + 114]) {
-      strip(x - 37, 290, 74, 33, black)
-      label(c, 'RACE', x, 305, 25, light, 'barlow', 62)
+    // Reinforced shoulder yokes and zippered pockets are part of the cloth.
+    for (const x of [front, rear]) {
+      for (const side of [-1, 1]) {
+        const edge = x + side * 167
+        c.save()
+        c.translate(edge, 0)
+        c.scale(side, 1)
+        c.fillStyle = '#080c18a1'
+        c.beginPath()
+        c.moveTo(-44, 0)
+        c.lineTo(126, 0)
+        c.lineTo(115, 153)
+        c.lineTo(4, 96)
+        c.fill()
+        for (let j = 0; j < 23; j++) {
+          strip(j * 5, 93 + j * 2.55, 3, 2, '#ffffff74')
+        }
+        strip(-31, 38, 123, 8, trim)
+        c.restore()
+      }
+    }
+    for (const side of [-1, 1]) {
+      const x = front + side * 124
+      c.save()
+      c.translate(x, 420)
+      c.rotate(-side * 0.28)
+      strip(-8, -58, 16, 125, '#210d16a1')
+      strip(1, -56, 3, 122, '#eeeeee57')
+      strip(-7, -55, 17, 27, '#222835')
+      strip(-3, -42, 9, 38, '#b7b8bf')
+      c.restore()
+    }
+    for (const x of [front, rear]) {
+      strip(x - 153, 560, 35, 114, '#2d3342')
+      strip(x + 118, 560, 35, 114, '#2d3342')
+      for (let y = 565; y < 664; y += 8)
+        for (const i of [-150, -123, 120, 147])
+          strip(x + i, y, 2, 5, '#ced3dfbb')
     }
     weave(c, w, h)
   })
@@ -91,20 +133,33 @@ export function livery(index, accent, badge) {
       c.scale(1.24, 1.38)
       badge(c, index)
       c.restore()
-      label(c, short[index], x, 315, 46, light, 'barlow', 133)
-      rect(x - 80, 362, 160, 38, dark)
-      label(c, 'PERFORMANCE', x, 379, 27, light, 'cond', 143)
+      // Elbow patches compress with the sleeve's UVs as the arm folds.
+      rect(x - 46, 296, 92, 4, trim)
+      for (let y = 485; y <= 639; y += 23) {
+        c.fillStyle = '#0a0c1557'
+        c.beginPath()
+        c.roundRect(x - 81, y, 162, 18, 8)
+        c.fill()
+        rect(x - 63, y + 1, 126, 2, '#fbfbfb45')
+      }
+      for (let y = 460; y < 654; y += 10)
+        for (const k of [-1, 1]) rect(x + k * 89, y, 2, 6, '#ebedf29d')
+      rect(x - 80, 337, 160, 41, dark)
+      label(c, 'PIT CREW', x, 357, 27, light, 'cond', 143)
       c.save()
       c.translate(x, 815)
       c.rotate(Math.PI / 2)
-      label(c, 'RACE', 0, 0, 39, light, 'barlow', 116)
+      label(c, short[index], 0, 0, 41, light, 'barlow', 116)
       c.restore()
-      for (let i = 0; i < 4; i++) rect(x - 57, 866 + i * 15, 114, 6, trim)
+      for (let i = 0; i < 3; i++) rect(x - 54, 882 + 10 * i, 108, 4, trim)
+      for (let j = -90; j < 89; j += 11) rect(x + j, 935, 6, 2, '#dedee9')
+      for (const p of [-75, 75])
+        for (let j = 700; j < 865; j += 16) rect(x + p, j, 2, 10, '#c9c9cc68')
     }
     weave(c, w, h)
   })
   const pants = paint(512, 1024, (c, w, h) => {
-    c.fillStyle = index === 0 ? team : dark
+    c.fillStyle = dark
     c.fillRect(0, 0, w, h)
     for (let x of [0, 256, 512]) {
       c.fillStyle = black
@@ -113,6 +168,13 @@ export function livery(index, accent, badge) {
       c.fillRect(x - 31, 0, 5, h)
     }
     for (let x of [128, 384]) {
+      c.fillStyle = team
+      c.beginPath()
+      c.roundRect(x - 82, 115, 164, 151, 13)
+      c.fill()
+      c.fillStyle = black
+      c.fillRect(x - 77, 138, 154, 12)
+      label(c, short[index], x, 204, 48, light, 'barlow', 120)
       c.fillStyle = '#151922'
       c.beginPath()
       c.roundRect(x - 118, 331, 236, 312, 56)
@@ -121,7 +183,11 @@ export function livery(index, accent, badge) {
         c.fillStyle = '#ffffff15'
         c.fillRect(x - 92, 386 + 23 * j, 184, 6)
       }
-      label(c, short[index], x, 727, 64, light, 'barlow', 135)
+      for (let y = 356; y < 624; y += 9)
+        for (const edge of [-108, 108]) c.fillRect(x + edge, y, 2, 6)
+      c.fillStyle = trim
+      c.fillRect(x - 72, 722, 144, 7)
+      c.fillRect(x - 58, 738, 116, 3)
     }
     c.fillStyle = black
     c.fillRect(0, 826, w, 210)
@@ -145,21 +211,60 @@ export function livery(index, accent, badge) {
       c.closePath()
       c.fill()
     }
+    // Wrap from cheek to crown. Reserve the visor opening and the pivot
+    // discs for physical hardware. Twin chevrons continue across the UV seam.
+    for (const x of [0, 512]) {
+      for (const [pad, col] of [
+        [0, trim],
+        [6, black],
+        [20, '#343945'],
+        [24, dark],
+      ]) {
+        const dir = x ? 1 : -1
+        for (const seam of x ? [0] : [0, 1024]) {
+          c.fillStyle = col
+          c.beginPath()
+          c.moveTo(x + seam + dir * 24, 289 + pad)
+          c.lineTo(x + seam + dir * 181, 167 + pad)
+          c.lineTo(x + seam + dir * 138, 270 + pad)
+          c.lineTo(x + seam + dir * 45, 337 + pad)
+          c.fill()
+        }
+      }
+    }
     c.save()
-    c.translate(676, 260)
-    c.scale(1.32, 1.35)
+    c.translate(694, 239)
+    c.scale(1.07, 1.14)
     badge(c, index)
     c.restore()
-    label(c, short[index], 766, 406, 47, light, 'barlow', 165)
-    for (const x of [51, 462]) {
-      c.fillStyle = '#050609'
-      c.fillRect(x - 50, 192, 100, 41)
-      label(c, short[index], x, 212, 39, light, 'barlow', 88)
-    }
-    for (const x of [0, 256, 512, 768]) {
+    for (const x of [256, 768]) {
+      c.fillStyle = dark
+      c.fillRect(x - 41, 3, 82, 126)
       c.fillStyle = trim
-      c.fillRect(x - 6, 45, 12, 77)
+      for (const s of [-1, 1]) c.fillRect(x + 47 * s, 3, 4, 127)
+      c.fillStyle = '#dce6ee'
+      c.fillRect(x - 30, 117, 60, 2)
     }
+    for (const x of [856, 606]) {
+      c.fillStyle = '#d6dada'
+      c.beginPath()
+      c.roundRect(x, 316, 75, 37, 5)
+      c.fill()
+      c.fillStyle = '#2a2c30'
+      for (let b = 0; b < 17; b++)
+        c.fillRect(x + 5 + b * 4, 322, 1 + (b % 3), 22)
+    }
+    for (const x of [145, 367]) {
+      c.fillStyle = '#a4aab0'
+      for (let n = 0; n < 8; n++) c.fillRect(x - 24 + n * 6, 403, 3, 9)
+    }
+    c.fillStyle = '#080b10'
+    c.fillRect(0, 481, w, 31)
+    c.fillStyle = '#414652'
+    c.fillRect(0, 482, w, 4)
+    c.fillStyle = trim
+    c.fillRect(0, 469, w, 4)
+    label(c, short[index], 256, 151, 33, light, 'barlow', 110)
   })
   const mat = (map, roughness = 0.84) =>
     new T.MeshStandardMaterial({
@@ -177,7 +282,7 @@ export function livery(index, accent, badge) {
     pants: mat(pants),
     shell: new T.MeshPhysicalMaterial({
       map: lids,
-      roughness: 0.24,
+      roughness: 0.28,
       clearcoat: 0.77,
       metalness: 0.25,
     }),
@@ -321,11 +426,11 @@ export function wardrobe(root, detailed) {
       let w, h
       if (torso) {
         w =
-          0.184 -
+          0.179 -
           0.029 * Math.sin(t * Math.PI * 1.98) +
           0.008 * Math.sin(t * Math.PI)
         h =
-          0.132 +
+          0.127 +
           0.013 * Math.cos(t * 8.4) +
           0.012 * Math.exp(-77 * (t - 0.7) ** 2)
         if (t > 0.82) {
@@ -340,14 +445,19 @@ export function wardrobe(root, detailed) {
         )
         w =
           (0.08 +
-            0.006 * Math.sin(t * 11.1) -
+            0.009 * Math.sin(t * 11.1) -
             0.03 * t +
             0.008 * Math.exp(-40 * t * t) +
-            0.004 * joint) *
+            0.009 * joint) *
           cap
         h = w * (1.046 + 0.042 * Math.cos(4 * t))
       } else {
-        w = 0.106 + 0.011 * Math.sin(t * 10.8) - 0.043 * t - 0.004 * joint
+        w =
+          0.106 +
+          0.009 * Math.sin(t * 10.8) -
+          0.046 * t -
+          0.005 * joint +
+          0.006 * Math.exp(-145 * (t - 0.72) ** 2)
         h = w * 1.057
       }
       const cuff = Math.exp(-205 * (t - 0.891) ** 2)
@@ -355,8 +465,7 @@ export function wardrobe(root, detailed) {
       const crease = torso
         ? 0.016 + 0.052 * waist
         : 0.026 + joint * 0.054 + 0.029 * cuff
-      const inward =
-        Math.sign(normal.dot(rp)) * Math.sign(Z.dot(d2) - Z.dot(d1))
+      const inward = Math.sign(Z.dot(d2) - Z.dot(d1))
       const cowl = torso ? Math.exp(-42 * (t - 0.99) ** 2) : 0
       const root = arm ? Math.exp(-45 * t * t) : 0
       const falloff = Math.exp(-22 * (t - 0.95) ** 2)
@@ -370,12 +479,18 @@ export function wardrobe(root, detailed) {
         const crinkle =
           Math.sin(t * 111 + sn * 3.52 + cs * 3.04 + seed) *
           (0.5 + 0.5 * Math.cos(t * 14 - sn * 1.8))
+        // Ribbed protection on the outside of the joint. Squeeze folds
+        // into the inside of the elbow, where the fabric bunches up.
+        const guard = !torso ? Math.max(0, -inward * cs) * joint : 0
+        const pleat = 0.5 + 0.5 * Math.sin(166 * t + sn * 1.4)
         const detail =
+          0.045 * guard * pleat +
           fold * crease +
           crinkle * (0.017 + 0.043 * pinch + 0.025 * waist + 0.013 * cuff)
-        const bulge = (1 + detail - 0.13 * pinch + 0.048 * joint * flex) * size
-        const x = w * sn * bulge,
-          y = h * cs * bulge
+        const bulge = (1 + detail - 0.18 * pinch + 0.092 * guard * flex) * size
+        const flank = torso ? 0.15 * cs * cs : 0
+        const x = w * sn * bulge * (1 + flank),
+          y = h * cs * bulge * (1 + (torso ? 0.18 * sn * sn : 0))
         const underarm = arm ? root * (sn * X.y + cs * Z.y) : 0
         // Occlusion from the helmet, armpits, cuffs and the inside of
         // the joint gives the seams depth even under a diffuse sky.

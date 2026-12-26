@@ -94,7 +94,19 @@ export function instruments(car, woven, badges, getTeam) {
         6,
       )
     }
-    cap(x, y, 30, 11, 12, 10, trim, 14)
+    cap(x, y, 30, 11, 12, 10, trim, 28)
+    // Knurled grip on the rotary switches and white detent witness marks.
+    for (let tooth = 0; tooth < 20; tooth++) {
+      const a = (tooth * TAU) / 20
+      part(
+        new T.BoxGeometry(1.4, 2.4, 7).rotateZ(a),
+        x + 11.6 * Math.cos(a),
+        y + 11.6 * Math.sin(a),
+        31,
+        0x11141b,
+      )
+    }
+    cap(x, y, 35, 9, 10.7, 1.5, 0x3b3e42, 28)
     part(
       new RoundedBoxGeometry(7, 24, 8, 2, 2).rotateZ(-i * 0.84),
       x,
@@ -110,6 +122,26 @@ export function instruments(car, woven, badges, getTeam) {
       0xfffce1,
     )
     legends.push([x, -69, 20, ['DIFF', 'STRAT', 'ERS'][i + 1], 6])
+  }
+  // Recessed status lights and their stamped metal ferrules.
+  for (const sign of [-1, 1]) {
+    for (let j = 0; j < 3; j++) {
+      const x = sign * (76 + j * 8),
+        y = -63
+      cap(x, y, 19.8, 3.3, 3.7, 2.2, 0x393c43, 12)
+      cap(x, y, 21, 2.1, 2.6, 1.6, [0x305143, 0x694822, 0x542020][j], 12)
+    }
+    for (let j = 0; j < 4; j++) {
+      const x = sign * [90, 91, 92, 91][j],
+        y = 53 - j * 33
+      for (const side of [-1, 1])
+        cap(x + side * 9, y + side * 9, 20, 1.3, 1.6, 2, 0x797e84, 8)
+    }
+    // Lever shanks are behind the handles. The working shift tabs remain
+    // on the moving fingertip rig, which supplies the paddle travel.
+    box(sign * 86, 24, -23, 47, 12, 9, 3, 0x252832)
+    cap(sign * 84, 25, -29, 4, 4, 6, 0x787b87)
+    box(sign * 108, -35, -25, 33, 14, 5, 2, 0x1b1d21)
   }
   const model = mesh(
     pivot,
@@ -169,6 +201,23 @@ export function instruments(car, woven, badges, getTeam) {
     new T.MeshBasicMaterial({ map: dial }),
     V(0, 17, 27.1),
   )
+  // Use a roughness-controlled clear surface on the LCD without washing
+  // out the digits when the sun crosses the cockpit.
+  const glass = mesh(
+    pivot,
+    new T.PlaneGeometry(132.1, 78.1),
+    new T.MeshStandardMaterial({
+      color: 0x17243a,
+      metalness: 0.68,
+      roughness: 0.22,
+      transparent: true,
+      opacity: 0.093,
+      depthWrite: false,
+      envMapIntensity: 0.55,
+    }),
+    V(0, 17, 27.25),
+  )
+  glass.renderOrder = 1
   const ctx = dial.image.getContext('2d')
   let lastKey = ''
   function update(p, dt, angle) {
@@ -182,7 +231,23 @@ export function instruments(car, woven, badges, getTeam) {
         ? mix(pivot.rotation.z, steer, dt * 31)
         : steer
     arms(p, dt)
-    if (!p) return
+    if (!p) {
+      if (lastKey !== 'park') {
+        lastKey = 'park'
+        ctx.fillStyle = '#080c13'
+        ctx.fillRect(0, 0, 640, 368)
+        for (let j = 0; j < 15; j++) {
+          ctx.beginPath()
+          ctx.arc(26 + j * 42, 24, 11, 0, TAU)
+          ctx.fillStyle = '#18202e'
+          ctx.fill()
+        }
+        label(ctx, 'APEX GP', 320, 171, 103, '#bfcad5')
+        label(ctx, 'S T A N D B Y', 320, 254, 27, '#84b6cb', 'tall')
+        dial.needsUpdate = true
+      }
+      return
+    }
     const speed = Math.round(p.v * 3.6),
       gear = p.retired ? 'N' : p.reverse ? 'R' : p.gear,
       n = Math.round(revs(p, p.s < 0 && p.v < 0.3) * 15)

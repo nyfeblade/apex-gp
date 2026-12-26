@@ -77,6 +77,8 @@ function scar(m) {
   scratches ??= lacerations()
   const mat = m.clone()
   mat.onBeforeCompile = (s) => {
+    // Retain the base finish (including inboard shading) across an impact.
+    m.onBeforeCompile(s)
     s.uniforms.scarMap = { value: scratches }
     s.vertexShader =
       'attribute float crush; attribute vec2 scrapeUV; varying float vDamage; varying vec2 vScrape;\n' +
@@ -104,7 +106,7 @@ function scar(m) {
           '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.91,mask);',
         )
   }
-  mat.customProgramCacheKey = () => 'impact-v3'
+  mat.customProgramCacheKey = () => 'impact-v4:' + m.customProgramCacheKey()
   damaged.set(m, mat)
   return mat
 }

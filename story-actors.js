@@ -73,38 +73,89 @@ function loft(parent, m, rows, options = {}) {
     idx = [],
     n = options.n || 48
   const folds = options.folds || 0
+  const panel = options.sleeve || options.front
+  const ring = panel ? n + 1 : n
+  // Put the UV seam under the arm. Each sleeve and both sides of the
+  // jacket can then carry their own lettering without a mirrored copy.
+  const pleats = []
+  const occlusion = []
   for (let j = 0; j < rows.length; j++) {
     const [h, w, d, z = 0, offset = 0] = rows[j]
-    const v = (h - rows[0][0]) / (rows.at(-1)[0] - rows[0][0])
-    for (let i = 0; i < n; i++) {
-      const a = (tau * i) / n,
+    // A rolled collar reverses direction at the top. Its cross-section
+    // follows the ring order rather than the distance between endpoints.
+    const v = options.rolled
+      ? j / (rows.length - 1)
+      : (h - rows[0][0]) / (rows.at(-1)[0] - rows[0][0])
+    for (let i = 0; i < ring; i++) {
+      const a = (tau * i) / n - (panel ? ((options.sleeve || 1) * pi) / 2 : 0),
         x = Math.sin(a),
         f = Math.cos(a)
-      const k = folds * Math.sin(pi * v) ** 0.6
+      const elbow =
+        options.sleeve && !options.upper
+          ? smooth(v, 0.36, 0.86) * (1 - smooth(v, 0.91, 1))
+          : 0
+      const pinch = options.front
+        ? 0.18 + 0.92 * (1 - smooth(h, 0.04, 0.3))
+        : 0.38 + elbow
+      const k = folds * Math.max(0, Math.sin(pi * v)) ** 0.6
       const wrinkle =
         k *
         (0.52 * Math.sin(v * 42 + x * 6 + f * 3) +
           0.42 * Math.sin(v * 24 + f * 4 - x * 3) +
-          0.33 * Math.sin(v * 76 + 5 * x + 2 * f))
+          0.33 * Math.sin(v * 76 + 5 * x + 2 * f) +
+          pinch * 0.69 * Math.sin(v * 96 + 7 * f + 2 * Math.cos(v * 8 + x * 3)))
       const px = offset + x * (w + wrinkle),
         pz = z + f * (d + wrinkle)
       points.push(px, h, pz)
-      if (options.front) uv.push(0.5 + px / 0.52, 0.5 + (h - 0.2) / 0.56)
-      else uv.push(i / n, v)
-      const a0 = j * n + i,
-        a1 = j * n + ((i + 1) % n)
-      if (j) idx.push(a0 - n, a1 - n, a0, a0, a1 - n, a1)
+      if (options.front) {
+        const s = 0.76 * x + 0.24 * x ** 9
+        uv.push(
+          i <= n / 2 ? 0.25 + 0.25 * s : 0.75 - 0.25 * s,
+          0.5 + (h - 0.2) / 0.56,
+        )
+      } else uv.push(i / n, v)
+      if (panel) {
+        const inner = options.sleeve
+          ? smooth(-options.sleeve * x, 0.14, 0.83)
+          : smooth(Math.abs(x), 0.6, 0.97)
+        const ao =
+          1 - 0.37 * inner - 0.19 * Math.max(0, -wrinkle / 0.004) - 0.09 * elbow
+        occlusion.push(ao, ao, ao)
+      }
+      if (options.sleeve && !options.upper) {
+        const r = elbow * (0.001 + 0.004 * Math.sin(v * 53 + 4 * x + f))
+        pleats.push(r * x, 0, r * f)
+      }
+      const a0 = j * ring + i,
+        a1 = j * ring + ((i + 1) % ring)
+      if (j && i < n) idx.push(a0 - ring, a1 - ring, a0, a0, a1 - ring, a1)
     }
   }
   for (let i = 1; i < n - 1; i++) {
-    let last = n * (rows.length - 1)
+    let last = ring * (rows.length - 1)
     idx.push(0, i + 1, i, last, last + i, last + i + 1)
   }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(points, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  if (panel) g.setAttribute('color', new T.Float32BufferAttribute(occlusion, 3))
   g.setIndex(idx)
   g.computeVertexNormals()
+  if (pleats.length) {
+    // Blend extra compressed cloth into the elbow in proportion to the
+    // solved bend angle, including in shadows. Rest normals are untouched.
+    const bent = g.clone()
+    const dp = new T.Float32BufferAttribute(pleats, 3)
+    const pos = bent.attributes.position.array
+    for (let i = 0; i < pos.length; i++) pos[i] += dp.array[i]
+    bent.computeVertexNormals()
+    const dn = bent.attributes.normal
+    for (let i = 0; i < pos.length; i++)
+      dn.array[i] -= g.attributes.normal.array[i]
+    g.morphTargetsRelative = true
+    g.morphAttributes.position = [dp]
+    g.morphAttributes.normal = [dn]
+  }
   return part(parent, g, m)
 }
 function sections(rows, steps = 4) {
@@ -118,13 +169,13 @@ function sections(rows, steps = 4) {
     .concat([rows.at(-1)])
 }
 function uniform(driver) {
-  return paint(1536, 1536, (c, w, h) => {
-    c.scale(1.5, 1.5)
+  return paint(2560, 1280, (c) => {
+    c.scale(1.25, 1.25)
     const red = '#cb1327',
       navy = '#141924',
       main = driver ? red : navy
     c.fillStyle = main
-    c.fillRect(0, 0, 1024, 1024)
+    c.fillRect(0, 0, 2048, 1024)
     function line(color, pts, thick, dash = []) {
       c.strokeStyle = color
       c.lineWidth = thick
@@ -200,6 +251,19 @@ function uniform(driver) {
           )
       c.restore()
     }
+    // Continue the yoke and side panels onto the rear, before adding
+    // front-only details such as the zip, chest emblems and name tape.
+    c.drawImage(c.canvas, 0, 0, 1280, 1280, 1024, 0, 1024, 1024)
+    word('VELOCE', 1536, 278, 108, 'white', 490)
+    word('R A C I N G', 1536, 330, 38, '#f4e8da', 290, 'tall')
+    word(
+      driver ? '92' : 'ENGINEERING',
+      1536,
+      driver ? 635 : 518,
+      driver ? 300 : 58,
+      '#ece9e6',
+      405,
+    )
     c.fillStyle = '#050912'
     c.fillRect(501, 0, 22, 1024)
     for (let k = 0; k < 140; k++) {
@@ -331,19 +395,59 @@ function palm(parent, m, side, driver) {
   const thumbSide = side
   const scale = driver ? 1 : 0.9
   g.scale.setScalar(scale)
-  loft(
+  const palm = loft(
     g,
     m,
     [
-      [-0.094, 0.031, 0.012],
-      [-0.081, 0.044, 0.018],
+      [-0.093, 0.03, 0.009, 0, thumbSide * 0.003],
+      [-0.086, 0.04, 0.015, 0.001, thumbSide * 0.002],
+      [-0.079, 0.043, 0.018],
+      [-0.062, 0.043, 0.019],
       [-0.042, 0.042, 0.022],
       [-0.008, 0.032, 0.022],
       [0.012, 0.029, 0.018],
     ],
-    { n: 20 },
+    { n: 52 },
   )
-  const nail = standard(driver ? 0xdda588 : 0xe6b899, { roughness: 0.43 })
+  // Ridge of the knuckles and four shallow extensor tendons. A little
+  // compression on the palm side lets the index close around the strap.
+  const hand = palm.geometry.attributes.position
+  for (let i = 0; i < hand.count; i++) {
+    const x = hand.getX(i),
+      y = hand.getY(i),
+      z = hand.getZ(i)
+    const base = smooth(-y, 0.004, 0.079)
+    const ridge =
+      (0.5 - 0.5 * Math.cos((tau * x) / (0.013 + 0.0075 * base))) ** 2
+    hand.setZ(i, z - base * ridge * (z < 0 ? 0.004 : 0.001))
+    hand.setY(i, y + 0.006 * base * base * smooth(-x * thumbSide, 0.009, 0.032))
+  }
+  palm.geometry.computeVertexNormals()
+  const nail = standard(driver ? 0xce957c : 0xd9a389, { roughness: 0.53 })
+  ball(g, m, thumbSide * 0.022, -0.043, 0.012, 0.02, 0.035, 0.015).rotation.z =
+    thumbSide * 0.32
+  // Taper the phalanges into soft knuckles. The rounded overlap follows
+  // each joint instead of opening a gap as the fingers wrap around a grip.
+  function digit(joint, h, r, end) {
+    loft(
+      joint,
+      m,
+      [
+        [-h - r * 0.6, r * 0.24, r * 0.24],
+        [-h - r * 0.41, r * 0.69, r * 0.69],
+        [-h, r * 0.91, r * 0.87],
+        [-h * 0.72, r * 0.94, r * 0.92],
+        [-h * 0.43, r * 0.96, r * 0.94],
+        [-h * 0.16, r * 0.99, r * 0.98],
+        [0, r * 1.02, r * 0.98],
+        [r * 0.5, r * 0.82, r * 0.81],
+        [r * 0.79, r * 0.38, r * 0.38],
+      ],
+      { n: 14 },
+    )
+    if (end)
+      ball(joint, nail, 0, -h * 0.62, -r * 0.89, r * 0.6, h * 0.31, 0.00125)
+  }
   for (let i = 0; i < 4; i++) {
     const target = group(
       g,
@@ -359,17 +463,15 @@ function palm(parent, m, side, driver) {
       const h = len * [0.45, 0.31, 0.24][k],
         r = w * (1 - k * 0.105)
       phalanges.push(joint)
-      ball(joint, m, 0, -h * 0.49, 0, r, h * 0.5 + 0.005, r * 0.95)
-      if (k === 2)
-        ball(joint, nail, 0, -h * 0.54, -r * 0.91, r * 0.65, h * 0.33, 0.0014)
-      else joint = group(joint, 0, -h + 0.001, 0)
+      digit(joint, h, r, k === 2)
+      if (k < 2) joint = group(joint, 0, -h + 0.001, 0)
     }
     fingers.push(phalanges)
   }
   const thumb = group(g, thumbSide * 0.026, -0.023, 0.008)
-  ball(thumb, m, 0, -0.022, 0.002, 0.016, 0.031, 0.015)
+  digit(thumb, 0.044, 0.014, false)
   const tip = group(thumb, 0, -0.044, 0)
-  ball(tip, m, 0, -0.012, 0.002, 0.011, 0.025, 0.011)
+  digit(tip, 0.029, 0.011, true)
   return {
     g,
     curl(f, point = 0) {
@@ -388,7 +490,100 @@ function palm(parent, m, side, driver) {
     },
   }
 }
-function arm(parent, side, driver, cloth, trim, piping, skin) {
+function sleeves(driver, fabric) {
+  const make = (upper) =>
+    standard(0xffffff, {
+      ...fabric,
+      vertexColors: true,
+      map: paint(768, 640, (c, w, h) => {
+        const red = '#c3162b',
+          ink = '#151a26',
+          ivory = '#fff3df'
+        c.fillStyle = driver ? red : ink
+        c.fillRect(0, 0, w, h)
+        const seam = (x0, y0, x1, y1) => {
+          for (const [shift, stroke, col] of [
+            [0, 5, '#04061288'],
+            [4, 2, '#fff4d770'],
+            [-5, 2, '#fff4d744'],
+          ]) {
+            c.beginPath()
+            c.setLineDash(shift ? [5, 3] : [])
+            c.strokeStyle = col
+            c.lineWidth = stroke
+            c.moveTo(x0 + shift, y0 + shift)
+            c.lineTo(x1 + shift, y1 + shift)
+            c.stroke()
+          }
+          c.setLineDash([])
+        }
+        for (let i = 0; i < 2; i++) {
+          c.save()
+          if (i) {
+            c.translate(w, 0)
+            c.scale(-1, 1)
+          }
+          c.fillStyle = driver ? '#711324' : '#080e16'
+          c.beginPath()
+          c.moveTo(0, 0)
+          c.lineTo(88, 0)
+          c.lineTo(150, h)
+          c.lineTo(0, h)
+          c.fill()
+          seam(88, 0, 150, h)
+          if (upper) {
+            seam(107, 5, 307, 132)
+            seam(307, 132, 384, 132)
+          }
+          c.restore()
+        }
+        if (upper) {
+          // Embroidery and reinforcement band follow the sleeve folds.
+          c.fillStyle = ink
+          c.fillRect(0, 414, w, 49)
+          c.fillStyle = driver ? ivory : red
+          c.fillRect(0, 419, w, 7)
+          seam(0, 409, w, 409)
+          seam(0, 462, w, 462)
+          c.fillStyle = '#0b1120'
+          c.beginPath()
+          c.roundRect(250, 181, 268, 107, 14)
+          c.fill()
+          c.strokeStyle = '#ffffff74'
+          c.lineWidth = 1.8
+          c.setLineDash([5, 3])
+          c.stroke()
+          c.fillStyle = driver ? ivory : red
+          c.font = '63px barlow'
+          c.textAlign = 'center'
+          c.fillText('VELOCE', 384, 242, 225)
+          c.font = '26px tall'
+          c.fillStyle = '#fff2e2'
+          c.fillText(
+            driver ? 'R A C I N G' : 'E N G I N E E R I N G',
+            384,
+            274,
+            220,
+          )
+          c.font = '48px barlow'
+          c.fillText(driver ? 'PULSE' : 'VECTOR', 384, 363, 175)
+        } else {
+          for (let i = 0; i < 11; i++) seam(110, 63 + i * 12, 650, 63 + i * 12)
+          c.save()
+          c.translate(384, 355)
+          c.rotate(-pi / 2)
+          c.font = '69px barlow'
+          c.textAlign = 'center'
+          c.fillStyle = driver ? ivory : '#de243a'
+          c.fillText(driver ? 'A Z U R' : 'V / 27', 0, 23, 201)
+          c.restore()
+          seam(0, 550, w, 550)
+        }
+      }),
+    })
+  return { upper: make(true), lower: make(false) }
+}
+function arm(parent, side, driver, sleeve, trim, piping, skin) {
   const upper = group(parent),
     lower = group(parent)
   const shoulder = V(side * (driver ? 0.197 : 0.173), 0.398, 0)
@@ -397,7 +592,7 @@ function arm(parent, side, driver, cloth, trim, piping, skin) {
   const b = driver ? 0.064 : 0.06
   loft(
     upper,
-    cloth,
+    sleeve.upper,
     sections(
       [
         [-bicep - 0.025, 0.031, 0.031],
@@ -412,19 +607,11 @@ function arm(parent, side, driver, cloth, trim, piping, skin) {
       ],
       6,
     ),
-    { folds: 0.003 },
+    { folds: 0.0033, sleeve: side, upper: true },
   )
-  loft(upper, trim, [
-    [-0.197, b * 0.94, 0.064],
-    [-0.172, b * 1.02, 0.069],
-  ])
-  loft(upper, piping, [
-    [-0.179, b * 1.03, 0.069],
-    [-0.175, b * 1.04, 0.07],
-  ])
-  loft(
+  const forearm = loft(
     lower,
-    cloth,
+    sleeve.lower,
     sections(
       [
         [-fore + 0.018, 0.033, 0.033],
@@ -437,7 +624,7 @@ function arm(parent, side, driver, cloth, trim, piping, skin) {
       ],
       6,
     ),
-    { folds: 0.0032 },
+    { folds: 0.0031, sleeve: side },
   )
   loft(lower, trim, [
     [-fore - 0.006, 0.031, 0.03],
@@ -470,6 +657,11 @@ function arm(parent, side, driver, cloth, trim, piping, skin) {
     lower.quaternion.setFromUnitVectors(
       down,
       target.clone().sub(elbow).normalize(),
+    )
+    forearm.morphTargetInfluences[0] = smooth(
+      (fore + bicep - span) / 0.23,
+      0.02,
+      0.9,
     )
     hand.g.position.copy(target)
     hand.g.quaternion.copy(lower.quaternion)
@@ -510,11 +702,16 @@ export function actor(scene, who) {
   const shirt = driver ? 0xc6142c : 0x161c27
   const fabric = { bumpMap: weave, bumpScale: 0.00043, roughness: 0.78 }
   const cloth = standard(shirt, fabric)
-  const suit = standard(0xffffff, { ...fabric, map: uniform(driver) })
+  const sleeve = sleeves(driver, fabric)
+  const suit = standard(0xffffff, {
+    ...fabric,
+    vertexColors: true,
+    map: uniform(driver),
+  })
   const trim = standard(0x10141d, { ...fabric, roughness: 0.65 })
   const piping = standard(driver ? 0xfff1db : 0xed253a, fabric)
   const alloy = standard(0xaeb4c1, { metalness: 0.73, roughness: 0.3 })
-  const skin = standard(driver ? 0xc18966 : 0xd39b79, { roughness: 0.65 })
+  const skin = standard(driver ? 0xaf7053 : 0xc58e73, { roughness: 0.65 })
   const k = driver ? 1 : 0.9
   const rows = [
     [-0.21, 0.097, 0.087, -0.015],
@@ -546,14 +743,29 @@ export function actor(scene, who) {
     [0.444, 0.097, 0.087, -0.011],
     [0.46, 0.095, 0.083, -0.013],
     [0.497, 0.081, 0.077, -0.014],
-    [0.506, 0.073, 0.069, -0.015],
-    [0.51, 0.066, 0.066, -0.013],
+    [0.502, 0.073, 0.069, -0.015],
+    [0.504, 0.064, 0.063, -0.013],
   ])
   loft(trunk, driver ? cloth : piping, [
     [0.456, 0.098, 0.087, -0.013],
     [0.488, 0.085, 0.08, -0.014],
     [0.49, 0.083, 0.078, -0.014],
   ])
+  // A soft inner facing sits under the chin and hides the shirt opening
+  // on low-angle shots as the head turns.
+  loft(
+    trunk,
+    trim,
+    [
+      [0.493, 0.074, 0.07, -0.014],
+      [0.503, 0.071, 0.065, -0.014],
+      [0.508, 0.065, 0.063, -0.014],
+      [0.509, 0.06, 0.058, -0.014],
+      [0.505, 0.052, 0.053, -0.014],
+      [0.495, 0.047, 0.05, -0.014],
+    ],
+    { rolled: true },
+  )
   loft(trunk, skin, [
     [0.445, 0.071 * k, 0.06, -0.012],
     [0.51, 0.049 * k, 0.044, -0.015],
@@ -564,20 +776,40 @@ export function actor(scene, who) {
     const strap = rounded(
       trunk,
       driver ? cloth : trim,
-      0.126,
-      0.014,
-      0.091,
-      0.006,
+      0.118 * k,
+      0.011,
+      0.082,
+      0.005,
       side * 0.144 * k,
-      0.453,
+      0.462,
       -0.006,
     )
-    strap.rotation.z = -side * 0.217
-    strap.position.y -= 0.004
-    rounded(strap, piping, 0.014, 0.0015, 0.092, 0.0005, side * 0.034, 0.008, 0)
+    strap.rotation.z = -side * 0.224
+    const seam = rounded(
+      strap,
+      piping,
+      0.012,
+      0.0015,
+      0.082,
+      0.0005,
+      side * 0.019,
+      0.0059,
+      0,
+    )
+    // Wrap the webbing over the shoulder, instead of bridging the two
+    // curved panels with a flat plate.
+    for (const layer of [strap, seam]) {
+      const attr = layer.geometry.attributes.position
+      for (let j = 0; j < attr.count; j++) {
+        const z = attr.getZ(j)
+        attr.setY(j, attr.getY(j) - 0.0075 * (z / 0.041) ** 2)
+      }
+      layer.geometry.computeVertexNormals()
+    }
   }
-  rounded(trunk, alloy, 0.012, 0.023, 0.006, 0.002, 0, 0.421, 0.095 * k)
-  rounded(trunk, trim, 0.011, 0.037, 0.005, 0.002, 0, 0.4, 0.109 * k)
+  rounded(trunk, alloy, 0.012, 0.023, 0.006, 0.002, 0, 0.421, 0.104 * k)
+  rounded(trunk, trim, 0.011, 0.037, 0.005, 0.002, 0, 0.4, 0.11 * k)
+  const badge = driver ? null : group(trunk, 0.021, 0.144, 0.132)
   if (!driver) {
     cord(
       trunk,
@@ -607,15 +839,15 @@ export function actor(scene, who) {
       0.0054,
     )
     const pass = rounded(
-      trunk,
+      badge,
       trim,
       0.072,
       0.102,
       0.005,
       0.002,
-      0.022,
-      0.096,
-      0.134,
+      0.001,
+      -0.048,
+      0.002,
     )
     pass.rotation.x = 0.13
     const map = paint(172, 264, (c, w, h) => {
@@ -667,8 +899,8 @@ export function actor(scene, who) {
   rounded(trunk, trim, 0.078, 0.047, 0.018, 0.005, 0, -0.023, 0.132)
   rounded(trunk, alloy, 0.047, 0.017, 0.009, 0.004, 0, -0.023, 0.142)
   const step = walker(body, driver, cloth, trim, piping, skin)
-  const left = arm(trunk, -1, driver, cloth, trim, piping, skin)
-  const right = arm(trunk, 1, driver, cloth, trim, piping, skin)
+  const left = arm(trunk, -1, driver, sleeve, trim, piping, skin)
+  const right = arm(trunk, 1, driver, sleeve, trim, piping, skin)
   const pad = driver ? null : tablet(trunk, trim, alloy)
   const eyes = V(),
     state = {
@@ -780,6 +1012,13 @@ export function actor(scene, who) {
         'YXZ',
       )
       trunk.position.y = breathe
+      if (badge) {
+        badge.rotation.z = 0.038 * move - 0.33 * swing - 0.25 * sway
+        badge.rotation.x =
+          -0.085 -
+          Math.max(0, trunk.rotation.x) * 0.82 -
+          0.11 * walk * Math.abs(swing)
+      }
       const neckY = approach(
         'yaw',
         clamp(0.91 * gaze - turn - recorded.y * pause * 0.54, -0.98, 0.98),
@@ -1015,12 +1254,20 @@ export function actor(scene, who) {
             'YXZ',
           )
           if (carry) {
-            gloveRotation = new T.Quaternion().setFromEuler(
-              new T.Euler(-0.28, -0.32, 0.0, 'YXZ'),
-            )
-            const gripCenter = V(0, -0.087, 0.032).applyQuaternion(
-              gloveRotation,
-            )
+            // Follow the actual handle, including its swing during the walk.
+            // Both anchors are solved in the chest frame before the arm IK.
+            const chest = trunk.getWorldQuaternion(new T.Quaternion()).invert()
+            const localHandle = chest.multiply(boots.quaternion)
+            gloveRotation = localHandle
+              .clone()
+              .multiply(
+                new T.Quaternion().setFromEuler(
+                  new T.Euler(0.31, pi, 0, 'YXZ'),
+                ),
+              )
+            const gripCenter = V(0, -0.089, 0.031)
+              .applyQuaternion(gloveRotation)
+              .add(V(0, 0.008, 0).applyQuaternion(localHandle))
             rightWrist.lerp(
               trunk
                 .worldToLocal(world)

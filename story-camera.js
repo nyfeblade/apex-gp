@@ -11,7 +11,7 @@ export function rigLights(scene, quality = 2) {
   const fill = new T.DirectionalLight(0xb2d4ff, 0.62)
   const practical = new T.PointLight(0xff2120, 1.1, 4.3)
   scene.add(key, key.target, fill, rim, ambient, practical)
-  key.position.set(-4.28, 4.1, 3.03)
+  key.position.set(-3.63, 4.45, 3.61)
   key.target.position.set(0, 1.01, 0.52)
   key.castShadow = quality > 0
   Object.assign(key.shadow.camera, {
@@ -24,21 +24,21 @@ export function rigLights(scene, quality = 2) {
   })
   key.shadow.mapSize.setScalar(quality === 2 ? 2048 : 1024)
   key.shadow.bias = -0.00009
-  key.shadow.normalBias = 0.0017
+  key.shadow.normalBias = 0.00115
   rim.position.set(1.43, 1.06, -1.54)
-  fill.position.set(1.6, 0.69, 1.87)
+  fill.position.set(1.46, 0.57, 1.92)
   practical.position.set(-0.13, 1.13, -0.92)
   scene.background = new T.Color(0x182434)
   scene.fog = new T.FogExp2(0x26304b, 0.039)
   return ({ weather, phase, chapter }) => {
     const wet = weather === 2,
       evening = weather === 1 || phase === 'ending'
-    key.color.set(evening ? 0xffd7b9 : wet ? 0xd4e2ff : 0xfff2dc)
-    key.intensity = wet ? 2.61 : 3.2
-    ambient.intensity = wet ? 0.96 : 1.03
+    key.color.set(evening ? 0xffe4ce : wet ? 0xdce9ff : 0xfff4e1)
+    key.intensity = wet ? 2.89 : 3.37
+    ambient.intensity = wet ? 0.87 : 0.9
     rim.color.set(evening ? 0xffb269 : 0xd5eeff)
     rim.intensity = evening ? 4.1 : wet ? 2.76 : 3.33
-    fill.intensity = wet ? 1.19 : 1.04
+    fill.intensity = wet ? 0.87 : 0.75
     practical.intensity = chapter === 3 || wet ? 1.75 : 1.1
     scene.environmentIntensity = wet ? 0.23 : 0.28
   }

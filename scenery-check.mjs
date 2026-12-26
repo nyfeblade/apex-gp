@@ -20,18 +20,45 @@ if (!process.argv[2]) {
     { get: (obj, key) => (obj[key] ??= new T.Texture()) },
   )
   const scene = new T.Scene()
-  environment(scene, textures)
+  const world = environment(scene, textures)
   scene.updateMatrixWorld(true)
+  // The wheel rotates, but every suspended cabin must remain level
+  // and follow the rim in both forward playback and backward seeks.
+  const cabins = scene.getObjectByName('Observation wheel cabins')
+  assert.equal(cabins?.count, 24)
+  const cabinTransform = new T.Matrix4()
+  for (const time of [0, 60, 120, 0]) {
+    world.update(V(), time)
+    for (let i = 0; i < cabins.count; i++) {
+      cabins.getMatrixAt(i, cabinTransform)
+      const a = (2 * Math.PI * i) / cabins.count + time * 0.026
+      const hub = V(28.15 * Math.sin(a), 28.15 * Math.cos(a), 0)
+      assert.ok(
+        V().setFromMatrixPosition(cabinTransform).distanceTo(hub) < 0.00001,
+      )
+      assert.ok(V(0, 1, 0).transformDirection(cabinTransform).y > 0.99999)
+    }
+  }
   const meshes = [],
     geometry = new Map()
   scene.traverse((o) => {
     if (!o.isMesh) return
     const g = o.geometry
     if (!geometry.has(g)) geometry.set(g, new MeshBVH(g))
-    meshes.push({
-      bvh: geometry.get(g),
-      inverse: o.matrixWorld.clone().invert(),
-    })
+    if (!o.isInstancedMesh) {
+      meshes.push({
+        bvh: geometry.get(g),
+        inverse: o.matrixWorld.clone().invert(),
+      })
+      return
+    }
+    for (let i = 0; i < o.count; i++) {
+      o.getMatrixAt(i, cabinTransform)
+      meshes.push({
+        bvh: geometry.get(g),
+        inverse: o.matrixWorld.clone().multiply(cabinTransform).invert(),
+      })
+    }
   })
   const hits = new Map(),
     local = new T.Matrix4()

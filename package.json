@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node build.mjs",
     "build:pages": "npm run build && node pages.mjs",
-    "test": "node qa.mjs && node score-check.mjs && npm run test:sim && npm run test:pit && node scenery-check.mjs",
+    "test": "node qa.mjs && node model-check.mjs && node score-check.mjs && npm run test:sim && npm run test:pit && node scenery-check.mjs",
     "model": "node model.mjs",
     "test:sim": "node sim-check.mjs && node drive-check.mjs && node steward-check.mjs && node weekend-check.mjs && node wheel-check.mjs && node prop-check.mjs && node championship-check.mjs && node campaign-check.mjs && node cinema-check.mjs && node weather-check.mjs && node circuit-check.mjs && node contact-check.mjs && node wreck-check.mjs && node debris-check.mjs && node pedal-check.mjs",
     "course": "node sample-course.mjs",

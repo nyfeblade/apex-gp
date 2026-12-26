@@ -28,7 +28,12 @@ export function pitSigns(scene) {
       c.stroke()
     })
     mesh(o, new T.BoxGeometry(w, 0.082, 0.11), post, V(0, h - tall / 2, 0))
-    mesh(o, new T.BoxGeometry(0.09, h, 0.09), post, V(0.34 * w, h / 2, 0))
+    mesh(
+      o,
+      new T.BoxGeometry(0.09, h + 4, 0.09),
+      post,
+      V(0.34 * w, h / 2 - 2, 0),
+    )
     mesh(
       o,
       new T.PlaneGeometry(w, tall),

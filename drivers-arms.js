@@ -4,7 +4,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { V, TAU, paint, mesh, clamp, label, mix } from './base.js'
+import { V, TAU, paint, mesh, clamp, label, mix, tile } from './base.js'
 import { swatch, short, numbers, colors } from './livery.js'
 
 function gloveTexture(team, badges) {
@@ -275,7 +275,7 @@ function forearm(mount, s, mat) {
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   const suit = mesh(mount, geometry, mat)
   suit.frustumCulled = false
-  suit.receiveShadow = true
+  suit.castShadow = suit.receiveShadow = true
   const mid = profile.map(() => V())
   const axial = V(),
     across = V(),
@@ -361,8 +361,30 @@ function digit(points, s) {
   return geo
 }
 export function driversArms(mount, pivot, badges, getTeam) {
+  const knit = tile(
+    paint(
+      96,
+      96,
+      (c, w, h) => {
+        c.fillStyle = '#808080'
+        c.fillRect(0, 0, w, h)
+        for (let y = 0; y < h; y += 6)
+          for (let x = 0; x < w; x += 6) {
+            c.fillStyle = '#cfcfcf'
+            c.fillRect(x + (y % 12 ? 2 : 0), y, 3, 4)
+            c.fillStyle = '#595959'
+            c.fillRect(x + (y % 12 ? 2 : 0), y + 4, 3, 1)
+          }
+      },
+      true,
+    ),
+    7,
+    10,
+  )
   const cloth = new T.MeshStandardMaterial({
-    roughness: 0.82,
+    bumpMap: knit,
+    bumpScale: 0.09,
+    roughness: 0.84,
     envMapIntensity: 0.61,
   })
   const trim = new T.MeshStandardMaterial({ color: 0x353641, roughness: 0.74 })

@@ -566,7 +566,7 @@ function circuit(scene, tex) {
           )
       const wall = pit ? 9.1 : gate ? 21 : 12.35
       let board = s < 185 || s > length - 198 || Math.floor(s / 115) % 3 === 1
-      strip(walls, w(wall), w(wall), -0.54, 1.06, 0x929499)
+      strip(walls, w(wall), w(wall), -4.15, 1.06, 0x929499)
       strip(walls, w(wall), w(wall + 0.36), 1.06, 1.06, cream)
       if (!board) {
         for (let j = 0; j < 3; j++) {
@@ -614,6 +614,15 @@ function circuit(scene, tex) {
           a(x, 3.57),
           white,
           [0, 0, 1.04, 1.87],
+        )
+        // Join the return of the debris screen to the upper cable.
+        fence.quad(
+          a(x, 3.57),
+          b(x, 3.57),
+          b(w(12.04), 4.16),
+          a(w(12.04), 4.16),
+          white,
+          [0, 0, 1.04, 0.56],
         )
         if (i % 3 === 0) {
           pole(metal, a(x, 1), a(x, 3.61), 0.047, 0x53565b, 4)
@@ -735,15 +744,42 @@ function circuit(scene, tex) {
   for (let b of [walls, metal, fence]) b.finish(scene)
   return { solid, banner, rails }
 }
-function stadium(scene, { solid, banner, rails }, tex) {
+function stadium(scene, { solid, banner, rails }, tex, footprints) {
   const bars = new Buff(rails),
     mass = new Buff(solid),
     ads = new Buff(banner, false)
   const glass = new Buff(
     makeMat({
-      color: 0x7290a9,
+      map: tile(
+        paint(512, 256, (c, w, h) => {
+          for (let i = 0; i < 4; i++) {
+            const x = i * 128
+            const g = c.createLinearGradient(x, 0, x + 15, h)
+            g.addColorStop(0, '#2b3b4c')
+            g.addColorStop(0.17, '#91a4b7')
+            g.addColorStop(0.57, i === 1 ? '#9fa5a4' : '#607b8e')
+            g.addColorStop(1, '#121d2f')
+            c.fillStyle = g
+            c.fillRect(x, 0, 128, h)
+            c.fillStyle = '#f1e8c250'
+            c.fillRect(x + 19, 32, 91, 3)
+            c.fillStyle = '#151c2d70'
+            c.fillRect(x + 3, 138, 104, 118)
+            c.fillStyle = '#0f202c'
+            c.fillRect(x, 0, 5, h)
+            c.fillStyle = '#9eacb0'
+            c.fillRect(x + 5, 0, 2, h)
+            if (i === 2)
+              for (let j = 0; j < 11; j++) {
+                c.fillStyle = '#b1c2cb75'
+                c.fillRect(x + 8, j * 9 + 5, 120, 6)
+              }
+          }
+        }),
+      ),
+      color: 0x96acc1,
       roughness: 0.16,
-      metalness: 0.68,
+      metalness: 0.47,
       envMapIntensity: 1.45,
     }),
   )
@@ -754,97 +790,180 @@ function stadium(scene, { solid, banner, rails }, tex) {
   const fans = new Buff(
     makeMat({ map: crowdTex, roughness: 1, alphaTest: 0.46 }),
   )
-  function audience(a, row, n) {
+  // Let each small group of spectators shift their weight independently.
+  // Anchor the lower edge of the card to the seat even in a replay.
+  const wind = { value: 0 }
+  fans.mat.onBeforeCompile = (shader) => {
+    shader.uniforms.clockWind = wind
+    shader.vertexShader =
+      'uniform float clockWind;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      float sway = smoothstep(.1, .87, fract(3. * uv.y));
+      float phase = dot(position,vec3(.32,1.5,.65));
+      transformed.y += sway * (.026 * sin(phase + 2.1 * clockWind)
+                    + .08 * pow(max(0.,sin(phase*.6 - 3.*clockWind)), 6.));
+      transformed.z += .043 * sway * sin(phase*1.45 + clockWind*2.4);`,
+      )
+  }
+  function audience(a, row, n, width = 8.14, shade = 1) {
+    const stride = width / 3
     for (let group = 0; group < 3; group++) {
       const k = row * 79 + n * 391 + group * 47 + 41
       const j = Math.abs(Math.floor(623 * Math.sin(k)))
-      const z = -4.12 + group * 2.75
+      const z = -0.5 * width + group * stride
       const strip = (j + row) % 3
       const u = (j % 6) * 0.1
       const v = [0.683, 0.349, 0.009][strip]
       const h = [0.305, 0.3, 0.293][strip]
       const flip = j % 2
-      const offset = 0.045 * Math.cos(k)
-      const height = 1.19 + 0.072 * Math.sin(k * 13.22)
+      const offset = 0.051 * Math.cos(k)
+      const height = 1.19 + 0.095 * Math.sin(k * 13.22)
       const left = u + 0.5 * flip,
         right = u + 0.5 * (1 - flip)
       fans.quad(
         a(z, 0, offset),
-        a(z + 2.75, 0, offset),
-        a(z + 2.75, height, offset + 0.054),
+        a(z + stride, 0, offset),
+        a(z + stride, height, offset + 0.054),
         a(z, height, offset + 0.054),
-        [0xfff9ef, 0xe5edff, 0xdce2e5, 0xfff7e3][j % 4],
+        C([0xfff9ef, 0xcbe2ff, 0xdce2e5, 0xfff7e3][j % 4]).multiplyScalar(
+          shade,
+        ),
         [left, v, right, v + h],
-        0.45,
+        0.36,
       )
     }
   }
   function stand(s, x, n, rows = 12) {
-    let d = Math.sign(x),
-      width = 8.2
+    const d = Math.sign(x),
+      depth = rows * 0.856,
+      top = rows * 0.54 + 1.5
+    const stations = Array.from({ length: n + 1 }, (_, i) =>
+      road(s + (i - 0.5) * 8.2, x),
+    )
     for (let j = 0; j < n; j++) {
-      let t = s + width * j,
-        { p, r, f } = road(t, x),
-        a = (z, h, w) =>
-          p
-            .clone()
-            .addScaledVector(f, z)
-            .addScaledVector(r, d * w)
-            .addScaledVector(up, h)
-      let top = rows * 0.54 + 1.5
-      cube(mass, a(0, -1.23, 5), 10.3, 4.94, 8.4, 0x969698, r, f)
-      for (let i = 0; i < rows; i++) {
-        let y = 1.35 + i * 0.54,
-          w = i * 0.856
-        audience((z, h, q) => a(z, y + h, w + q), i, j)
+      // Share a cross-section between adjacent bays on curving sections.
+      const a = (z, h, w) => {
+        const u = z / 8.2 + 0.5
+        const l = stations[j],
+          r = stations[j + 1]
+        return l.p
+          .clone()
+          .lerp(r.p, u)
+          .addScaledVector(l.r, d * w * (1 - u))
+          .addScaledVector(r.r, d * w * u)
+          .addScaledVector(up, h)
+      }
+      footprints.push([a(0, 0, depth * 0.5), depth * 0.5 + 3])
+      const aisle = j % 3 === 1
+      const lane = aisle ? 1.18 : 0
+      const left = -4.1 + lane
+      const surface = (y0, w0, y1, w1, col, dim = 1, l = -4.1, r = 4.1) =>
         mass.quad(
-          a(-4.15, y + 0.02, w),
-          a(4.15, y + 0.02, w),
-          a(4.15, y + 0.55, w + 0.856),
-          a(-4.15, y + 0.55, w + 0.856),
-          0x56565f,
+          a(l, y0, w0),
+          a(r, y0, w0),
+          a(r, y1, w1),
+          a(l, y1, w1),
+          col,
+          undefined,
+          dim,
+        )
+      surface(-4, -0.89, 1.34, -0.89, 0x767d82, 0.4)
+      surface(1.34, -0.89, 1.34, -0.26, 0x91a2aa)
+      surface(-4, depth, top - 0.12, depth, 0x636869, 0.38)
+      for (let i = 0; i < rows; i++) {
+        const y = 1.35 + i * 0.54,
+          w = i * 0.856
+        // Horizontal treads and vertical risers, with two steps per row
+        // in the access aisle. Mark each tread edge under the handrail.
+        surface(y - 0.01, w - 0.27, y - 0.01, w + 0.586, 0x595e66, 0.76, left)
+        surface(y - 0.01, w + 0.586, y + 0.53, w + 0.586, 0x414952, 0.6, left)
+        if (aisle) {
+          for (const k of [0, 1]) {
+            const h = y - 0.01 + k * 0.27,
+              p = w - 0.27 + k * 0.428
+            surface(h, p, h, p + 0.428, 0xa3a6aa, 1, -4.1, left)
+            surface(
+              h,
+              p + 0.428,
+              h + 0.27,
+              p + 0.428,
+              k ? 0xcfb267 : 0x96999b,
+              0.7,
+              -4.1,
+              left,
+            )
+          }
+        }
+        audience(
+          (z, h, q) => a(z + lane * 0.5, y + h, w + q + 0.11),
+          i,
+          j,
+          8.16 - lane,
+          1 - (0.37 * i) / rows,
         )
       }
-      for (let y of [2.42, 2.06])
-        pole(bars, a(-4.14, y, -0.67), a(4.14, y, -0.67), 0.032, cream)
-      for (let w of [-0.67, 9.82])
+      if (aisle) {
+        for (let i = 0; i <= rows; i += 3)
+          pole(
+            bars,
+            a(-3.5, 1.31 + i * 0.54, i * 0.856 - 0.17),
+            a(-3.5, 2.27 + i * 0.54, i * 0.856 - 0.17),
+            0.032,
+            cream,
+            4,
+          )
         pole(
           bars,
-          a(-4, 0, w),
-          a(-4, w < 0 ? top + 2.41 : top + 3.32, w),
-          0.123,
+          a(-3.5, 2.27, -0.17),
+          a(-3.5, top + 0.77, depth - 0.17),
+          0.033,
           cream,
           5,
         )
-      pole(
-        bars,
-        a(-4, top + 3.32, 9.83),
-        a(-4, top + 2.16, -2.78),
-        0.17,
-        0x545964,
-      )
-      pole(
-        bars,
-        a(-4, top + 5.45, 8.27),
-        a(-4, top + 2.23, -2.78),
-        0.048,
-        cream,
-      )
-      pole(bars, a(-4, top + 5.45, 8.27), a(-4, 0, 10.18), 0.128, grey)
-      mass.quad(
-        a(-4.22, top + 2.2, -2.8),
-        a(4.22, top + 2.2, -2.8),
-        a(4.22, top + 3.57, 11.1),
-        a(-4.22, top + 3.57, 11.1),
-        0xc5c7cd,
-      )
-      mass.quad(
-        a(-4.2, top + 1.83, -2.8),
-        a(4.2, top + 1.83, -2.8),
-        a(4.2, top + 2.32, -2.8),
-        a(-4.2, top + 2.32, -2.8),
-        j % 3 ? 0xb2b4bf : red,
-      )
+      }
+      for (const y of [2.42, 2.06])
+        pole(bars, a(-4.1, y, -0.72), a(4.1, y, -0.72), 0.032, cream)
+      for (const z of [-2, 0, 2])
+        pole(bars, a(z, 1.34, -0.72), a(z, 2.42, -0.72), 0.026, cream, 4)
+      // Roof support and trussed cantilever. The front foot bears on
+      // concrete. The rear column runs all the way into the foundation.
+      for (const z of j === n - 1 ? [-4.1, 4.1] : [-4.1]) {
+        const rear = depth + 0.08
+        pole(bars, a(z, 1.26, -0.67), a(z, top + 2.38, -0.67), 0.114, cream, 6)
+        pole(bars, a(z, -4, rear), a(z, top + 5.32, rear), 0.132, cream, 6)
+        pole(bars, a(z, top + 5.32, rear), a(z, top + 2.26, -2.8), 0.048, cream)
+        const q = (i, low) =>
+          a(
+            z,
+            top + 2.16 + i * 0.148 - (low ? 0.53 : 0),
+            lerp(-2.8, rear, i / 8),
+          )
+        for (const k of [0, 1]) pole(bars, q(0, k), q(8, k), 0.075, 0x566273)
+        for (let k = 0; k < 8; k++)
+          pole(bars, q(k, k % 2), q(k + 1, 1 - (k % 2)), 0.042, grey, 4)
+        if (z > 0 || j === 0) {
+          mass.quad(
+            a(z, -4, -0.89),
+            a(z, -4, depth),
+            a(z, top - 0.1, depth),
+            a(z, 1.34, -0.89),
+            0x656d77,
+            undefined,
+            0.32,
+          )
+          pole(bars, a(z, 2.42, -0.72), a(z, top + 1.1, depth), 0.044, cream)
+        }
+      }
+      surface(top + 2.19, -2.8, top + 3.48, depth + 0.9, 0xa9b4be)
+      surface(top + 1.76, -2.8, top + 2.3, -2.8, j % 4 ? 0xc5ccd4 : red)
+      surface(top + 1.74, -2.8, top + 1.82, -2.8, 0x333d49)
+      for (const u of [0.1, 0.37, 0.65, 0.91]) {
+        const w = lerp(-2.8, depth + 0.9, u),
+          h = top + 2.16 + u * 1.29
+        pole(bars, a(-4.1, h, w), a(4.1, h, w), 0.063, grey, 4)
+      }
     }
   }
   stand(-121, -16, 28, 15)
@@ -853,37 +972,142 @@ function stadium(scene, { solid, banner, rails }, tex) {
   stand(station(1487), -18, 10, 9)
   stand(station(2160), -17, 9)
   stand(station(2572), 17, 6, 10)
+  const luminaires = new Buff(
+    new T.MeshBasicMaterial({ color: new T.Color(2.4, 2.41, 2.49) }),
+    false,
+  )
+  // Recessed work bays share one atlas for cabinets, LED task lamps
+  // and live timing. No additional media or per-bay texture uploads.
+  const equipment = new Buff(
+    makeMat({
+      map: paint(1024, 1024, (c) => {
+        for (let row = 0; row < 4; row++) {
+          const y = row * 256
+          const accent = ['#ec2436', '#32c9d3', '#e0a330', '#64a5ff'][row]
+          c.fillStyle = '#0a111a'
+          c.fillRect(0, y, 1024, 256)
+          c.fillStyle = accent
+          c.fillRect(0, y, 1024, 8)
+          for (let i = 0; i < 12; i++) {
+            c.fillStyle = i % 2 ? '#1b2939' : '#2b3948'
+            c.fillRect(2, y + 10 + i * 20, 406, 18)
+            c.fillStyle = i === row ? '#eb3953' : '#d8e1ec'
+            c.fillRect(9, y + 14 + i * 20, 16, 9)
+            for (let k = 0; k < 9; k++) {
+              c.fillStyle = ['#fcf9f2', accent, '#a7d2c5'][k % 3]
+              c.fillRect(
+                41 + 39 * k,
+                y + i * 20 + 15,
+                14 + 13 * Math.abs(Math.sin(k + i)),
+                6,
+              )
+            }
+          }
+          for (let i = 0; i < 10; i++) {
+            c.fillStyle = '#303d4d'
+            c.fillRect(440 + 55 * i, y + 18, 1, 224)
+            c.fillRect(435, y + 18 + 24 * i, 553, 1)
+          }
+          for (let k = 0; k < 3; k++) {
+            c.strokeStyle = ['#f1efdc', accent, '#4ec484'][k]
+            c.lineWidth = 3
+            c.beginPath()
+            for (let x = 0; x <= 560; x += 3)
+              c.lineTo(
+                433 + x,
+                y +
+                  55 +
+                  k * 72 +
+                  Math.sin(x * 0.058 + row) * 13 +
+                  Math.sin(x * 0.015 + k) * 11 +
+                  (x % 40 < 7 ? 11 : 0),
+              )
+            c.stroke()
+          }
+        }
+      }),
+      roughness: 0.35,
+      emissive: 0x172633,
+      emissiveIntensity: 0.46,
+    }),
+    false,
+  )
   for (let i = 0; i < 26; i++) {
-    let s = -93 + i * 8,
-      { p, r, f } = road(s, 22)
+    const { p, r, f } = road(-93 + i * 8, 22)
     const z = (x, y, t = 0) =>
       p
         .clone()
         .addScaledVector(r, x)
         .addScaledVector(up, y)
         .addScaledVector(f, t)
-    cube(mass, z(5, 2.2), 10, 4.5, 8.15, 0x565b61, r, f)
-    cube(mass, z(-0.04, 2.06), 0.15, 3.54, 7.39, ink, r, f)
-    for (let j = 1; j < 7; j++)
-      cube(bars, z(-0.146, j * 0.48), 0.068, 0.051, 7.32, grey, r, f)
+    const part = (buf, x, y, t, w, h, l, c) =>
+      cube(buf, z(x, y, t), w, h, l, c, r, f)
+    footprints.push([z(4, 0), 8])
+    const open = i >= 3 && i <= 20
+    const group = Math.floor((i - 3) / 3)
+    const accent = open
+      ? [0xdc2137, 0x396abd, 0xeda21f, 0x068275, 0x3e9fd7, 0x963854][group]
+      : 0x697581
+    // Depth, concrete apron and a continuous lintel behind the sign band.
+    part(mass, 7, -1.62, 0, 15, 3.19, 8.01, 0x67707a)
+    part(mass, 8.2, 1.97, 0, 4.5, 4.1, 8, 0x30343f)
+    part(mass, 1.67, 3.66, 0, 8.8, 0.63, 8, 0x434852)
+    part(bars, -2.71, 3.39, 0, 0.26, 0.63, 8, 0x242b38)
+    part(bars, -0.085, 3.12, 0, 0.17, 0.52, 7.65, accent)
+    for (const d of [-1, 1]) {
+      part(mass, 2.96, 1.75, 3.89 * d, 6.17, 3.61, 0.22, 0x939aa3)
+      part(bars, -0.23, 1.44, 3.78 * d, 0.52, 2.96, 0.18, 0x404756)
+    }
+    if (!open) {
+      part(mass, 0.02, 1.54, 0, 0.16, 3.11, 7.53, 0x3f454c)
+      for (let j = 1; j < 11; j++)
+        part(bars, -0.078, j * 0.28, 0, 0.068, 0.045, 7.5, grey)
+    } else {
+      part(bars, 3, 0.008, 0, 6.01, 0.028, 7.57, 0x46525e)
+      part(mass, 5.48, 1.53, 0, 1.19, 3.14, 7.43, 0x151b25)
+      part(bars, 4.85, 2.58, 0, 0.084, 0.22, 7.45, accent)
+      for (const d of [-1, 1]) {
+        part(mass, 2.13, 1.02, 3.27 * d, 4.41, 2.08, 0.85, 0x292e33)
+        part(bars, 2.13, 1.08, 3.27 * d, 4.58, 0.086, 1.04, 0xa3acb7)
+        part(bars, 2.13, 1.89, 2.82 * d, 4.39, 0.094, 0.058, accent)
+        for (const depth of [1.17, 3.78]) {
+          part(luminaires, depth, 3.29, d * 1.79, 0.164, 0.087, 3.37, white)
+          part(bars, depth, 3.33, d * 1.79, 0.32, 0.042, 3.61, ink)
+        }
+      }
+      for (let j = 0; j < 3; j++) {
+        const u = 2.41 * j - 2.41
+        const off = (i + j) % 4
+        equipment.quad(
+          z(4.79, 1.04, u + 1.115),
+          z(4.79, 1.04, u - 1.115),
+          z(4.79, 2.18, u - 1.115),
+          z(4.79, 2.18, u + 1.115),
+          white,
+          [0, 0.25 * off + 0.006, 1, 0.25 * off + 0.244],
+        )
+        part(luminaires, 4.76, 2.38, u, 0.084, 0.044, 1.91, white)
+      }
+    }
     for (let y of [4.1, 7.94, 11.4])
-      cube(mass, z(4, y), 13.6, 0.47, 8.15, cream, r, f)
+      part(mass, 4, y, 0, 13.6, 0.47, 8.01, cream)
     for (let y of [5.96, 9.71]) {
-      cube(glass, z(4.85, y), 12.43, 3.34, 8.12, white, r, f)
+      part(glass, 4.85, y, 0, 12.43, 3.34, 7.995, white)
       for (let t of [-4, -2, 0, 2])
-        cube(bars, z(-1.43, y, t), 0.13, 3.6, 0.092, grey, r, f)
-      cube(
+        part(bars, -1.43, y, t, 0.13, 3.6, 0.092, grey)
+      part(bars, -1.43, y + 0.93, 0, 0.122, 0.078, 8, 0x5e6870)
+      part(
         mass,
-        z(-2.66, y - 1.26),
+        -2.66,
+        y - 1.26,
+        0,
         0.18,
         0.63,
-        8.12,
+        8,
         i % 5 === 0 ? red : 0xdededf,
-        r,
-        f,
       )
     }
-    let n = Math.floor(i / 3) % 8
+    const n = Math.floor(i / 3) % 8
     ads.quad(
       z(-2.87, 3.71, 4),
       z(-2.87, 3.71, -4),
@@ -892,22 +1116,31 @@ function stadium(scene, { solid, banner, rails }, tex) {
       white,
       [0, 1 - (n + 0.98) / 8, 1, 1 - (n + 0.02) / 8],
     )
-    if (i % 2 === 0) {
-      pole(bars, z(-0.1, 11.4), z(5, 15), 0.075, white)
-      pole(bars, z(5, 15), z(9, 11.4), 0.075, white)
-      mass.quad(
-        z(-3, 11.8, -4),
-        z(-3, 11.8, 4),
-        z(5, 14.8, 4),
-        z(5, 14.8, -4),
-        0xedebe3,
-      )
-    }
+    // Folded sheet-metal canopy, posts under the edge and a cable stay.
+    const high = i % 2 ? 14.06 : 14.77
+    pole(bars, z(-2.13, 11.54), z(-2.13, 12.23), 0.081, white)
+    pole(bars, z(5, 11.48), z(5, high), 0.089, white)
+    pole(bars, z(5, high), z(9.6, 11.48), 0.076, white)
+    mass.quad(
+      z(-2.96, 11.96, -4),
+      z(-2.96, 11.96, 4),
+      z(5, high, 4),
+      z(5, high, -4),
+      0xd8dad9,
+    )
+    mass.quad(
+      z(5, high, -4),
+      z(5, high, 4),
+      z(10.3, 11.59, 4),
+      z(10.3, 11.59, -4),
+      0x7a858f,
+    )
+    part(bars, -2.96, 11.94, 0, 0.068, 0.22, 8, 0xaebdcc)
   }
   const bayPanel = new Buff(
     makeMat({
-      map: paint(512, 2048, (c, w, h) => {
-        for (let i = 0; i < 16; i++) {
+      map: paint(512, 3328, (c, w, h) => {
+        for (let i = 0; i < 26; i++) {
           let y = i * 128
           c.fillStyle = '#14171d'
           c.fillRect(0, y, w, 128)
@@ -922,16 +1155,22 @@ function stadium(scene, { solid, banner, rails }, tex) {
             'white',
             'cond',
           )
-          label(c, 'PIT LANE', 331, y + 63, 54, '#c8d9ed', 'barlow')
+          label(
+            c,
+            i >= 3 && i <= 20
+              ? 'BOX ' + String(1 + Math.floor((i - 3) / 3)).padStart(2, '0')
+              : 'PIT LANE',
+            331,
+            y + 63,
+            54,
+            '#c8d9ed',
+            'barlow',
+          )
           c.fillStyle = '#697381'
           c.fillRect(198, y + 19, 3, 90)
         }
       }),
     }),
-  )
-  const luminaires = new Buff(
-    new T.MeshBasicMaterial({ color: new T.Color(2.4, 2.41, 2.49) }),
-    false,
   )
   // Balcony railings, pit garages, pit wall telemetry boxes and the upper gallery.
   for (let i = 0; i < 26; i++) {
@@ -943,14 +1182,14 @@ function stadium(scene, { solid, banner, rails }, tex) {
         .addScaledVector(r, x)
         .addScaledVector(up, y)
         .addScaledVector(f, t)
-    let k = i % 16
+    let k = i
     bayPanel.quad(
       a(-2.94, 2.88, 3.87),
       a(-2.94, 2.88, 0.12),
       a(-2.94, 3.68, 0.12),
       a(-2.94, 3.68, 3.87),
       white,
-      [0, 1 - (k + 0.981) / 16, 1, 1 - (k + 0.012) / 16],
+      [0, 1 - (k + 0.981) / 26, 1, 1 - (k + 0.012) / 26],
     )
     for (let j of [-3.84, 3.84]) {
       cube(bars, a(-1.34, 1.82, j), 0.31, 3.79, 0.32, 0xb3bac1, r, f)
@@ -966,12 +1205,12 @@ function stadium(scene, { solid, banner, rails }, tex) {
       )
     }
     cube(luminaires, a(-1.3, 3.46), 0.12, 0.07, 6.8, white, r, f)
-    if (i % 4 !== 1) {
+    if (i >= 3 && i <= 20) {
       cube(mass, a(-0.29, 1.21, 2.35), 0.5, 2.69, 1.9, 0x252933, r, f)
       for (let j = 0; j < 3; j++) {
         cube(
           glass,
-          a(-0.675, 1.48, j * 0.87 - 2.48),
+          a(-0.675, 1.33, j * 0.87 - 2.48),
           0.142,
           0.54,
           0.78,
@@ -1001,6 +1240,19 @@ function stadium(scene, { solid, banner, rails }, tex) {
           r,
           f,
         )
+      for (let j = 0; j < 3; j++) {
+        const u = j * 0.87 - 2.48,
+          v = 0.25 * ((i + j) % 4)
+        cube(bars, a(-0.675, 1.024, u), 0.097, 0.16, 0.098, ink, r, f)
+        equipment.quad(
+          a(-0.754, 1.088, u + 0.36),
+          a(-0.754, 1.088, u - 0.36),
+          a(-0.754, 1.579, u - 0.36),
+          a(-0.754, 1.579, u + 0.36),
+          white,
+          [0, v + 0.006, 1, v + 0.244],
+        )
+      }
     }
     for (let y of [4.8, 8.54]) {
       cube(bars, a(-2.625, y + 0.67), 0.044, 0.072, 8.18, grey, r, f)
@@ -1087,6 +1339,7 @@ function stadium(scene, { solid, banner, rails }, tex) {
       pole(bars, a(-10.41, 2.45), a(-10.391, 4.39), 0.024, grey)
     }
   }
+  equipment.finish(scene).receiveShadow = true
   bayPanel.finish(scene)
   luminaires.finish(scene)
   // Race control and timing tower
@@ -1095,6 +1348,30 @@ function stadium(scene, { solid, banner, rails }, tex) {
     cube(glass, V(32, 2.25 + i * 4, 4), w * 2, 4, 15, white)
     cube(mass, V(32, 4.3 + i * 4, 4), w * 2 + 1, 0.45, 16.2, white)
   }
+  for (let i = 3; i < 6; i++) {
+    const w = 6.7 + i * 0.57
+    for (const sign of [-1, 1]) {
+      for (let j = -3; j <= 3; j++)
+        cube(
+          bars,
+          V(32 + sign * (w + 0.044), 2.25 + 4 * i, j * 2.15),
+          0.102,
+          3.89,
+          0.128,
+          0x526373,
+        )
+      for (let k = -4; k <= 4; k++)
+        cube(
+          bars,
+          V(32 + (k * w) / 4, 2.25 + 4 * i, 4 + 7.54 * sign),
+          0.121,
+          3.88,
+          0.09,
+          0x526373,
+        )
+    }
+  }
+  cube(mass, V(32, 25.14, 4), 11.6, 1.4, 7.3, 0x6e7078)
   for (let z of [-2, 3, 7])
     pole(bars, V(32, 24, z), V(32, 30 + rnd() * 5, z), 0.077, 0x454856)
   let lights = []
@@ -1120,7 +1397,7 @@ function stadium(scene, { solid, banner, rails }, tex) {
     // behind the outside barrier, including on the inside of a bend.
     for (let l of [-1, 1]) {
       const x = s === 4 && l === 1 ? 10.04 : 13.43 * l
-      cube(mass, a(x, 3.6), 0.7, 7.3, 1.82, ink, r, f)
+      cube(mass, a(x, 1.6), 0.7, 11.3, 1.82, ink, r, f)
       for (let j of [-1, 1])
         pole(
           bars,
@@ -1189,7 +1466,6 @@ function stadium(scene, { solid, banner, rails }, tex) {
     }
   })
   let flags = new Buff(makeMat({ map: flagAtlas }), false)
-  const wind = { value: 0 }
   flags.mat.onBeforeCompile = (shader) => {
     shader.uniforms.clockWind = wind
     shader.vertexShader =
@@ -1217,7 +1493,7 @@ function stadium(scene, { solid, banner, rails }, tex) {
         a = at(t, x, 0),
         h = s === -160 ? 15.7 : 7.5,
         b = at(t, x, h)
-      pole(bars, a, b, 0.058, grey)
+      pole(bars, a.clone().addScaledVector(up, -4), b, 0.058, grey)
       const pt = (u, y) =>
         b
           .clone()
@@ -1242,7 +1518,7 @@ function stadium(scene, { solid, banner, rails }, tex) {
   }
   for (let s = -190; s < length - 210; s += 63) {
     let x = s < 220 || s > station(2640) ? -16 : 14,
-      a = at(s, x, 0),
+      a = at(s, x, -4),
       b = at(s, x, 18),
       { r, f } = road(s)
     pole(bars, a, b, 0.218, grey, 6, 0.093)
@@ -1293,14 +1569,14 @@ function stadium(scene, { solid, banner, rails }, tex) {
         white,
         [0, 1 - (i + 0.992) / 4, 1, 1 - (i + 0.008) / 4],
       )
-      pole(bars, at(s, x), at(s, x, 1.31), 0.05, cream)
+      pole(bars, at(s, x, -4), at(s, x, 1.31), 0.05, cream)
     }
   }
   ads.finish(scene).receiveShadow = true
   for (let b of [mass, bars, glass, fans, flags, boards, leds]) b.finish(scene)
   return lights
 }
-function surroundings(scene, { solid, rails }, tex) {
+function surroundings(scene, { solid, rails }, tex, footprints) {
   const steel = new Buff(rails),
     fill = new Buff(solid),
     leaves = new Buff(makeMat({ roughness: 0.9 }), false)
@@ -1360,6 +1636,7 @@ function surroundings(scene, { solid, rails }, tex) {
       u0 = Math.floor(x * 3.4) % 2 === 0 ? 0 : 0.5,
       v0 = Math.floor(z) % 2 === 0 ? 0 : 0.5
     let p = V(x, y, z)
+    if (clashes(p, w * 0.9)) return
     for (let l = 0; l < 3; l++) {
       let a = (l * PI) / 3 + x
       let u = V(Math.cos(a) * w, 0, Math.sin(a) * w)
@@ -1398,9 +1675,24 @@ function surroundings(scene, { solid, rails }, tex) {
   function palm(p, h) {
     let root = p.clone(),
       top = p.clone().add(V(rnd() * 1.36 - 0.68, h, rnd() * 1.5 - 0.75))
-    pole(fill, root, top, 0.162, 0x634639, 7, 0.11)
+    // Vary the crown and break up the trunk silhouette with old leaf scars.
+    root.y -= 3.5
+    pole(fill, root, top, 0.196, 0x714e40, 7, 0.113)
+    pole(fill, root.clone().lerp(top, 0.919), top, 0.162, 0x7e6438, 6, 0.247)
+    for (let j = 0; j < 7; j++) {
+      const v = 0.47 + j * 0.074
+      pole(
+        fill,
+        root.clone().lerp(top, v - 0.016),
+        root.clone().lerp(top, v),
+        0.13,
+        0x917254,
+        5,
+        0.171 - 0.026 * v,
+      )
+    }
     for (let i = 0; i < 17; i++) {
-      let a = i * 2.4,
+      let a = i * 2.4 + p.x * 1.1 + p.z * 0.37,
         axis = V(Math.cos(a), 0, Math.sin(a)),
         R = V(-axis.z, 0, axis.x),
         k = (i + 1) / 17,
@@ -1408,8 +1700,8 @@ function surroundings(scene, { solid, rails }, tex) {
       const pt = (u, s) =>
         top
           .clone()
-          .addScaledVector(axis, u * len * (0.46 + 0.68 * k))
-          .addScaledVector(up, len * u * (1.24 - k * 1.19) - len * u * u * 0.67)
+          .addScaledVector(axis, u * len * (0.43 + 0.74 * k))
+          .addScaledVector(up, len * u * (1.34 - k * 1.29) - len * u * u * 0.67)
           .addScaledVector(R, s * 0.54)
       for (let j = 0; j < 5; j++) {
         let u = j * 0.2
@@ -1418,12 +1710,17 @@ function surroundings(scene, { solid, rails }, tex) {
           pt(u + 0.2, -1),
           pt(u + 0.2, 1),
           pt(u, 1),
-          0x9da876,
+          k > 0.86 ? 0x988854 : k > 0.63 ? 0x839449 : 0xbfc878,
           [u, 0, u + 0.2, 1],
         )
       }
     }
   }
+  // Keep the tree canopies outside roof, seating and garage footprints.
+  const clashes = (p, r) =>
+    footprints.some(
+      ([q, w]) => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 < (r + w) ** 2,
+    )
   // Keep scenery clearance in metres as the circuit grows. Check the
   // projected footprint, not just the height of a prop's anchor.
   const count = Math.ceil(length / 4)
@@ -1459,8 +1756,12 @@ function surroundings(scene, { solid, rails }, tex) {
     [2400, -1, 7],
     [2632, -1, 5],
   ]) {
-    for (let j = 0; j < n; j++)
-      palm(at(station(s) + 14.32 * j, 16 * l, -1.5), 9 + rnd() * 7)
+    for (let j = 0; j < n; j++) {
+      const z = station(s) + 14.32 * j
+      let p = at(z, 17.7 * l, -1.5)
+      if (clashes(p, 4.7)) p = at(z, 38 * l, -1.5)
+      if (!clashes(p, 4.7) && clear(p, 13)) palm(p, 9 + rnd() * 7)
+    }
   }
   // New seafront and the older hillside apartments. Balconies share one glass atlas.
   const glassFacade = new Buff(
@@ -1537,7 +1838,7 @@ function surroundings(scene, { solid, rails }, tex) {
     x *= scale
     z *= scale
     let p = V(x, -4, z)
-    if (!clear(p, w + 20) || nearWheel(p, w + 3)) continue
+    if (!clear(p, w + 20) || nearWheel(p, w + 3) || clashes(p, w + 3)) continue
     const n = [12, 8, 6, 14, 12][idx % 5],
       h = floors * 3.61
     const colour = [0xdee0d9, 0xebe9e7, 0x9aafbf, 0xffebd4, 0xd5b58f][idx % 5]
@@ -1589,8 +1890,8 @@ function surroundings(scene, { solid, rails }, tex) {
         )
         if (!cap && idx % 3 !== 1) {
           steel.quad(
-            pt(j, r, y + 0.14),
-            pt(j + 1, r, y + 0.14),
+            pt(j, r, y + 0.07),
+            pt(j + 1, r, y + 0.07),
             pt(j + 1, r, y + 0.89),
             pt(j, r, y + 0.89),
             0x445c6b,
@@ -1633,6 +1934,7 @@ function surroundings(scene, { solid, rails }, tex) {
     if (
       !clear(p, w + 31) ||
       nearWheel(p, w * 0.71 + 1) ||
+      clashes(p, w * 0.71 + 1) ||
       terraceSites.some(
         ([a, b, c]) =>
           (x - a * scale) ** 2 + (z - b * scale) ** 2 < (c + w * 0.59 + 2) ** 2,
@@ -1673,9 +1975,52 @@ function surroundings(scene, { solid, rails }, tex) {
       p = V(x, -1.4, z),
       width = 10 + rnd() * 8
     if (!clear(p, 26)) continue
-    cube(fill, p, width, 2.5, 5.6, white)
-    cube(fill, V(x, 0.25, z), 7.74, 1.71, 4, cream)
-    cube(fill, V(x, 0.8, z), 7.81, 0.65, 4.15, 0x394861)
+    // Flared gunwales, raked bow and recessed cabin windows. Keep the
+    // waterline below the sea plane so the wake never exposes a gap.
+    const frame = (k, deck) => {
+      const a = (TAU * k) / 12
+      const f = Math.cos(a)
+      return V(
+        x + width * f * (deck ? 0.5 : 0.405),
+        deck ? -0.28 + Math.max(0, f) * 0.43 : -2.84,
+        z + Math.sin(a) * (deck ? 2.81 : 2.16) * (1 - 0.37 * f),
+      )
+    }
+    for (let k = 0; k < 12; k++) {
+      const a = frame(k, true),
+        b = frame(k + 1, true)
+      fill.quad(
+        frame(k, false),
+        frame(k + 1, false),
+        b,
+        a,
+        white,
+        undefined,
+        0.36,
+      )
+      fill.quad(a, b, V(x, -0.18, z), V(x, -0.18, z), cream)
+    }
+    cube(fill, V(x - 0.75, 0.08, z), 7.53, 0.86, 3.75, cream)
+    cube(fill, V(x - 0.91, 0.795, z), 6.75, 0.67, 3.45, 0x2e4052)
+    cube(fill, V(x - 0.9, 1.17, z), 7.09, 0.14, 3.7, cream)
+    for (const d of [-1, 1]) {
+      pole(
+        steel,
+        V(x - 4.36, 0.12, z + 1.65 * d),
+        V(x, h - 1, z),
+        0.037,
+        grey,
+        3,
+      )
+      pole(
+        steel,
+        V(x + 2.73, 0.47, z + 1.65 * d),
+        V(x + 2.18, 1.16, z + 1.65 * d),
+        0.092,
+        white,
+        4,
+      )
+    }
     pole(steel, p, V(x, h, z), 0.095, cream)
     if (i % 3 === 0)
       fill.quad(
@@ -1687,10 +2032,12 @@ function surroundings(scene, { solid, rails }, tex) {
       )
   }
   for (let b of [fill, steel, leaves, trees, palms, buildings]) b.finish(scene)
-  let wheel = new T.Group()
-  scene.add(wheel)
-  wheel.position.copy(center)
-  wheel.rotation.y = 0.41
+  const tower = new T.Group(),
+    wheel = new T.Group()
+  scene.add(tower)
+  tower.add(wheel)
+  tower.position.copy(center)
+  tower.rotation.y = 0.41
   let rim = new Buff(rails),
     base = new Buff(solid),
     gond = new Buff(solid)
@@ -1698,34 +2045,75 @@ function surroundings(scene, { solid, rails }, tex) {
   for (let i = 0; i < 96; i++) {
     let a = (i * TAU) / 96,
       b = a + TAU / 96
-    for (let z of [-1, 1]) {
+    // The rim rails straddle the full width of the suspended cabin.
+    for (const z of [-2.07, 2.07]) {
       pole(rim, W(a, 28.15, z), W(b, 28.15, z), 0.171, cream)
       pole(rim, W(a, 26.39, z), W(b, 26.39, z), 0.103, cream)
       pole(rim, W(a, 28.15, z), W(b, 26.39, z), 0.061, grey, 4)
       if (i % 3 === 0)
-        pole(rim, W(a, 0.5, 3 * z), W(a, 27.14, z), 0.055, cream, 4)
+        pole(rim, W(a, 0.5, 1.39 * z), W(a, 27.14, z), 0.055, cream, 4)
     }
     if (i % 4 === 0) {
-      let p = W(a, 29)
-      cube(gond, p, 2.54, 2.89, 3.26, red)
-      cube(gond, p, 2.59, 1.67, 3.35, 0x293950)
+      // The bearing belongs to the rotating rim. The cabin stays level.
+      pole(rim, W(a, 28.15, -2.14), W(a, 28.15, 2.14), 0.125, 0x525760, 6)
     }
   }
   for (let z of [-1, 1])
     for (let s of [-1, 1])
-      pole(
-        base,
-        center.clone().add(V(11 * s, -34, 5.8 * z)),
-        center.clone().add(V(0, 0, 2.15 * z)),
-        0.8,
-        cream,
-        8,
-      )
+      pole(base, V(11 * s, -35, 6.3 * z), V(0, 0, 3.65 * z), 0.8, cream, 8)
   pole(rim, V(0, 0, -4), V(0, 0, 4), 2.12, white, 16)
-  base.finish(scene)
+  cube(base, V(0, -32.85, 0), 28, 3.5, 15, 0x707883)
+  base.finish(tower)
   rim.finish(wheel)
-  gond.finish(wheel)
-  return wheel
+  const cabinPoint = (j, h, r) => {
+    const a = ((j + 0.5) * TAU) / 10
+    return V(Math.sin(a) * 1.36 * r, h, Math.cos(a) * 1.74 * r)
+  }
+  for (let j = 0; j < 10; j++) {
+    const band = (low, high, a, b, col, shade) =>
+      gond.quad(
+        cabinPoint(j, low, a),
+        cabinPoint(j + 1, low, a),
+        cabinPoint(j + 1, high, b),
+        cabinPoint(j, high, b),
+        col,
+        undefined,
+        shade,
+      )
+    band(-2.52, -1.71, 0.79, 1, 0xbc1a2c, 0.48)
+    band(-1.71, -0.46, 1, 0.97, 0x264258, 0.55)
+    band(-0.46, -0.18, 0.98, 0.87, red, 0.82)
+    band(-0.18, -0.08, 0.87, 0, cream, 0.95)
+    band(-2.52, -2.52, 0, 0.79, ink, 0.82)
+    pole(
+      gond,
+      cabinPoint(j, -1.71, 1),
+      cabinPoint(j, -0.46, 0.97),
+      0.043,
+      cream,
+      4,
+    )
+  }
+  const source = gond.finish(tower)
+  tower.remove(source)
+  const cabins = new T.InstancedMesh(source.geometry, solid, 24)
+  cabins.name = 'Observation wheel cabins'
+  cabins.castShadow = cabins.receiveShadow = true
+  tower.add(cabins)
+  const transform = new T.Matrix4()
+  const animate = (t) => {
+    wheel.rotation.z = -t * 0.026
+    for (let i = 0; i < 24; i++) {
+      const a = (i * TAU) / 24 - wheel.rotation.z
+      cabins.setMatrixAt(
+        i,
+        transform.makeTranslation(28.15 * Math.sin(a), 28.15 * Math.cos(a), 0),
+      )
+    }
+    cabins.instanceMatrix.needsUpdate = true
+  }
+  animate(0)
+  return animate
 }
 import { pitSigns } from './pit-signs.js'
 export function environment(scene, tex) {
@@ -1733,8 +2121,9 @@ export function environment(scene, tex) {
   let sky = skybox(scene, tex.sky, tex.alps),
     time = landscape(scene, tex),
     mats = circuit(scene, tex),
-    lights = stadium(scene, mats, tex),
-    wheel = surroundings(scene, mats, tex)
+    footprints = [],
+    lights = stadium(scene, mats, tex, footprints),
+    wheel = surroundings(scene, mats, tex, footprints)
   scene.fog = new T.FogExp2(0xc3cccf, 0.00188)
   return {
     lights,
@@ -1742,7 +2131,7 @@ export function environment(scene, tex) {
       sky.position.copy(p)
       time.value = t
       lights.wind.value = t
-      wheel.rotation.z = -t * 0.026
+      wheel(t)
     },
   }
 }

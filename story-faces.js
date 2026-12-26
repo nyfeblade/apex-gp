@@ -301,11 +301,11 @@ function complexion(mesh, fem) {
       1 -
       (fem ? 0.11 : 0.096) * fatigue -
       0.068 * fold -
-      0.233 * eye -
+      0.135 * eye -
       0.19 * under -
       0.96 * mouth -
       0.69 * nostril -
-      0.24 * temple
+      0.21 * temple
     shades.set(
       [
         k * (1 + 0.033 * cheek - 0.053 * lip),
@@ -355,12 +355,17 @@ function complexion(mesh, fem) {
       )
     shader.fragmentShader =
       'varying vec4 vSkin; uniform vec4 strainL, strainR; uniform float lipLine;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
     vec3 q=fract(floor(vSkin.xyz*vec3(3530.,2390.,2700.))*.1031);
     q+=dot(q,q.yzx+33.33);
     float pore=fract((q.x+q.y)*q.z);
+    // Fade subpixel detail as the lens pulls away. Anchor pores and stubble
+    // in rest space so neither crawls across the lips during a performance.
+    float detail=1.-smoothstep(.42,1.25,length(fwidth(vSkin.xyz))*1000.);
+    pore=mix(.5,pore,detail);
     float whisker=smoothstep(.60,.94,pore)*vSkin.w;
     float mark=1.-smoothstep(.00019,.00082,length(vSkin.xyz-vec3(.032,-.018,.086)));
     vec3 mm=vSkin.xyz*1000.;
@@ -377,9 +382,39 @@ function complexion(mesh, fem) {
     float smile=(1.-smoothstep(0.,2.7,valley))*(1.-smoothstep(3.,18.,abs(h0-10.)));
     float lines=dot(compression,vec4(.145*lift,.21*knit,.215*lid,.24*smile));
     diffuseColor.rgb*=1.-mark*.43-lines*smoothstep(38.,68.,mm.z);
-    diffuseColor.rgb*=vec3(.955+pore*.09)*(1.0-vec3(.56,.51,.43)*vSkin.w-whisker*.12);
+    diffuseColor.rgb*=vec3(.96+pore*.08)*(1.0-vec3(.5,.47,.4)*vSkin.w-whisker*.21);
+    float central=(1.-smoothstep(12.,32.,x0)) * smoothstep(-45.,-20.,y0);
+    float mouthGloss=(1.-smoothstep(4.,9.,abs(h0))) * (1.-smoothstep(17.,29.,x0));
+    float skinOil=max(central,mouthGloss)*smoothstep(68.,84.,mm.z);
    `,
-      )
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
+      #include <roughnessmap_fragment>
+      roughnessFactor+=.055*vSkin.w+.066*(pore-.5)-.14*skinOil;`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+      #include <normal_fragment_maps>
+      vec2 skinBump=vec2(dFdx(pore),dFdy(pore));
+      normal=normalize(normal+vec3(skinBump*.064*detail,0.));
+      `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+      // Keep a trace of warm scattered light across the shadow terminator.
+      float edgeGlow=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),2.);
+      // Soft colour transport around the helix and temple. Keep the
+      // jawline occluded where it runs into the neck and collar.
+      float ear=smoothstep(.055,.076,abs(vSkin.x))*(1.-smoothstep(.018,.05,vSkin.z));
+      float neck=(1.-smoothstep(-.12,-.065,vSkin.y))*(1.-smoothstep(.028,.07,vSkin.z));
+      outgoingLight+=diffuseColor.rgb*vec3(.102,.052,.047)*(.55+edgeGlow+ear*1.34);
+      outgoingLight*=1.-.28*neck;
+      #include <opaque_fragment>`,
+        )
   }
   return (weights) => {
     for (const side of ['Left', 'Right']) {
@@ -412,12 +447,12 @@ function locks(root, fem) {
   const v = (points) => points.map((p) => V(...p))
   function strand(keys, radius, shade) {
     const line = new T.CatmullRomCurve3(v(keys))
-    const n = radius < 0.0011 ? 19 : 24,
+    const n = radius < 0.0004 ? 9 : radius < 0.0011 ? 16 : 24,
       k = radius < 0.0011 ? 3 : 5
     line.arcLengthDivisions = n * 2
     const frames = line.computeFrenetFrames(n, false)
     const base = vertices.length / 3,
-      c = new T.Color(fem ? 0x2a1c17 : 0x1b1516).multiplyScalar(shade)
+      c = new T.Color(fem ? 0x37211b : 0x201718).multiplyScalar(shade)
     for (let j = 0; j <= n; j++) {
       const u = j / n,
         center = line.getPointAt(u),
@@ -426,6 +461,7 @@ function locks(root, fem) {
           (0.12 +
             0.88 * Math.pow(Math.sin(Math.PI * Math.pow(u, 1.16)), 0.66)) *
           (1 - u * 0.67)
+      const tint = 0.55 + 0.51 * Math.sin(Math.PI * u) + 0.36 * u
       for (let a = 0; a < k; a++) {
         const m = (a * 2 * Math.PI) / k
         const normal = frames.normals[j]
@@ -434,7 +470,7 @@ function locks(root, fem) {
           .addScaledVector(frames.binormals[j], Math.cos(m))
         vertices.push(...center.clone().addScaledVector(normal, r).toArray())
         normals.push(...normal.toArray())
-        colors.push(c.r, c.g, c.b)
+        colors.push(c.r * tint, c.g * tint, c.b * tint)
         if (j) {
           const i = base + (j - 1) * k + a,
             l = base + (j - 1) * k + ((a + 1) % k)
@@ -598,6 +634,65 @@ function locks(root, fem) {
       )
     }
   }
+  // Fine tapered hairs soften the silhouette where the groom meets the skin.
+  // Keep these in the same draw call as the larger locks.
+  for (const side of sides) {
+    if (fem) {
+      for (let i = 0; i < 74; i++) {
+        const span = rand(),
+          x = 0.057 + span * 0.009,
+          z = 0.063 - span * 0.013
+        const offset = 0.006 * (rand() - 0.5)
+        strand(
+          [
+            [side * (x - 0.008), 0.066 + offset, z],
+            [side * (x + 0.0005), 0.048 + offset, z + 0.004],
+            [side * (x + 0.003), 0.017, z + 0.002],
+            [side * (x + 0.006), -0.016, z + offset],
+            [side * (x + 0.009), -0.043 + offset, z - 0.006],
+            [side * (x + 0.005), -0.052 - rand() * 0.034, z - 0.016],
+          ],
+          0.00017 + rand() * 0.00021,
+          1.1 + rand() * 1.9,
+        )
+      }
+    } else {
+      for (let i = 0; i < 180; i++) {
+        const t = rand(),
+          y = 0.002 + t * 0.075
+        const z = 0.041 + 0.038 * t * t - rand() * 0.024
+        const x = 0.074 - Math.max(0, z - 0.031) * 0.35
+        const k = rand() * 0.004
+        strand(
+          [
+            [side * (x - 0.004), y + 0.011, z - 0.007],
+            [side * (x + 0.001), y + 0.006, z],
+            [side * (x + k), y, z + 0.002],
+            [side * (x + k - 0.002), y - 0.006 - rand() * 0.008, z + 0.003],
+          ],
+          0.00018 + rand() * 0.00021,
+          0.75 + rand() * 2.4,
+        )
+      }
+    }
+  }
+  if (fem)
+    for (let i = 0; i < 55; i++) {
+      const d = rand() - 0.91
+      const edge = 0.007 * d
+      strand(
+        [
+          [0.025 + edge, 0.099, 0.07],
+          [0.012 + edge, 0.081 + 0.018 * d, 0.107],
+          [-0.009 + edge, 0.062 + 0.022 * d, 0.115],
+          [-0.036 + edge, 0.048 + 0.026 * d, 0.11],
+          [-0.056 + edge, 0.03 + 0.032 * d, 0.083],
+          [-0.06 + edge, 0.006 + 0.025 * d, 0.061],
+        ],
+        0.00015 + rand() * 0.00024,
+        0.9 + rand() * 1.7,
+      )
+    }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
@@ -650,9 +745,9 @@ export function face(who) {
   locks(root, fem)
   const teeth = make('teeth', 'teeth', {
     roughness: 0.52,
-    color: 0xfff5e8,
+    color: 0xf4e7d6,
     emissiveMap: texture('teeth'),
-    emissive: 0x45403f,
+    emissive: 0x2e2725,
   })
   const teethColor = teeth.geometry.attributes.position
   const shades = []
@@ -694,27 +789,41 @@ export function face(who) {
   })
   make('hair', 'hair' + name, {
     roughness: 0.9,
-    color: fem ? 0x2b1c19 : 0x743f2f,
+    color: fem ? 0x342620 : 0x775948,
     alphaTest: 0.36,
     side: T.DoubleSide,
   })
   for (const s of sides) {
     const eye = make('eye' + s, 'eye', {
-      roughness: 0.295,
-      color: 0xe8eaea,
+      roughness: 0.235,
+      color: 0xe5edf3,
       emissiveMap: texture('eye'),
-      emissive: 0x404247,
+      emissive: 0x5e6264,
       alphaTest: 0.28,
     })
+    // The baked eye map is strongly red under the garage practicals. Keep
+    // the pupil dark and bring out a hazel iris and a cooler sclera.
+    eye.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+        #include <color_fragment>
+        float eyeLight=dot(diffuseColor.rgb,vec3(.30,.59,.11));
+        float iris=1.-smoothstep(.08,.32,eyeLight);
+        diffuseColor.rgb=mix(diffuseColor.rgb,eyeLight*vec3(1.19,1.05,.85),iris*.66);
+      `,
+      )
+    }
     const center = fem
       ? V(0.02993 * s, 0.016, 0.06991)
       : V(0.0305 * s, 0.0182, 0.0805)
     eye.geometry.translate(-center.x, -center.y, -center.z)
     eye.position.copy(center)
     const glint = new T.Mesh(
-      new T.SphereGeometry(0.00085, 10, 8),
+      new T.SphereGeometry(0.00072, 10, 8),
       new T.MeshBasicMaterial({ color: 0xfff4dd }),
     )
+    glint.scale.set(1.42, 0.68, 1)
     glint.position.set(-0.0025, 0.002, 0.01689)
     eye.add(glint)
     eyes.push(eye)
