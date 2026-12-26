@@ -1,3 +1,4 @@
+import { official } from './marshal-crew.js'
 import * as T from 'three'
 import {
   V,
@@ -92,13 +93,16 @@ function batch(root) {
         o.updateMatrix()
         const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry
         g.deleteAttribute('uv')
+        if (cloth && mat.roughness > 0.35 && !g.hasAttribute('color')) {
+          const colors = new Float32Array(g.attributes.position.count * 3)
+          for (let i = 0; i < colors.length; i += 3)
+            mat.color.toArray(colors, i)
+          g.setAttribute('color', new T.BufferAttribute(colors, 3))
+        }
         return g.applyMatrix4(o.matrix)
       })
       const geometry = mergeGeometries(pieces)
       if (cloth && mat.roughness > 0.35) {
-        const colors = new Float32Array(geometry.attributes.position.count * 3)
-        for (let i = 0; i < colors.length; i += 3) mat.color.toArray(colors, i)
-        geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
         clothParts.push(geometry)
         continue
       }
@@ -142,7 +146,7 @@ function safetyCar(scene) {
   const car = new T.Group()
   car.name = 'Safety car'
   scene.add(car)
-  const { box, orb, rod, path, loft, finish } = batch(car)
+  const { add, box, orb, rod, path, loft, finish } = batch(car)
   const body = new T.MeshPhysicalMaterial({
       color: 0xb91416,
       roughness: 0.245,
@@ -152,12 +156,25 @@ function safetyCar(scene) {
       side: T.DoubleSide,
     }),
     black = surface(0x0b0e14, 0.44, 0.2),
-    glass = surface(0x091621, 0.086, 0.72),
+    glass = new T.MeshPhysicalMaterial({
+      color: 0x0b1724,
+      metalness: 0.66,
+      roughness: 0.109,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.064,
+      transparent: true,
+      opacity: 0.728,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
     chrome = surface(0xc3ccd2, 0.23, 0.76),
     graphite = surface(0x292c33, 0.32, 0.58),
     red = lamp(0xff3020),
     front = lamp(0xecfcff),
     flash = [lamp(0x5e380c), lamp(0x5e380c)]
+  // Both mirrored housings share their emitter material. Open ribbons
+  // must stay luminous on the two opposite windings.
+  front.side = red.side = T.DoubleSide
   const wheelZ = [-1.372, 1.39]
   // Cross-sections of the body, hood, haunches and rear deck.
   const sections = [
@@ -198,6 +215,74 @@ function safetyCar(scene) {
   box(black, [0, 0.147, 0], 1.729, 0.069, 4.312, 0.024)
   coords.sort((a, b) => a - b)
   const rings = coords.map(profile)
+  // Side crease and rocker return. Door joints and emblems reuse this
+  // same section so that they stay flush even at grazing camera angles.
+  const line = [
+    [0, 0],
+    [0.088, 0.007],
+    [0.136, 0.005],
+    [0.19, -0.003],
+    [0.51, -0.014],
+    [0.75, -0.042],
+    [0.8, -0.044],
+    [0.876, -0.025],
+    [1, -0.017],
+  ]
+  function flank(z, h, w, lip = 0.145) {
+    const scale = T.MathUtils.smoothstep(h - 0.069 - lip, 0.05, 0.34)
+    return line.map(([t, offset]) => [
+      w + offset * scale,
+      h - 0.069 + (lip - h + 0.069) * t,
+      z,
+    ])
+  }
+  function skin(z, y, raise = 0.002) {
+    const [, w, h] = profile(z),
+      n = flank(z, h, w)
+    n.unshift([w * 0.974, h - 0.02, z], [w, h - 0.069, z])
+    for (let i = 1; i < n.length; i++) {
+      const a = n[i - 1],
+        b = n[i]
+      if (y >= b[1])
+        return [
+          T.MathUtils.lerp(
+            a[0],
+            b[0],
+            clamp((a[1] - y) / (a[1] - b[1]), 0, 1),
+          ) + raise,
+          y,
+          z,
+        ]
+    }
+    return [n.at(-1)[0] + raise, y, z]
+  }
+  const decal = new T.MeshStandardMaterial({
+    roughness: 0.34,
+    metalness: 0.13,
+    alphaTest: 0.35,
+    side: T.DoubleSide,
+    map: paint(1024, 190, (c) => {
+      c.fillStyle = '#13171d'
+      c.beginPath()
+      c.moveTo(4, 175)
+      c.lineTo(55, 14)
+      c.lineTo(1020, 14)
+      c.lineTo(969, 175)
+      c.fill()
+      for (let i = 0; i < 3; i++) {
+        const x = 18 + i * 38
+        c.fillStyle = ['#d92716', '#ff5f25', '#ffbd3f'][i]
+        c.beginPath()
+        c.moveTo(x, 164)
+        c.lineTo(x + 44, 25)
+        c.lineTo(x + 71, 25)
+        c.lineTo(x + 27, 164)
+        c.fill()
+      }
+      label(c, 'SAFETY CAR', 561, 95, 131, '#f8fbfc', 'barlow', 794)
+    }),
+  })
+
   loft(
     body,
     rings.map(([z, w, h, c]) => {
@@ -206,6 +291,9 @@ function safetyCar(scene) {
       const crown = 0.36 + Math.sqrt(Math.max(0, 0.39 ** 2 - dz * dz))
       // Smooth maximum, preserving 20 mm clearance above the wheel lining.
       const flare = 0.5 * (crown - c + Math.hypot(crown - c, 0.047))
+      const well =
+        T.MathUtils.smoothstep(z, -0.7, -0.31) *
+        (1 - T.MathUtils.smoothstep(z, 0.6, 1.04))
       const half = [
         [w, h - 0.069],
         [w * 0.974, h - 0.02],
@@ -221,9 +309,12 @@ function safetyCar(scene) {
         [w * 0.56, c - 0.003],
         [w * 0.36, c + 0.01],
       ]
+      for (const pt of half)
+        pt[1] -=
+          0.234 * well * (1 - T.MathUtils.smoothstep(pt[0], 0.613, 0.797))
       return [
         ...half.map(([x, y]) => [-x, y, z]),
-        [0, c + 0.021, z],
+        [0, c + 0.021 - 0.234 * well, z],
         ...half.reverse().map(([x, y]) => [x, y, z]),
       ]
     }),
@@ -235,20 +326,13 @@ function safetyCar(scene) {
       rings.map(([z, w, h]) => {
         const dz = Math.min(...wheelZ.map((k) => Math.abs(z - k))),
           arch = dz < 0.386 ? Math.sqrt(Math.max(0, 0.386 ** 2 - dz ** 2)) : 0
-        const lip = dz <= 0.38601 ? 0.347 + arch : 0.145,
-          top = h - 0.069
-        return pts(
-          [w, top, z],
-          [w - 0.006, top * 0.79 + lip * 0.21, z],
-          [w - 0.035, top * 0.32 + lip * 0.68, z],
-          [w - 0.018, lip, z],
-          [w - 0.107, lip, z],
-        )
+        const lip = dz <= 0.38601 ? 0.347 + arch : 0.145
+        return pts(...flank(z, h, w, lip), [w - 0.107, lip, z])
       }),
     )
     for (const z of wheelZ) {
       const arc = Array.from({ length: 33 }, (_, i) => [
-        1.002 * s,
+        (profile(z + 0.383 * Math.cos((PI * i) / 32))[1] - 0.004) * s,
         0.346 + 0.383 * Math.sin((PI * i) / 32),
         z + 0.383 * Math.cos((PI * i) / 32),
       ])
@@ -260,7 +344,7 @@ function safetyCar(scene) {
         0.008,
         32,
       )
-      box(body, [s * 1.024, 0.352, z + 0.147], 0.013, 0.157, 0.057, 0.006)
+      box(body, [s * 0.984, 0.351, z + 0.165], 0.028, 0.163, 0.061, 0.012)
       // Wrap the liner around the upper tyre only. A solid cylinder ran
       // through the road and eclipsed the contact patch on each corner.
       const edge = [[0, 0.146, z + 0.383], ...arc, [0, 0.146, z - 0.383]]
@@ -271,81 +355,140 @@ function safetyCar(scene) {
         ),
       )
     }
-    // Doors, flush handles, extractor vanes, mirror caps and sill extensions.
-    path(
-      graphite,
-      pts(
-        [0.971, 0.759, -0.75],
-        [0.971, 0.666, -0.71],
-        [0.944, 0.315, -0.654],
-        [0.943, 0.229, -0.524],
-        [0.942, 0.229, 0.562],
-        [0.943, 0.309, 0.721],
-        [0.989, 0.783, 0.877],
-      ),
-      0.006,
-    )
-    box(black, [s * 0.935, 0.154, 0.02], 0.139, 0.089, 1.969, 0.024)
-    box(body, [s * 0.99, 0.177, 0.083], 0.048, 0.018, 1.732, 0.008)
-    path(
+    // Door seams and the black sill follow the compound side panel.
+    const shut = [
+      [-0.731, 0.735],
+      [-0.702, 0.678],
+      [-0.696, 0.609],
+      [-0.678, 0.511],
+      [-0.646, 0.378],
+      [-0.623, 0.28],
+      [-0.595, 0.246],
+      [-0.491, 0.225],
+      [0.026, 0.226],
+      [0.412, 0.233],
+      [0.574, 0.259],
+      [0.658, 0.303],
+      [0.718, 0.396],
+      [0.746, 0.51],
+      [0.774, 0.603],
+      [0.784, 0.69],
+      [0.808, 0.764],
+    ]
+    path(black, pts(...shut.map(([z, y]) => skin(z, y, 0.0016))), 0.0034, 44)
+    loft(
       black,
-      pts(
-        [0.96, 0.254, -0.624],
-        [0.95, 0.251, 0.14],
-        [0.953, 0.276, 0.589],
-        [0.966, 0.382, 0.756],
+      [
+        [-0.997, 0.993, 0.22],
+        [-0.896, 1.01, 0.192],
+        [-0.729, 0.987, 0.2],
+        [0.431, 0.984, 0.213],
+        [0.727, 0.997, 0.245],
+        [0.909, 1.019, 0.313],
+        [0.988, 1.021, 0.347],
+      ].map(([z, x, y]) =>
+        pts(
+          [0.89, 0.114, z],
+          [x, 0.114, z],
+          [x, 0.137, z],
+          [x - 0.035, 0.164, z],
+          [x - 0.058, y, z],
+          [0.869, 0.185, z],
+        ),
       ),
-      0.011,
     )
     path(
       body,
       pts(
-        [0.973, 0.186, -0.918],
-        [0.996, 0.224, -0.878],
-        [0.987, 0.278, -0.851],
+        [0.986, 0.142, -0.961],
+        [0.99, 0.139, -0.766],
+        [0.979, 0.141, 0.182],
+        [0.997, 0.142, 0.716],
+        [1.008, 0.167, 0.946],
       ),
-      0.016,
+      0.0065,
+      12,
     )
-    // Character line across the rear haunch and the hood shut line.
+    // Pressed opening behind each front fender. The vanes sit behind
+    // the red upper lip of the recess.
+    loft(
+      black,
+      [
+        [0.632, -0.974, -0.753],
+        [0.555, -0.966, -0.752],
+        [0.406, -0.939, -0.743],
+        [0.302, -0.906, -0.737],
+      ].map(([y, a, b]) =>
+        pts(skin(a, y, 0.004), skin(a + 0.023, y, 0.009), skin(b, y, 0.004)),
+      ),
+    )
+    for (let i = 0; i < 3; i++) {
+      const z = -0.93 + 0.062 * i
+      loft(
+        chrome,
+        [0.329, 0.472, 0.569, 0.613].map((y) => {
+          const v = z + 0.19 * (0.61 - y)
+          return pts(
+            skin(v - 0.021, y, 0.008),
+            skin(v - 0.01, y, 0.021),
+            skin(v + 0.014, y, 0.015),
+          )
+        }),
+      )
+    }
     path(
       graphite,
       pts(
-        [0.352, 0.76, -0.85],
-        [0.458, 0.733, -1.18],
-        [0.521, 0.684, -1.57],
-        [0.515, 0.622, -1.9],
-        [0.465, 0.553, -2.251],
+        ...Array.from({ length: 19 }, (_, i) => {
+          const z = -0.927 - i * 0.07,
+            [, w, , c] = profile(z)
+          return [0.549 * w, c - 0.001, z]
+        }),
       ),
-      0.004,
+      0.0025,
+      28,
     )
     path(
       graphite,
       pts(
-        [0.854, 0.801, 1.61],
-        [0.798, 0.832, 1.76],
-        [0.757, 0.828, 2.051],
-        [0.739, 0.772, 2.229],
+        ...Array.from({ length: 12 }, (_, i) => {
+          const z = 1.715 + i * 0.045,
+            [, w, h] = profile(z)
+          return [0.847 * w, h + 0.002, z]
+        }),
       ),
-      0.005,
+      0.003,
+      14,
     )
-    box(chrome, [s * 0.949, 0.691, 0.544], 0.021, 0.025, 0.166, 0.01)
-    sign(
-      car,
-      'SAFETY CAR',
-      [s * 0.964, 0.508, 0.061],
-      1.235,
-      0.203,
-      (s * PI) / 2,
-    )
-    for (let j = 0; j < 3; j++)
-      box(
-        black,
-        [s * 0.967, 0.543, -0.91 + 0.061 * j],
-        0.039,
-        0.323,
-        0.038,
-        0.013,
-      ).rotation.x = -0.26
+    const handle = skin(0.54, 0.673, 0.001)
+    box(
+      black,
+      [s * handle[0], 0.673, 0.54],
+      0.018,
+      0.036,
+      0.195,
+      0.009,
+    ).rotation.y = s * 0.035
+    box(
+      chrome,
+      [s * (handle[0] + 0.009), 0.677, 0.54],
+      0.018,
+      0.019,
+      0.173,
+      0.008,
+    ).rotation.y = s * 0.035
+    const badge = new T.PlaneGeometry(1, 1, 32, 12),
+      pos = badge.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const [x, y, z] = skin(
+        0.04 - s * pos.getX(i) * 1.249,
+        0.48 + pos.getY(i) * 0.223,
+        0.0025,
+      )
+      pos.setXYZ(i, s * x, y, z)
+    }
+    badge.computeVertexNormals()
+    mesh(car, badge, decal).receiveShadow = true
     rod(
       black,
       [0.827 * s, 0.765, -0.464],
@@ -401,16 +544,238 @@ function safetyCar(scene) {
     [a, h - 0.027, z],
     [w, l, z],
   ])
-  loft(glass, windows.slice(0, 7))
+  // Laminate on separate panels. Normals break at the pillars rather than
+  // averaging the reflections of the windscreen through the side glass.
+  const windshield = windows.slice(0, 4).map((row) => row.slice(1, -1))
+  const hatch = windows.slice(6).map((row) => row.slice(1, -1))
+  loft(glass, windshield)
+  loft(glass, hatch)
+  for (const end of [windshield[0], windshield.at(-1), hatch[0], hatch.at(-1)])
+    path(black, end, 0.014, 11)
+  for (const s of sides) {
+    const at = (row) => (s < 0 ? row.slice(0, 2) : row.slice(-2))
+    loft(glass, windows.slice(0, 7).map(at))
+    loft(body, windows.slice(6).map(at))
+    loft(
+      black,
+      canopy.slice(0, 7).map(([z, w, h, a, l]) => {
+        const y = h - 0.027,
+          f = clamp(0.036 / Math.max(0.036, y - l), 0, 1)
+        return [
+          [s * (a - 0.022), y + 0.011, z],
+          [s * (a + 0.013), y, z],
+          [
+            s * (T.MathUtils.lerp(a, w, f) + 0.005),
+            T.MathUtils.lerp(y, l, f),
+            z,
+          ],
+        ]
+      }),
+    )
+    path(
+      black,
+      windows.slice(0, 7).map((row) => row[s < 0 ? 0 : 10]),
+      0.025,
+      16,
+    )
+  }
+  // The cockpit is sealed from the painted deck with the black dash,
+  // door cappings and parcel shelf, just inside the rubber window seals.
+  loft(black, [
+    windshield[3],
+    windshield[3].map((p, i) =>
+      p.map(
+        (v, j) =>
+          T.MathUtils.lerp(v, windshield[2][i][j], 0.21) -
+          (j === 1 ? 0.003 : 0),
+      ),
+    ),
+  ])
+  const felt = surface(0x0c1016, 0.98, 0)
   loft(
-    glass,
-    windows.slice(6).map((row) => row.slice(1, -1)),
+    felt,
+    canopy.map(([z, w, h, a, l]) => {
+      const y =
+        profile(z)[3] +
+        0.037 -
+        0.162 *
+          T.MathUtils.smoothstep(z, -0.7, -0.31) *
+          (1 - T.MathUtils.smoothstep(z, 0.6, 1.04))
+      return [
+        [-w, l + 0.026, z],
+        [-0.679, y + 0.004, z],
+        [0, y, z],
+        [0.679, y + 0.004, z],
+        [w, l + 0.026, z],
+      ]
+    }),
   )
-  for (const s of sides)
+  box(felt, [0, 0.815, -0.577], 1.44, 0.067, 0.295, 0.032)
+  box(graphite, [0, 0.816, -0.417], 1.371, 0.029, 0.053, 0.014)
+  box(black, [-0.371, 0.853, -0.504], 0.432, 0.104, 0.182, 0.052)
+  rod(black, [0, 1.235, 0.011], [0, 1.143, -0.128], 0.014)
+  box(black, [0, 1.143, -0.117], 0.224, 0.064, 0.052, 0.019)
+  box(felt, [0, 0.68, 0.135], 0.307, 0.258, 1.341, 0.052)
+  box(felt, [0, 0.699, 0.738], 1.31, 0.239, 0.175, 0.038)
+  // Split visor band, sculpted full-face helmets, shoulder harnesses and
+  // high seat bolsters read through both front and side windows.
+  for (const s of sides) {
+    const x = s * 0.359,
+      seat = s < 0 ? 0.166 : 0.268
+    box(
+      black,
+      [x, 0.934, seat + 0.181],
+      0.367,
+      0.411,
+      0.126,
+      0.056,
+    ).rotation.x = 0.18
+    for (const side of sides) {
+      box(
+        graphite,
+        [x + side * 0.135, 1.033, seat + 0.111],
+        0.069,
+        0.223,
+        0.145,
+        0.034,
+      ).rotation.x = 0.143
+      rod(
+        black,
+        [x + 0.136 * side, 0.866, seat - 0.018],
+        [x + 0.224 * side, 0.782, seat - 0.128],
+        0.085,
+        0.072,
+      )
+      rod(
+        body,
+        [x + 0.116 * side, 0.914, seat - 0.091],
+        [x + 0.089 * side, 0.773, seat - 0.145],
+        0.024,
+        0.021,
+        8,
+      )
+    }
+    if (s > 0)
+      for (const side of sides) {
+        rod(
+          black,
+          [x + 0.223 * side, 0.782, seat - 0.129],
+          [x + 0.112 * side, 0.716, seat - 0.321],
+          0.071,
+          0.046,
+          9,
+        )
+        orb(
+          graphite,
+          [x + 0.224 * side, 0.782, seat - 0.126],
+          0.072,
+          0.073,
+          0.073,
+        )
+      }
+    box(graphite, [x, 0.774, seat - 0.005], 0.344, 0.295, 0.214, 0.083)
+    const shell = (levels, n = 18, span = PI) =>
+      levels.map(([dy, rx, rz, offset = 0]) =>
+        Array.from({ length: n + 1 }, (_, i) => {
+          const a = ((2 * i) / n - 1) * span
+          return [
+            x + rx * Math.sin(a),
+            (s < 0 ? 1.019 : 1.049) + dy,
+            seat + offset - rz * Math.cos(a),
+          ]
+        }),
+      )
+    loft(
+      s < 0 ? chrome : graphite,
+      shell([
+        [-0.132, 0.089, 0.112, -0.03],
+        [-0.12, 0.116, 0.146, -0.019],
+        [-0.068, 0.124, 0.15, -0.015],
+        [0.018, 0.127, 0.152],
+        [0.07, 0.12, 0.139],
+        [0.104, 0.086, 0.111],
+        [0.128, 0.045, 0.062],
+        [0.136, 0, 0],
+      ]),
+    )
+    loft(
+      black,
+      shell(
+        [
+          [-0.06, 0.13, 0.157, -0.016],
+          [-0.042, 0.132, 0.159, -0.017],
+          [0.014, 0.134, 0.16, -0.01],
+          [0.027, 0.131, 0.158, -0.006],
+        ],
+        14,
+        1.54,
+      ),
+    )
+    loft(
+      graphite,
+      shell(
+        [
+          [-0.09, 0.115, 0.161, -0.019],
+          [-0.081, 0.12, 0.162, -0.018],
+        ],
+        10,
+        0.79,
+      ),
+    )
     loft(
       body,
-      windows.slice(6).map((row) => (s < 0 ? row.slice(0, 2) : row.slice(-2))),
+      shell(
+        [
+          [0.024, 0.132, 0.159, -0.006],
+          [0.042, 0.13, 0.157, -0.003],
+        ],
+        14,
+        1.75,
+      ),
     )
+    for (const side of sides)
+      rod(
+        graphite,
+        [x + 0.123 * side, s < 0 ? 1.01 : 1.039, seat],
+        [x + 0.139 * side, s < 0 ? 1.01 : 1.039, seat],
+        0.029,
+        0.026,
+      )
+    // Tubular roll hoop and rear X brace behind both bucket seats.
+    rod(graphite, [0.665 * s, 0.774, 0.55], [0.564 * s, 1.205, 0.573], 0.022)
+    rod(graphite, [0.56 * s, 1.187, 0.586], [-0.56 * s, 0.806, 1.131], 0.019)
+    rod(black, [s * 0.682, 0.781, 1.148], [s * 0.528, 1.209, 0.58], 0.021)
+  }
+  rod(graphite, [-0.578, 1.205, 0.573], [0.578, 1.205, 0.573], 0.023)
+  const steering = new T.TorusGeometry(0.143, 0.017, 6, 26)
+  add(black, steering, V(-0.359, 0.814, -0.31)).rotation.x = -0.4
+  for (const s of sides) {
+    rod(
+      graphite,
+      [-0.359 + s * 0.204, 0.782, 0.11],
+      [-0.359 + s * 0.124, 0.849, -0.272],
+      0.06,
+      0.04,
+    )
+    orb(black, [-0.359 + s * 0.126, 0.86, -0.278], 0.046, 0.064, 0.052)
+  }
+  // Fine heater wires run across the inside surface of the tailgate.
+  for (let j = 1; j < 6; j++) {
+    const f = j * 0.333,
+      i = Math.floor(f)
+    path(
+      graphite,
+      hatch[i].map((p, k) =>
+        p.map(
+          (v, d) =>
+            T.MathUtils.lerp(v, hatch[i + 1][k][d], f - i) -
+            (d === 1 ? 0.007 : 0),
+        ),
+      ),
+      0.0016,
+      8,
+    )
+  }
   loft(
     body,
     canopy.slice(3, 7).map(([z, w, h, a]) => [
@@ -435,7 +800,7 @@ function safetyCar(scene) {
       canopy.map(([z, w, h, a, l]) => [s * w, l + 0.016, z]),
       0.018,
     )
-    rod(black, [0.865 * s, 0.77, 0.463], [s * 0.652, 1.255, 0.436], 0.033)
+    rod(black, [0.86 * s, 0.77, 0.483], [0.655 * s, 1.242, 0.455], 0.026)
     loft(body, [
       [
         [0.875 * s, 0.778, 0.758],
@@ -497,18 +862,6 @@ function safetyCar(scene) {
   )
   box(black, [0, 0.134, -2.397], 1.068, 0.048, 0.017, 0.008)
   for (const s of sides) {
-    for (const y of [0.215, 0.296]) {
-      path(
-        graphite,
-        [
-          [0.841 * s, y, -2.353],
-          [0.906 * s, y + 0.013, -2.224],
-          [0.957 * s, y + 0.042, -2.119],
-          [0.972 * s, y + 0.073, -2.009],
-        ],
-        0.014,
-      )
-    }
     path(
       black,
       [
@@ -520,168 +873,568 @@ function safetyCar(scene) {
       0.026,
     )
   }
-  box(black, [0, 0.334, -2.338], 1.19, 0.342, 0.069, 0.069)
-  for (let i = -12; i <= 12; i++)
-    box(graphite, [i * 0.044, 0.333, -2.376], 0.011, 0.27, 0.008)
-  for (let i = 0; i < 5; i++)
-    box(graphite, [0, 0.217 + i * 0.059, -2.378], 1.096, 0.011, 0.008)
-  sign(car, 'SAFETY CAR', [0, 0.323, -2.389], 0.667, 0.112, PI)
-  for (const s of sides) {
-    box(black, [s * 0.735, 0.31, -2.341], 0.232, 0.267, 0.044, 0.024)
-    for (let j = 0; j < 3; j++)
-      box(graphite, [s * 0.736, 0.237 + 0.066 * j, -2.365], 0.199, 0.023, 0.017)
-    const lamps = [
-      [0.46 * s, 0.536, -2.329],
-      [0.666 * s, 0.555, -2.316],
-      [0.821 * s, 0.581, -2.262],
-      [0.925 * s, 0.635, -2.129],
-    ]
-    path(black, lamps, 0.065)
-    for (const h of [-0.026, 0.025])
-      path(
-        front,
-        lamps.map(([x, y, z]) => [x * 1.022, y + h, z - 0.057]),
-        0.009,
-      )
-    for (let j = 0; j < 4; j++)
-      orb(
-        front,
-        [s * (0.525 + 0.059 * j), 0.546 + j * 0.006, -2.388 + 0.005 * j],
-        0.018,
-        0.014,
-        0.012,
-      )
-  }
-  // Rear bumper, continuous light blade, side vents and functional diffuser.
-  box(body, [0, 0.516, 2.162], 1.852, 0.532, 0.219, 0.086)
-  box(black, [0, 0.252, 2.176], 1.814, 0.234, 0.259, 0.065)
-  for (let j = -3; j <= 3; j++)
-    box(
-      graphite,
-      [j * 0.133, 0.21, 2.241],
-      0.024,
-      0.187,
-      0.341,
-      0.01,
-    ).rotation.x = -0.18
-  sign(car, 'SAFETY CAR', [0, 0.497, 2.286], 0.858, 0.144, 0)
-  // Rear deck lip, high stop lamp and grille under the rear registration plate.
-  path(
-    graphite,
-    [
-      [-0.789, 0.798, 2.204],
-      [-0.452, 0.826, 2.189],
-      [0, 0.831, 2.196],
-      [0.452, 0.826, 2.189],
-      [0.789, 0.798, 2.204],
-    ],
-    0.012,
-  )
-  box(red, [0, 0.797, 2.235], 0.493, 0.017, 0.021, 0.005)
-  for (let k = 0; k < 3; k++)
-    box(graphite, [0, 0.302 + k * 0.032, 2.298], 0.712, 0.013, 0.021, 0.003)
-  const blade = [
-    [-0.955, 0.674, 2.134],
-    [-0.862, 0.661, 2.252],
-    [-0.746, 0.654, 2.277],
-    [0, 0.65, 2.28],
-    [0.746, 0.654, 2.277],
-    [0.862, 0.661, 2.252],
-    [0.955, 0.674, 2.134],
+  // Mouth of the cooling pack. The stepped rim and the solid backing
+  // give the grille depth behind the cut edges of the painted bumper.
+  const mouth = [
+    [0.168, 0.547],
+    [0.19, 0.577],
+    [0.227, 0.58],
+    [0.424, 0.542],
+    [0.473, 0.508],
+    [0.48, 0.469],
   ]
-  path(black, blade, 0.052, 34)
-  path(
-    red,
-    blade.map(([x, y, z]) => [1.021 * x, y + 0.013, z + 0.048]),
-    0.014,
-    32,
+  loft(
+    black,
+    mouth.map(([y, w]) => [
+      [-w - 0.021, y, -2.329],
+      [-w, y, -2.369],
+      [-w + 0.034, y, -2.355],
+      [w - 0.034, y, -2.355],
+      [w, y, -2.369],
+      [w + 0.021, y, -2.329],
+    ]),
   )
+  for (let k = -11; k <= 11; k++) {
+    const h = 0.277 - 0.047 * (Math.abs(k) / 11) ** 3
+    box(graphite, [k * 0.043, 0.315, -2.364], 0.009, h, 0.012)
+  }
+  for (let k = 0; k < 5; k++)
+    box(graphite, [0, 0.202 + k * 0.061, -2.37], 1.077 - 0.017 * k, 0.01, 0.016)
+  box(black, [0, 0.323, -2.373], 0.667, 0.116, 0.027, 0.009)
+  sign(car, 'SAFETY CAR', [0, 0.323, -2.389], 0.659, 0.11, PI)
   for (const s of sides) {
-    for (let i = 0; i < 12; i++)
-      box(red, [s * (0.51 + 0.027 * i), 0.635, 2.328], 0.014, 0.023, 0.012)
-    for (const x of [0.6, 0.755]) {
-      rod(chrome, [s * x, 0.251, 2.24], [s * x, 0.251, 2.361], 0.076, 0.074, 24)
-      rod(black, [s * x, 0.251, 2.35], [s * x, 0.251, 2.366], 0.065, 0.065, 24)
+    const ms = (rows) => rows.map(([x, y, z]) => [s * x, y, z])
+    // Side intakes and their swept fins carry the splitter into the arch.
+    const vent = [
+      [0.181, 0.626, 0.848],
+      [0.212, 0.606, 0.872],
+      [0.407, 0.642, 0.855],
+      [0.441, 0.683, 0.831],
+    ]
+    loft(
+      black,
+      vent.map(([y, a, b]) =>
+        ms([
+          [a - 0.012, y, -2.341],
+          [a, y, -2.371],
+          [a + 0.023, y, -2.351],
+          [b - 0.026, y, -2.351],
+          [b, y, -2.354],
+          [b + 0.024, y, -2.25],
+        ]),
+      ),
+    )
+    for (const [y, r] of [
+      [0.236, 0.024],
+      [0.313, 0.013],
+      [0.388, 0.005],
+    ]) {
+      loft(
+        graphite,
+        [
+          [0.628, y, -2.368],
+          [0.838, y + 0.006, -2.365],
+          [0.905, y + 0.016, -2.272],
+          [0.96, y + 0.033, -2.133],
+          [0.95, y + 0.044, -2.024],
+        ].map(([x, h, z]) =>
+          ms([
+            [x - 0.015, h + 0.014, z + 0.017],
+            [x + r, h + 0.004, z - 0.019],
+            [x + r, h - 0.003, z - 0.019],
+            [x - 0.026, h - 0.008, z + 0.015],
+          ]),
+        ),
+      )
     }
-    box(black, [s * 0.761, 0.472, 2.274], 0.236, 0.099, 0.028, 0.012)
-    box(red, [s * 0.761, 0.477, 2.292], 0.189, 0.017, 0.01)
-    box(black, [0.51 * s, 0.906, 2.078], 0.028, 0.212, 0.137, 0.01).rotation.x =
-      0.288
-    box(black, [0.938 * s, 1.008, 2.122], 0.04, 0.085, 0.244, 0.018)
-    box(
-      flash[s === 1 ? 1 : 0],
-      [s * 0.428, 0.32, 2.329],
-      0.107,
-      0.043,
-      0.022,
-      0.006,
+    // Wrap-around projector pockets with LED brows. Both perimeter ends
+    // taper back into the bonnet, leaving no exposed tube cross-sections.
+    const optics = [
+      [0.44, 0.518, -2.329, 0.003, 0.05],
+      [0.479, 0.53, -2.349, 0.043, 0.051],
+      [0.61, 0.541, -2.342, 0.051, 0.1],
+      [0.763, 0.561, -2.316, 0.054, 0.3],
+      [0.832, 0.581, -2.274, 0.049, 0.59],
+      [0.89, 0.619, -2.208, 0.043, 0.85],
+      [0.93, 0.657, -2.124, 0.025, 0.97],
+      [0.935, 0.681, -2.08, 0.002, 0.982],
+    ]
+    function lens([x, y, z, h, tilt], dy, depth) {
+      return [
+        s * (x + tilt * depth),
+        y + dy * h,
+        z - depth * Math.sqrt(1 - tilt * tilt),
+      ]
+    }
+    loft(
+      black,
+      optics.map((p) => [
+        lens(p, -1, -0.046),
+        lens(p, -1, 0.014),
+        lens(p, -0.8, 0.027),
+        lens(p, 0.74, 0.031),
+        lens(p, 1, 0.013),
+        lens(p, 0.25, -0.047),
+      ]),
+    )
+    for (const h of [-0.63, 0.63])
+      loft(
+        front,
+        optics.map((p) => [
+          lens(p, h - 0.116, 0.034),
+          lens(p, h + 0.116, 0.034),
+        ]),
+      )
+    for (let j = 0; j < 3; j++) {
+      const x = s * (0.537 + j * 0.076),
+        y = 0.533 + j * 0.008,
+        z = -2.374 + j * 0.008
+      rod(graphite, [x, y, z + 0.015], [x, y, z - 0.009], 0.026, 0.024, 12)
+      rod(chrome, [x, y, z - 0.01], [x, y, z - 0.012], 0.019, 0.016, 12)
+      rod(front, [x, y, z - 0.012], [x, y, z - 0.014], 0.012, 0.011, 10)
+    }
+  }
+  // Low sculpted rear valance, pressure extraction vents and a recessed
+  // backing for the race control plate.
+  box(body, [0, 0.514, 2.152], 1.87, 0.538, 0.235, 0.098)
+  loft(
+    black,
+    [
+      [-0.82, 1.971, 0.162, 0.241],
+      [-0.893, 2.162, 0.135, 0.303],
+      [-0.857, 2.266, 0.129, 0.37],
+      [-0.771, 2.28, 0.129, 0.36],
+      [-0.502, 2.301, 0.124, 0.331],
+      [-0.446, 2.31, 0.121, 0.341],
+      [0, 2.314, 0.11, 0.352],
+      [0.446, 2.31, 0.121, 0.341],
+      [0.502, 2.301, 0.124, 0.331],
+      [0.771, 2.28, 0.129, 0.36],
+      [0.857, 2.266, 0.129, 0.37],
+      [0.893, 2.162, 0.135, 0.303],
+      [0.82, 1.971, 0.162, 0.241],
+    ].map(([x, z, b, h]) => [
+      [x, b, z - 0.27],
+      [x, b, z + 0.024],
+      [x, b + 0.04, z + 0.02],
+      [x, h - 0.032, z],
+      [x, h, z - 0.035],
+      [x, h + 0.043, z - 0.115],
+    ]),
+  )
+  for (let j = -3; j <= 3; j++) {
+    const x = j * 0.127
+    loft(
+      graphite,
+      [
+        [2.054, 0.132, 0.21],
+        [2.293, 0.083, 0.306],
+        [2.377, 0.086, 0.238],
+        [2.404, 0.147, 0.21],
+      ].map(([z, b, h]) => [
+        [x - 0.009, h, z],
+        [x - 0.009, b, z],
+        [x + 0.009, b, z],
+        [x + 0.009, h, z],
+      ]),
     )
   }
-  box(graphite, [0, 1.014, 2.137], 1.91, 0.046, 0.244, 0.016).rotation.x = 0.11
+  box(graphite, [0, 0.484, 2.27], 0.884, 0.17, 0.027, 0.013)
+  sign(car, 'SAFETY CAR', [0, 0.484, 2.286], 0.83, 0.138, 0)
+  for (let i = 0; i < 3; i++)
+    box(graphite, [0, 0.281 + i * 0.021, 2.318], 0.71, 0.007, 0.012)
+  box(red, [0, 0.791, 2.23], 0.46, 0.014, 0.026, 0.004)
+  const tail = [
+    [0.0, 0.657, 2.295, 0.048],
+    [0.45, 0.657, 2.293, 0.047],
+    [0.736, 0.666, 2.289, 0.057],
+    [0.846, 0.68, 2.27, 0.06],
+    [0.905, 0.686, 2.242, 0.059],
+    [0.944, 0.691, 2.193, 0.049],
+    [0.973, 0.707, 2.113, 0.036],
+    [0.998, 0.732, 2.032, 0.017],
+    [1.003, 0.746, 1.978, 0.001],
+  ]
+  for (const s of sides) {
+    function blade([x, y, z, h], v, d) {
+      const f = T.MathUtils.smoothstep(x, 0.822, 0.969)
+      return [s * (x + f * d), y + v * h, z + (1 - f) * d]
+    }
+    loft(
+      black,
+      tail.map((p) => [
+        blade(p, -1, -0.068),
+        blade(p, -1, 0.01),
+        blade(p, -0.84, 0.022),
+        blade(p, 0.8, 0.024),
+        blade(p, 1, 0.009),
+        blade(p, 1, -0.1),
+      ]),
+    )
+    loft(
+      red,
+      tail.map((p) => [blade(p, 0.246, 0.025), blade(p, 0.524, 0.025)]),
+    )
+    for (let i = 0; i < 12; i++) {
+      const x = 0.49 + i * 0.031
+      box(
+        red,
+        [s * x, 0.641 + i * 0.0014, 2.32 - 0.032 * (i / 11) ** 3],
+        0.022,
+        0.024,
+        0.01,
+      ).rotation.z = -s * 0.24
+    }
+    const vent = [
+      [0.379, 0.666, 0.876],
+      [0.406, 0.624, 0.894],
+      [0.529, 0.703, 0.885],
+      [0.55, 0.758, 0.851],
+    ]
+    loft(
+      black,
+      vent.map(([y, a, b]) => [
+        [s * (a - 0.01), y, 2.253],
+        [s * a, y, 2.291],
+        [s * (b - 0.065), y, 2.284],
+        [s * b, y, 2.243],
+        [s * (b + 0.042), y, 2.158],
+      ]),
+    )
+    for (let i = 0; i < 4; i++)
+      box(
+        i === 2 ? red : graphite,
+        [s * (0.741 + i * 0.01), 0.413 + i * 0.028, 2.29],
+        0.189 - i * 0.014,
+        0.009,
+        0.015,
+      ).rotation.y = s * 0.107
+    // Rolled exhaust ends with a real return and a dark, recessed bore.
+    for (const x of [0.607, 0.772]) {
+      const z = 2.37 - (x - 0.607) * 0.19
+      const pipe = (mat, profile) => {
+        const g = new T.LatheGeometry(
+          profile.map(([r, t]) => new T.Vector2(r, t)),
+          22,
+        )
+        add(mat, g.rotateX(PI / 2), V(x * s, 0.242, z))
+      }
+      pipe(chrome, [
+        [0.075, -0.125],
+        [0.075, -0.008],
+        [0.071, 0],
+        [0.064, 0],
+        [0.061, -0.007],
+      ])
+      pipe(graphite, [
+        [0.061, -0.007],
+        [0.062, -0.036],
+      ])
+      pipe(black, [
+        [0.062, -0.036],
+        [0, -0.043],
+      ])
+    }
+    loft(
+      black,
+      [
+        [1.79, 0.989, 0.18],
+        [1.92, 0.978, 0.172],
+        [2.101, 0.948, 0.191],
+        [2.19, 0.926, 0.222],
+        [2.256, 0.88, 0.294],
+      ].map(([z, x, h]) => [
+        [s * (x - 0.093), 0.111, z],
+        [s * (x + 0.008), 0.112, z],
+        [s * (x + 0.007), 0.151, z],
+        [s * x, h, z],
+        [s * (x - 0.04), h + 0.017, z],
+      ]),
+    )
+    box(
+      flash[s === 1 ? 1 : 0],
+      [s * 0.43, 0.316, 2.332],
+      0.107,
+      0.037,
+      0.024,
+      0.007,
+    )
+    // Wing mount feet, slotted carbon uprights and wing end caps.
+    box(graphite, [s * 0.496, 0.823, 2.058], 0.093, 0.028, 0.18, 0.011)
+    loft(
+      black,
+      [
+        [0.817, 2.054, 0.081],
+        [0.86, 2.073, 0.066],
+        [0.955, 2.116, 0.054],
+        [0.988, 2.145, 0.072],
+      ].map(([y, z, d]) => [
+        [s * 0.481, y, z - d],
+        [s * 0.508, y, z - d],
+        [s * 0.508, y, z + d],
+        [s * 0.481, y, z + d],
+        [s * 0.481, y, z - d],
+      ]),
+    )
+    for (const z of [2.012, 2.11])
+      rod(chrome, [0.484 * s, 0.834, z], [0.484 * s, 0.841, z], 0.008, 0.008, 6)
+    loft(
+      black,
+      [
+        [2.031, 0.986, 1.04],
+        [2.067, 0.956, 1.064],
+        [2.265, 0.945, 1.053],
+        [2.316, 0.975, 1.036],
+      ].map(([z, b, h]) => [
+        [s * 0.914, b, z],
+        [s * 0.932, b, z],
+        [s * 0.932, h, z],
+        [s * 0.914, h, z],
+        [s * 0.914, b, z],
+      ]),
+    )
+  }
+  // A true cambered section across the plane, thicker near the supports.
+  loft(
+    graphite,
+    [-0.921, -0.78, -0.5, 0, 0.5, 0.78, 0.921].map((x) => {
+      const y = 0.992 + 0.017 * x * x,
+        z = 2.107 + 0.042 * x * x
+      return [
+        [x, y, z - 0.104],
+        [x, y + 0.018, z - 0.093],
+        [x, y + 0.024, z - 0.036],
+        [x, y + 0.022, z + 0.061],
+        [x, y + 0.032, z + 0.153],
+        [x, y + 0.022, z + 0.153],
+        [x, y - 0.014, z + 0.026],
+        [x, y - 0.015, z - 0.031],
+        [x, y, z - 0.104],
+      ]
+    }),
+  )
   // A sealed, low-profile double row of warning lights on mounting feet.
   for (const s of sides) {
     box(black, [0.382 * s, 1.303, 0.216], 0.135, 0.103, 0.211, 0.018)
     const light = flash[s === 1 ? 1 : 0]
-    box(light, [s * 0.31, 1.39, 0.22], 0.52, 0.082, 0.202, 0.028)
-    for (let i = 0; i < 7; i++)
-      box(graphite, [s * (0.077 + 0.073 * i), 1.39, 0.22], 0.01, 0.081, 0.215)
+    box(graphite, [s * 0.306, 1.391, 0.22], 0.552, 0.094, 0.198, 0.024)
+    for (let j = 0; j < 8; j++) {
+      const x = s * (0.074 + j * 0.066)
+      for (const dy of [-0.017, 0.017])
+        box(light, [x, 1.391 + dy, 0.22], 0.058, 0.028, 0.216)
+    }
+    box(light, [s * 0.578, 1.391, 0.22], 0.017, 0.059, 0.163, 0.008)
+    box(graphite, [s * 0.374, 1.311, 0.22], 0.167, 0.018, 0.236, 0.009)
+    for (const z of [0.151, 0.278])
+      rod(black, [s * 0.44, 1.287, z], [s * 0.44, 1.351, z], 0.014, 0.012, 7)
   }
-  box(black, [0, 1.345, 0.22], 1.18, 0.037, 0.247, 0.016)
-  box(black, [0, 1.442, 0.22], 1.17, 0.031, 0.235, 0.012)
+  box(black, [0, 1.342, 0.22], 1.185, 0.028, 0.245, 0.013)
+  box(black, [0, 1.44, 0.22], 1.185, 0.025, 0.24, 0.012)
+  box(graphite, [0, 1.391, 0.22], 0.075, 0.078, 0.219, 0.011)
   rod(black, [0, 1.275, 0.638], [0, 1.531, 0.716], 0.011, 0.003)
+  // The section turns about local X. A shared angular texture carries the
+  // radial sidewall markings and directional tread round the shoulder.
   const wheel = new T.Group(),
     rim = batch(wheel)
-  const rubber = surface(0x121418, 0.76, 0)
-  rim.rod(rubber, [-0.143, 0, 0], [0.143, 0, 0], 0.349, 0.349, 44)
+  const rubber = paint(1536, 256, (c, w, h) => {
+    c.fillStyle = '#191a20'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#2a2b30'
+    c.fillRect(0, 66, w, 188)
+    for (const y of [6, 9, 54, 58, 62, 101, 138, 177, 214]) {
+      c.fillStyle = '#08080d'
+      c.fillRect(0, y, w, y > 64 ? 7 : 1)
+      c.fillStyle = '#414245'
+      c.fillRect(0, y - 1, w, 1)
+    }
+    for (let x = -24; x < w; x += 24) {
+      c.beginPath()
+      for (const side of [-1, 1]) {
+        c.moveTo(x, 160 + side * 98)
+        c.lineTo(x + 6, 160 + side * 62)
+        c.lineTo(x + 15, 160 + side * 48)
+      }
+      c.strokeStyle = '#12141b'
+      c.lineWidth = 3.4
+      c.stroke()
+    }
+    for (let x = 192; x < w; x += 768) {
+      label(c, 'A P E X', x, 31, 38, '#89898a', 'barlow')
+      label(c, '295 / 30  ZR 21', x + 381, 31, 26, '#696a6f', 'tall')
+      label(c, 'R  •  01', x + 192, 31, 23, '#46474e', 'tall')
+      c.fillStyle = '#a67836'
+      c.fillRect(x + 271, 24, 7, 7)
+    }
+    // Fixed local noise keeps the mould finish independent of race RNG.
+    const pixels = c.getImageData(0, 0, w, h)
+    let seed = 147
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      const grain = (seed >>> 27) * 0.47 - 7
+      for (let k = 0; k < 3; k++) pixels.data[i + k] += grain
+    }
+    c.putImageData(pixels, 0, 0)
+  })
+  rubber.wrapS = T.RepeatWrapping
+  const revolve = (rows, n = 44) =>
+    new T.LatheGeometry(
+      rows.map(([r, x]) => new T.Vector2(r, x)),
+      n,
+    ).rotateZ(-PI / 2)
+  const casing = [
+    [0.243, -0.136, 254],
+    [0.317, -0.145, 254],
+    [0.341, -0.129, 247],
+    [0.348, -0.106, 230],
+    [0.349, -0.075, 210],
+    [0.349, 0.075, 110],
+    [0.348, 0.107, 86],
+    [0.345, 0.121, 75],
+    [0.339, 0.134, 67],
+    [0.3311, 0.1429, 66],
+    [0.331, 0.143, 1],
+    [0.32, 0.149, 11],
+    [0.291, 0.153, 41],
+    [0.277, 0.151, 54],
+    [0.269, 0.148, 61],
+    [0.248, 0.14, 65],
+  ]
+  // Lay out the entire contact patch continuously; sidewall row zero
+  // starts just below the shoulder bead and closes at the rim flange.
+  const tyre = revolve(casing, 52),
+    uv = tyre.attributes.uv
+  for (let i = 0; i < uv.count; i++) {
+    const j = i % casing.length
+    uv.setXY(i, 1 - uv.getX(i), 1 - casing[j][2] / 256)
+  }
+  mesh(
+    wheel,
+    tyre,
+    new T.MeshStandardMaterial({ map: rubber, roughness: 0.78 }),
+  ).receiveShadow = true
+  // Recessed barrel, polished rim lip, drilled rotor and central locknut.
   rim.add(
-    rubber,
-    new T.TorusGeometry(0.306, 0.042, 10, 44),
-    V(0.114, 0, 0),
-  ).rotation.y = PI / 2
-  rim.rod(graphite, [0.134, 0, 0], [0.158, 0, 0], 0.269, 0.269, 44)
-  rim.rod(black, [0.157, 0, 0], [0.16, 0, 0], 0.235, 0.235, 44)
-  rim.rod(graphite, [0.16, 0, 0], [0.162, 0, 0], 0.181, 0.181, 36)
+    graphite,
+    revolve([
+      [0.26, -0.125],
+      [0.266, 0.137],
+      [0.265, 0.15],
+      [0.259, 0.156],
+      [0.243, 0.156],
+      [0.233, 0.146],
+      [0.233, -0.1],
+      [0, -0.1],
+    ]),
+  )
   rim.add(
     chrome,
-    new T.TorusGeometry(0.25, 0.007, 6, 44),
-    V(0.16, 0, 0),
-  ).rotation.y = PI / 2
-  for (let j = 0; j < 10; j++) {
-    const point = (d, a, x) => [
-      x,
-      d * Math.sin(j * 0.2 * PI + a),
-      d * Math.cos(j * 0.2 * PI + a),
-    ]
-    for (const s of sides)
-      rim.rod(
-        chrome,
-        point(0.047, 0, 0.169),
-        point(0.239, 0.112 * s, 0.165),
-        0.011,
-        0.007,
-        5,
-      )
-    if (j % 2) rim.orb(chrome, point(0.049, 0, 0.181), 0.009, 0.009, 0.009)
+    revolve([
+      [0.261, 0.154],
+      [0.258, 0.158],
+      [0.254, 0.157],
+    ]),
+  )
+  rim.add(
+    graphite,
+    revolve(
+      [
+        [0.199, 0.098],
+        [0.197, 0.103],
+        [0.087, 0.103],
+        [0.077, 0.114],
+        [0.063, 0.112],
+        [0, 0.112],
+      ],
+      36,
+    ),
+  )
+  rim.add(
+    chrome,
+    revolve(
+      [
+        [0.198, 0.099],
+        [0.197, 0.105],
+        [0.19, 0.105],
+        [0.119, 0.105],
+        [0.118, 0.101],
+      ],
+      36,
+    ),
+  )
+  const point = (d, a, x) => [x, d * Math.sin(a), d * Math.cos(a)]
+  for (let j = 0; j < 28; j++) {
+    const a = (j * 2 * PI) / 28
+    for (const radius of [0.142, 0.178])
+      rim.add(
+        graphite,
+        new T.CircleGeometry(0.0065, 6),
+        V(...point(radius, a + radius * 1.51, 0.1055)),
+      ).rotation.y = PI / 2
   }
-  for (let j = 0; j < 26; j++) {
-    const a = (j * 2 * PI) / 26
+  // A split, swept Y spoke with an inset dark recess and milled outer
+  // faces, set clear of the fixed caliper and the drilled brake disc.
+  for (let j = 0; j < 5; j++) {
+    const a = (j * 2 * PI) / 5
+    for (const branch of sides) {
+      const spoke = [
+        [0.05, 0.176, 0.013, 0.013],
+        [0.103, 0.166, 0.068, 0.012],
+        [0.169, 0.159, 0.202, 0.0105],
+        [0.241, 0.155, 0.312, 0.009],
+      ]
+      const cross = spoke.map(([r, x, f, w]) => {
+        const angle = a + f * branch - 0.19 * r
+        return [
+          [-w, x - 0.024],
+          [-w, x - 0.004],
+          [-w * 0.64, x],
+          [w * 0.64, x],
+          [w, x - 0.004],
+          [w, x - 0.024],
+        ].map(([u, t]) => point(r, angle + u / r, t))
+      })
+      rim.loft(graphite, cross)
+      rim.loft(
+        chrome,
+        cross.map((row) =>
+          row.slice(2, 4).map(([x, y, z]) => [x + 0.0006, y, z]),
+        ),
+      )
+    }
     rim.rod(
-      black,
-      [0.162, 0.152 * Math.sin(a), 0.152 * Math.cos(a)],
-      [0.164, 0.152 * Math.sin(a), 0.152 * Math.cos(a)],
-      0.008,
+      chrome,
+      point(0.043, a, 0.178),
+      point(0.043, a, 0.188),
+      0.009,
       0.008,
       6,
     )
   }
-  for (const radius of [0.278, 0.287, 0.308])
-    rim.add(
-      graphite,
-      new T.TorusGeometry(radius, 0.0017, 4, 52),
-      V(0.156, 0, 0),
-    ).rotation.y = PI / 2
-  rim.rod(black, [0.156, 0, 0], [0.175, 0, 0], 0.063, 0.058, 18)
-  rim.rod(body, [0.173, 0, 0], [0.18, 0, 0], 0.034, 0.034, 16)
+  rim.add(
+    graphite,
+    revolve(
+      [
+        [0.071, 0.107],
+        [0.066, 0.173],
+        [0.058, 0.181],
+        [0.03, 0.181],
+        [0.022, 0.191],
+        [0, 0.191],
+      ],
+      24,
+    ),
+  )
+  rim.add(
+    chrome,
+    revolve(
+      [
+        [0.032, 0.182],
+        [0.031, 0.186],
+        [0.023, 0.191],
+      ],
+      12,
+    ),
+  )
   rim.finish(true)
   const flares = []
   const glow = paint(64, 64, (c) => {
@@ -720,6 +1473,7 @@ function safetyCar(scene) {
       wheels.push({ w, s, z })
     }
   finish(true)
+  for (const o of car.children) if (o.material === glass) o.castShadow = false
   const patches = paint(128, 128, (c) => {
     const g = c.createRadialGradient(64, 64, 25, 64, 64, 65)
     g.addColorStop(0, '#01030afc')
@@ -769,205 +1523,6 @@ function safetyCar(scene) {
     }
   }
 }
-// Each station reuses a static body. Only the shoulder, forearm, hand
-// and flag move, which also makes a backwards replay deterministic.
-function official() {
-  const trunk = new T.Group(),
-    upper = new T.Group(),
-    fore = new T.Group(),
-    grip = new T.Group()
-  const fabric = surface(0xff510b, 0.84, 0),
-    reflective = surface(0xf9f5cd, 0.48, 0.08),
-    black = surface(0x121623, 0.66, 0.04),
-    rubber = surface(0x292936, 0.8, 0.03),
-    shell = surface(0xf5f1ed, 0.28, 0.14),
-    visor = surface(0x152433, 0.17, 0.63)
-  const b = batch(trunk)
-  const sleeve = (obj, l, a, c) => {
-    const arm = batch(obj)
-    arm.rod(fabric, [0, 0, 0], [l, 0, 0], a, c)
-    arm.orb(fabric, [0, 0, 0], a, a, a)
-    arm.rod(
-      reflective,
-      [l * 0.53, 0, 0],
-      [l * 0.68, 0, 0],
-      a * 0.56 + c * 0.46,
-      a * 0.39 + c * 0.63,
-    )
-    for (const t of [0.19, 0.247, 0.72, 0.81]) {
-      const rad = a * (1 - t) + c * t
-      const fold = arm.orb(
-        fabric,
-        [t * l, 0, 0],
-        0.019,
-        rad + 0.004,
-        rad + 0.005,
-      )
-      fold.rotation.z = 0.25 * Math.sin(26 * t)
-    }
-    if (obj === fore)
-      arm.rod(black, [l - 0.046, 0, 0], [l, 0, 0], c + 0.008, c + 0.003)
-    arm.finish(false, true)
-  }
-  sleeve(upper, 0.31, 0.081, 0.071)
-  sleeve(fore, 0.308, 0.072, 0.052)
-  // Cuffed leather glove, finger wraps and opposing thumb.
-  const g = batch(grip)
-  g.orb(black, [0.018, 0, 0], 0.06, 0.064, 0.049)
-  for (let i = 0; i < 4; i++)
-    g.orb(rubber, [0.004 + i * 0.018, 0.004, 0.033], 0.013, 0.047, 0.019)
-  g.orb(black, [-0.022, 0.041, 0.024], 0.048, 0.025, 0.028)
-  g.finish(false, true)
-  for (const s of sides) {
-    b.orb(black, [0.11 * s, 0.063, 0.049], 0.079, 0.055, 0.139)
-    b.box(rubber, [0.11 * s, 0.014, 0.046], 0.155, 0.028, 0.266, 0.013)
-    for (let j = 0; j < 3; j++)
-      b.box(
-        rubber,
-        [0.11 * s, 0.113 - 0.005 * j, 0.067 + 0.021 * j],
-        0.089,
-        0.009,
-        0.007,
-        0.003,
-      )
-    b.path(
-      rubber,
-      [
-        [s * 0.177, 0.837, 0.039],
-        [s * 0.18, 0.594, 0.067],
-        [s * 0.18, 0.444, 0.067],
-        [s * 0.184, 0.295, 0.043],
-        [s * 0.188, 0.139, 0.019],
-      ],
-      0.004,
-      10,
-    )
-    b.path(
-      black,
-      [
-        [s * 0.161, 1.01, 0.06],
-        [s * 0.162, 1.14, 0.096],
-        [s * 0.162, 1.325, 0.122],
-      ],
-      0.005,
-      8,
-    )
-    b.box(fabric, [0.098 * s, 1.099, 0.149], 0.109, 0.113, 0.027, 0.012)
-    b.box(rubber, [0.098 * s, 1.137, 0.165], 0.102, 0.008, 0.006, 0.002)
-    b.rod(
-      fabric,
-      [0.111 * s, 0.068, 0],
-      [0.097 * s, 0.469, 0.041],
-      0.089,
-      0.081,
-    )
-    b.rod(
-      reflective,
-      [0.109 * s, 0.18, 0.009],
-      [0.106 * s, 0.247, 0.016],
-      0.09,
-      0.09,
-    )
-    b.rod(fabric, [0.096 * s, 0.438, 0.041], [0.102 * s, 0.86, 0], 0.093, 0.104)
-    b.orb(fabric, [0.096 * s, 0.445, 0.049], 0.094, 0.1, 0.102)
-    b.box(fabric, [0.096 * s, 0.675, 0.094], 0.14, 0.132, 0.042, 0.019)
-    b.box(rubber, [0.096 * s, 0.719, 0.116], 0.12, 0.016, 0.016, 0.005)
-    for (let k = 0; k < 4; k++)
-      b.orb(fabric, [0.105 * s, 0.282 + 0.027 * k, 0.022], 0.091, 0.024, 0.09)
-    b.rod(
-      reflective,
-      [0.132 * s, 1.353, 0.145],
-      [0.133 * s, 1.228, 0.135],
-      0.017,
-    )
-  }
-  b.orb(fabric, [0, 0.871, 0], 0.194, 0.157, 0.142)
-  b.rod(fabric, [0, 0.86, 0], [0, 1.314, 0.026], 0.159, 0.2, 16).scale.z = 0.763
-  b.orb(fabric, [0, 1.32, 0.026], 0.209, 0.12, 0.155)
-  b.rod(black, [0, 0.911, 0.002], [0, 0.971, 0.003], 0.177, 0.18, 16).scale.z =
-    0.756
-  b.rod(
-    reflective,
-    [0, 1.167, 0.019],
-    [0, 1.224, 0.023],
-    0.194,
-    0.197,
-    16,
-  ).scale.z = 0.768
-  b.rod(rubber, [0, 0.96, 0.145], [0, 1.398, 0.19], 0.008)
-  b.box(shell, [0.064, 1.272, 0.18], 0.085, 0.044, 0.009)
-  b.box(black, [0.064, 1.273, 0.186], 0.066, 0.011, 0.004)
-  b.box(black, [0.128, 0.928, 0.1], 0.087, 0.115, 0.065, 0.013)
-  b.box(black, [-0.137, 0.938, 0.098], 0.063, 0.125, 0.065, 0.011)
-  b.box(reflective, [0.121, 0.955, 0.134], 0.044, 0.013, 0.01)
-  b.box(black, [-0.109, 1.269, 0.164], 0.073, 0.101, 0.043, 0.011)
-  b.rod(black, [-0.113, 1.292, 0.172], [-0.15, 1.448, 0.177], 0.008)
-  // Rest the other hand on a radio belt.
-  b.rod(fabric, [-0.157, 1.33, 0.036], [-0.25, 1.094, 0.132], 0.088, 0.074)
-  b.orb(fabric, [-0.25, 1.094, 0.132], 0.075, 0.08, 0.071)
-  b.rod(fabric, [-0.247, 1.084, 0.139], [-0.102, 0.997, 0.189], 0.071, 0.058)
-  b.rod(reflective, [-0.22, 1.16, 0.102], [-0.239, 1.125, 0.117], 0.083)
-  b.orb(black, [-0.077, 0.986, 0.195], 0.073, 0.058, 0.049)
-  b.rod(fabric, [0, 1.373, 0.031], [0, 1.465, 0.045], 0.136, 0.106, 18)
-  b.rod(rubber, [0, 1.449, 0.045], [0, 1.465, 0.045], 0.111, 0.114, 18)
-  b.rod(black, [0, 1.391, 0.028], [0, 1.541, 0.063], 0.104, 0.08)
-  b.orb(black, [0, 1.568, 0.076], 0.124, 0.144, 0.124)
-  // Wraparound protective glasses, cheek pads and a folded fabric mask.
-  b.orb(visor, [0.012, 1.595, 0.155], 0.128, 0.052, 0.075)
-  b.orb(rubber, [0.008, 1.525, 0.153], 0.105, 0.058, 0.064)
-  for (const y of [1.511, 1.529, 1.547])
-    b.path(
-      black,
-      [
-        [-0.081, y, 0.177],
-        [0.009, y - 0.007, 0.216],
-        [0.099, y, 0.177],
-      ],
-      0.0035,
-      9,
-    )
-  for (const s of sides) {
-    b.path(
-      black,
-      [
-        [s * 0.115, 1.605, 0.117],
-        [s * 0.11, 1.619, 0.193],
-        [s * 0.018, 1.635, 0.214],
-      ],
-      0.005,
-      8,
-    )
-    b.box(rubber, [s * 0.153, 1.555, 0.062], 0.034, 0.068, 0.086, 0.014)
-    b.box(
-      rubber,
-      [s * 0.074, 1.723, 0.141],
-      0.022,
-      0.004,
-      0.034,
-      0.002,
-    ).rotation.x = 0.54
-  }
-  b.orb(shell, [0, 1.659, 0.067], 0.151, 0.119, 0.146)
-  b.orb(shell, [0.025, 1.645, 0.134], 0.153, 0.021, 0.134)
-  b.orb(fabric, [0.033, 1.697, 0.188], 0.06, 0.019, 0.012)
-  b.rod(shell, [0.001, 1.766, 0.015], [0.021, 1.71, 0.184], 0.014)
-  for (const s of sides) {
-    b.orb(black, [s * 0.124, 1.56, 0.056], 0.043, 0.084, 0.059)
-    b.orb(reflective, [s * 0.152, 1.562, 0.056], 0.026, 0.052, 0.037)
-    b.rod(black, [s * 0.127, 1.553, 0.055], [s * 0.126, 1.696, 0.061], 0.012)
-  }
-  b.path(
-    black,
-    [
-      [-0.145, 1.543, 0.085],
-      [-0.138, 1.487, 0.161],
-      [-0.025, 1.49, 0.203],
-    ],
-    0.009,
-  )
-  b.finish(false, true)
-  return { trunk, upper, fore, grip }
-}
 function postModel() {
   const stand = new T.Group(),
     frame = batch(stand),
@@ -1007,15 +1562,32 @@ function panel(bg, text) {
 }
 export function marshals(scene) {
   const update = safetyCar(scene),
-    body = official(),
+    body = official(batch, surface),
     base = postModel(),
     silver = surface(0xcad2d8, 0.35, 0.55)
+  const hem = paint(512, 320, (c) => {
+    c.fillStyle = '#fafafa'
+    c.fillRect(0, 0, 512, 320)
+    c.strokeStyle = '#dedede'
+    c.lineWidth = 6
+    c.strokeRect(3, 3, 506, 314)
+    c.setLineDash([3, 2])
+    c.lineWidth = 1.25
+    c.strokeStyle = '#979797'
+    c.strokeRect(5, 5, 502, 310)
+    c.beginPath()
+    c.moveTo(0, 14)
+    c.lineTo(512, 14)
+    c.stroke()
+  })
+  hem.anisotropy = 4
   const linen = [0xffcf09, 0x13e175].map(
     (color) =>
       new T.MeshStandardMaterial({
         color,
         emissive: color,
-        emissiveIntensity: 0.36,
+        emissiveIntensity: 0.115,
+        map: hem,
         roughness: 0.96,
         side: T.DoubleSide,
       }),
@@ -1025,7 +1597,7 @@ export function marshals(scene) {
     yellow = panel('#ffca0b'),
     sc = panel('#ffce0b', 'SC')
   const screen = new T.PlaneGeometry(1.044, 0.686),
-    shaft = new T.CylinderGeometry(0.018, 0.018, 1.435, 8)
+    shaft = new T.CylinderGeometry(0.0145, 0.0145, 1.36, 10)
   const posts = []
   for (let j = 0; j < 30; j++) {
     const s = (length * j) / 30
@@ -1037,35 +1609,63 @@ export function marshals(scene) {
     const face = mesh(root, screen, off, V(0.153, 2.455, -0.522))
     face.rotation.y = 0.853
     const person = new T.Group()
-    person.position.set(0.021, 0.122, 0.198)
+    person.position.set(-0.016, 0.122, 0.145)
     person.rotation.y = 0.34
     root.add(person)
     const upper = body.upper.clone(),
       fore = body.fore.clone(),
       grip = body.grip.clone(),
       staff = new T.Group()
-    person.add(body.trunk.clone(), upper)
-    upper.position.set(0.163, 1.33, 0.048)
+    const legs = body.legs.clone(),
+      jacket = body.jacket.clone(),
+      head = body.head.clone(),
+      spine = new T.Group()
+    legs.name = 'Marshal boots and trousers'
+    grip.name = 'Marshal grip'
+    head.name = 'Marshal headset'
+    spine.position.y = 0.92
+    jacket.position.y = -0.92
+    person.add(legs, spine)
+    spine.add(jacket, head, upper)
+    upper.position.set(0.172, 0.414, 0.038)
+    head.position.set(0, 0.529, 0.04)
     upper.add(fore)
     fore.position.x = 0.31
     fore.add(grip)
     grip.position.x = 0.308
     grip.add(staff)
-    mesh(staff, shaft, silver, V(0.617, 0, 0)).rotation.z = PI * 0.5
+    const handle = mesh(staff, shaft, silver, V(0.647, 0, 0))
+    handle.name = 'Flagstaff'
+    handle.rotation.z = PI * 0.5
     const cloth = mesh(
       staff,
-      new T.PlaneGeometry(1, 0.63, 14, 8),
+      new T.PlaneGeometry(1, 0.63, 24, 16),
       linen[0],
-      V(0.354, 0, 0.005),
+      V(0.32, 0, 0),
     )
-    cloth.frustumCulled = false
-    posts.push({ s, root, face, person, upper, fore, grip, staff, cloth })
+    cloth.name = 'Signal flag'
+    cloth.geometry.boundingSphere = new T.Sphere(V(0.5, -0.27, 0), 1)
+    cloth.geometry.attributes.position.setUsage(T.DynamicDrawUsage)
+    cloth.geometry.attributes.normal.setUsage(T.DynamicDrawUsage)
+    posts.push({
+      s,
+      root,
+      face,
+      person,
+      spine,
+      head,
+      upper,
+      fore,
+      grip,
+      staff,
+      cloth,
+    })
   }
   return (r) => {
     update(r)
     for (const [
       j,
-      { s, root, face, person, upper, fore, grip, staff, cloth },
+      { s, root, face, person, spine, head, upper, fore, grip, staff, cloth },
     ] of posts.entries()) {
       const d = r
         ? Math.abs(mod(r.player.s - s + length / 2, length) - length / 2)
@@ -1077,35 +1677,62 @@ export function marshals(scene) {
       staff.visible = face.material !== off
       person.visible = staff.visible || d < 142
       if (!person.visible) continue
-      const phase = r.elapsed * 7.42 + j * 2.1
-      // Drive from the replay clock. Angular offsets cascade down the arm
-      // and the staff inherits the glove transform at every point of its arc.
+      const phase = r.elapsed * (6.59 + 0.37 * Math.sin(j * 2.03)) + j * 2.1
       const wave = Math.sin(phase),
         active = staff.visible
-      person.rotation.y = 0.34 + 0.066 * Math.sin(phase * 0.47)
-      upper.rotation.z = active ? -0.43 + 0.28 * wave : -1.33
-      upper.rotation.y = active ? -0.11 : -0.4
-      fore.rotation.z = active ? 0.721 + 0.19 * Math.sin(phase - 0.52) : 0.835
-      grip.rotation.z = active ? 0.06 * Math.sin(phase - 0.83) : 0.054
+      // Hips and feet stay planted as the shoulder follows the flag.
+      // Drive every part from race time for instant reverse replay seeks.
+      const breathe = Math.sin(r.elapsed * 2.438 + j * 1.61)
+      const scan = Math.sin(r.elapsed * 1.093 + j * 2.4)
+      spine.rotation.set(
+        0.082 + 0.014 * breathe,
+        active ? 0.041 * wave : 0.08 * scan,
+        active ? -0.049 + 0.036 * wave : -0.033 + 0.016 * breathe,
+      )
+      head.rotation.set(
+        0.031 + 0.04 * scan,
+        0.194 + 0.23 * scan,
+        0.041 - 0.02 * breathe,
+      )
+      upper.rotation.set(
+        0,
+        active ? -0.218 + 0.069 * Math.cos(phase) : -0.68,
+        active ? -0.385 + 0.247 * wave : -0.877,
+        'YZX',
+      )
+      fore.rotation.z = active
+        ? 0.634 + 0.247 * Math.sin(phase - 0.57)
+        : 1.05 + 0.024 * breathe
+      grip.rotation.z = active ? 0.125 * Math.sin(phase - 1.03) : 0.051
       if (!active) continue
       cloth.material = r.sc || amber ? linen[0] : linen[1]
-      const geo = cloth.geometry,
-        pos = geo.attributes.position,
-        uv = geo.attributes.uv
-      for (let i = 0; i < pos.count; i++) {
-        const u = uv.getX(i),
-          v = 1 - uv.getY(i),
-          angle = phase - u * 2.1 - v * 1.3
-        pos.setXYZ(
-          i,
-          u + v * 0.092 * Math.cos(angle),
-          -v * (0.61 - 0.047 * Math.cos(angle)),
-          v * 0.182 * Math.sin(angle) +
-            0.071 * v * Math.sin(12 * u - phase * 1.9),
-        )
+      const g = cloth.geometry,
+        pos = g.attributes.position
+      // Pin the stitched edge to the pole. Integrate a row of unit
+      // tangents so the signal fabric keeps its length at full speed.
+      for (let col = 0; col <= 24; col++) {
+        const u = col / 24
+        let x = u,
+          y = -0.004,
+          z = 0.009
+        pos.setXYZ(col, x, y, z)
+        const curl = Math.sin(10 * u - 1.27 * phase)
+        const lag = phase - 0.81 * u
+        for (let row = 1; row <= 16; row++) {
+          const v = row / 16
+          const dx = -0.156 * Math.sin(lag - 1.12 * v) - 0.136 + 0.052 * curl
+          const dz =
+            0.417 * Math.sin(lag - 3.95 * v) +
+            0.133 * curl +
+            0.081 * Math.sin(20 * u + 3 * v - phase * 1.59)
+          x += 0.039 * dx
+          z += 0.039 * dz
+          y -= 0.039 * Math.sqrt(1 - dx * dx - dz * dz)
+          pos.setXYZ(25 * row + col, x, y, z)
+        }
       }
       pos.needsUpdate = true
-      geo.computeVertexNormals()
+      g.computeVertexNormals()
     }
   }
 }

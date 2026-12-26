@@ -1072,7 +1072,8 @@ export function actor(scene, who) {
       const n = t + (driver ? 7.79 : 0),
         seed = chapter * 17 + index * 7 + (driver ? 1 : 0)
       const approach = (name, value, k = 9) =>
-        (state[name] = lerp(state[name], value, 1 - Math.exp(-dt * k)))
+        (state[name] =
+          dt === 1 ? value : lerp(state[name], value, 1 - Math.exp(-dt * k)))
       const speech = approach('speech', cue.delivery, 7)
       const recorded = performancePose(t, driver, cue.delivery, chapter, index)
       const { gait, actions, partner, props } = cue

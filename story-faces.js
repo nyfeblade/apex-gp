@@ -46,7 +46,7 @@ function loadGeometry(data) {
       rest = normal.array.slice()
     const moving = []
     // Only store vertices reached by this shape, plus neighbours whose normals
-    // change. Dense morph textures for 42 channels would duplicate the full
+    // change. Dense morph textures for these channels would duplicate the full
     // head for each target, including ears, scalp and neck.
     for (const [key, runs] of shapes) {
       position.array.set(base)
@@ -432,7 +432,7 @@ function complexion(mesh, fem) {
           '#include <opaque_fragment>',
           `
       // Keep a trace of warm scattered light across the shadow terminator.
-      float edgeGlow=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),2.);
+      float edgeGlow=pow(clamp(1.-dot(normal,normalize(vViewPosition)),0.,1.),2.);
       // Soft colour transport around the helix and temple. Keep the
       // jawline occluded where it runs into the neck and collar.
       float ear=smoothstep(.055,.076,abs(vSkin.x))*(1.-smoothstep(.018,.05,vSkin.z));
@@ -1319,7 +1319,7 @@ function cornea(eye, skin, fem, side) {
       'uniform mat4 orbit; varying vec2 vSocket; varying vec3 vCornea;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSocket=(orbit*vec4(position,1.)).xy*1000.;\nvCornea=normalMatrix*vec3(position.xy, .0105);',
+        '#include <begin_vertex>\nvSocket=(orbit*vec4(position,1.)).xy*1000.;\nvCornea=normalMatrix*vec3(position.xy+vec2(0.,.00112), .0105);',
       )
     shader.fragmentShader =
       'uniform vec3 topLid,lowerLid,irisTone; varying vec2 vSocket; varying vec3 vCornea;\n' +
@@ -1331,7 +1331,7 @@ function cornea(eye, skin, fem, side) {
       vec3 axis=vec3(1.,sx,sx*sx);
       float topGap=dot(topLid,axis)-vSocket.y;
       float gap=vSocket.y-dot(lowerLid,axis);
-      float ao=(.35+.65*smoothstep(-.56,4.95,topGap))*
+      float ao=(.4+.6*smoothstep(-.56,4.35,topGap))*
         (.68+.32*smoothstep(-.16,1.8,gap))*(1.-.42*smoothstep(6.,13.,abs(sx)));
       float corner=1.-smoothstep(0.,4.4,sx+13.);
       // The two irises occupy separate tiles in the eye map. Preserve
@@ -1362,7 +1362,7 @@ function cornea(eye, skin, fem, side) {
       vec3 reflected=reflect(-viewDir,normalize(vCornea));
       float filterWidth=clamp(length(fwidth(reflected.xy))*.38,.008,.13);
       vec2 d=reflected.xy-vec2(-.291,.217);
-      float glint=1.-smoothstep(.87-filterWidth*4.,1.1+filterWidth*4.,length(d*vec2(7.6,14.7)));
+      float glint=1.-smoothstep(.87-filterWidth*4.,1.1+filterWidth*4.,length(d*vec2(6.35,11.6)));
       float seam=1.-.52*(1.-smoothstep(.003,.008+filterWidth,abs(d.x+.043)));
       vec2 strip=abs(reflected.xy-vec2(.495,.12));
       float bounce=(1.-smoothstep(.019,.04+filterWidth,strip.y))*(1.-smoothstep(.035,.145,strip.x));
@@ -1372,7 +1372,7 @@ function cornea(eye, skin, fem, side) {
       outgoingLight=outgoingLight*ao+diffuseColor.rgb*ao*.19;
       outgoingLight+=vec3(.55,.69,.91)*sky*ao;
       outgoingLight+=smoothstep(-.42,1.32,topGap)*smoothstep(.18,.72,reflected.z)*
-        (vec3(1.54,1.43,1.28)*seam*glint+vec3(.23,.32,.40)*bounce+.092*tear);
+        (vec3(1.71,1.62,1.45)*seam*glint+vec3(.32,.4,.48)*bounce+.12*tear);
       #include <opaque_fragment>`,
         )
   }
@@ -1380,6 +1380,87 @@ function cornea(eye, skin, fem, side) {
     curve(upper, top)
     curve(lower, bottom)
   }
+}
+
+// The original rig pulls the mouth corners independently of the cheek.
+// Supply local correctives to the same sparse solver. Dimensions here are
+// millimetres in the bind pose, measured from each actor's resting lip seam.
+function articulation(skin, fem, brows) {
+  const cheekLeft = [],
+    cheekRight = [],
+    jawCheek = [],
+    lipRound = []
+  const archLeft = [],
+    archRight = []
+  const { pos } = skin
+  const bell = (x, y) => Math.exp(-x * x - y * y)
+  for (let i = 0; i < pos.length; i += 3) {
+    const x = pos[i] * 0.01,
+      a = Math.abs(x),
+      side = Math.sign(x)
+    const y = pos[i + 1] * 0.01,
+      h = y + (fem ? 44.75 : 52.55)
+    const d = pos[i + 2] * 0.01 - (fem ? 0 : 9)
+    const mask = T.MathUtils.smoothstep(d, 46, 76)
+    if (!mask || y > 60 || h < -40) continue
+    // Encode single-vertex runs in the same 10-micron units as faceRig.
+    const delta = (out, u, v, w) => {
+      const f = 100 * mask
+      if (f * Math.max(Math.abs(u), Math.abs(v), Math.abs(w)) >= 1)
+        out.push(
+          i / 3,
+          1,
+          Math.round(u * f),
+          Math.round(v * f),
+          Math.round(w * f),
+        )
+    }
+    // Lift the medial ends with the forehead, and draw them back
+    // towards the bridge on a frown. Drive skin and brow cards together.
+    const arch =
+      bell((a - 18) / 12, (y - 34) / 10) * T.MathUtils.smoothstep(a, 2, 12)
+    delta(side > 0 ? archLeft : archRight, 0.9 * side * arch, 1.95 * arch, 0)
+    if (brows || h > 52) continue
+    const pad = bell((a - 35) / 15, (h - 26) / 14)
+    const fold = bell((a - 26 + 0.38 * h) / 3.8, (h - 9) / 12)
+    delta(
+      side > 0 ? cheekLeft : cheekRight,
+      0.64 * side * pad,
+      1.8 * pad,
+      2 * pad - 1.3 * fold,
+    )
+    const draw =
+      bell((a - 35) / 17, (h + 5) / 17) * T.MathUtils.smoothstep(a, 15, 30)
+    delta(jawCheek, -side * draw, -3.15 * draw, -1.9 * draw)
+    // Draw in the corners more than the centre on rounded vowels.
+    const roll = bell((a - 19) / 13, h / 9) * T.MathUtils.smoothstep(a, 1, 14)
+    delta(lipRound, -4.4 * side * roll, -0.23 * h * roll, 1.7 * roll)
+  }
+  return brows
+    ? { ...skin, archLeft, archRight }
+    : {
+        ...skin,
+        archLeft,
+        archRight,
+        cheekLeft,
+        cheekRight,
+        jawCheek,
+        lipRound,
+      }
+}
+
+// A short refixation between longer holds. Use performance time directly
+// so a pause, rewind or dropped frame never changes the gaze at a cue.
+function fixation(t, phase) {
+  const beat = t * 1.48 + 0.14 * Math.sin(t * 2.59 + phase)
+  const i = Math.floor(beat)
+  const hold = (k) =>
+    0.7 * Math.sin(k * 1.83 + phase) + 0.3 * Math.sin(k * 0.67 - phase)
+  return T.MathUtils.lerp(
+    hold(i),
+    hold(i + 1),
+    T.MathUtils.smoothstep(beat - i, 0.03, 0.12),
+  )
 }
 
 export function face(who) {
@@ -1398,7 +1479,12 @@ export function face(who) {
     eyes = [],
     sockets = []
   const make = (part, key, traits) => {
-    const geo = loadGeometry(bundle[who][part])
+    const data = bundle[who][part]
+    const geo = loadGeometry(
+      part === 'skin' || part === 'brows'
+        ? articulation(data, fem, part === 'brows')
+        : data,
+    )
     const mesh = new T.Mesh(
       geo,
       new T.MeshStandardMaterial({ map: texture(key), ...traits }),
@@ -1420,7 +1506,7 @@ export function face(who) {
     roughness: 0.52,
     color: 0xf4e7d6,
     emissiveMap: texture('teeth'),
-    emissive: 0x685f58,
+    emissive: 0x857970,
   })
   const teethColor = teeth.geometry.attributes.position
   const shades = []
@@ -1434,7 +1520,7 @@ export function face(who) {
           fem ? 0.091 : 0.1,
         )
     const light = a * (teethColor.getY(j) < (fem ? -0.046 : -0.054) ? 0.77 : 1)
-    shades.push(light, light * 0.92, light * 0.91)
+    shades.push(light, light * 0.95, light * 0.92)
   }
   teeth.geometry.setAttribute('color', new T.Float32BufferAttribute(shades, 3))
   teeth.material.vertexColors = true
@@ -1453,6 +1539,27 @@ export function face(who) {
   throat.position.set(0, fem ? -0.049 : -0.056, fem ? 0.068 : 0.076)
   throat.scale.set(0.027, 0.018, 0.011)
   root.add(throat)
+  // A soft central groove breaks up the tongue's silhouette behind the
+  // incisors. The tip follows articulation while the back follows the jaw.
+  const muscle = new T.SphereGeometry(1, 24, 16)
+  const p = muscle.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i)
+    p.setY(i, y - 0.19 * Math.exp(-x * x * 24) * Math.max(y, 0))
+  }
+  muscle.computeVertexNormals()
+  const tongue = new T.Mesh(
+    muscle,
+    new T.MeshStandardMaterial({
+      color: 0x672b34,
+      emissive: 0x4c1920,
+      roughness: 0.64,
+    }),
+  )
+  tongue.scale.set(0.017, 0.007, 0.015)
+  tongue.receiveShadow = true
+  root.add(tongue)
 
   make('brows', 'brows' + name, {
     roughness: 0.76,
@@ -1541,6 +1648,11 @@ export function face(who) {
     const funnel = unit(c.mouthFunnel ?? round)
     const pucker = unit(c.mouthPucker)
     const budget = Math.max(1, funnel + pucker)
+    const rounded = unit(funnel + pucker)
+    const down = unit(-eyeY),
+      up = unit(eyeY)
+    weights.jawCheek = jaw
+    weights.lipRound = rounded * part
     weights.jawOpen = jaw
     weights.jawSlide = unit(c.jawLeft) - unit(c.jawRight)
     weights.jawForward = unit(c.jawForward)
@@ -1549,49 +1661,80 @@ export function face(who) {
     weights.mouthFunnel = (funnel / budget) * part
     weights.mouthPucker = (pucker + funnel * seal) / budget
     weights.mouthRollUpper = unit(c.mouthRollUpper)
-    weights.mouthRollLower = unit(c.mouthRollLower)
+    weights.mouthRollLower = unit(1.23 * unit(c.mouthRollLower))
     weights.mouthShrugUpper = unit(c.mouthShrugUpper) * part
     weights.mouthShrugLower = unit(c.mouthShrugLower)
     weights.cheekPuff = unit(c.cheekPuff)
     for (const side of sideNames) {
       const smilePull = unit(c['mouthSmile' + side] ?? smile)
       const frown = unit(c['mouthFrown' + side] ?? -smile)
-      const shut = unit(
-        c['eyeBlink' + side] ??
-          blink + (1 - blink) * (0.11 * smilePull + 0.21 * Math.max(0, -eyeY)),
+      const lid = unit(
+        c['eyeBlink' + side] ?? blink + (1 - blink) * 0.11 * smilePull,
       )
+      // The upper lid follows a downward glance. Keep squint out of a
+      // full blink and prevent partial blinks closing the smaller sockets.
+      const shut = lid * (0.64 + 0.36 * T.MathUtils.smoothstep(lid, 0.24, 0.78))
       const squint = unit(c['eyeSquint' + side]) * (1 - shut)
+      const pad = unit(
+        unit(c['cheekSquint' + side]) + 0.27 * smilePull + 0.055 * squint,
+      )
+      weights['cheek' + side] = unit(smilePull + 0.27 * pad)
       const lift = unit(brow + 0.17)
       weights['browInnerUp' + side] = unit(
         c['browInnerUp' + side] ?? c.browInnerUp ?? lift,
       )
       weights['browOuterUp' + side] = unit(c['browOuterUp' + side] ?? lift)
       weights['browDown' + side] = unit(c['browDown' + side] ?? -brow - 0.17)
-      weights['eyeBlink' + side] = shut
+      weights['arch' + side] =
+        0.94 * weights['browInnerUp' + side] - 1.24 * weights['browDown' + side]
+      weights['eyeBlink' + side] =
+        (shut + (1 - shut) * 0.3 * down) * (fem ? 1 : 0.933)
       weights['eyeSquint' + side] = squint
       weights['eyeWide' + side] =
-        unit(c['eyeWide' + side]) * (1 - shut) * (1 - squint)
-      weights['cheekSquint' + side] = unit(c['cheekSquint' + side])
+        unit(
+          (fem ? 0.12 : 0.49) + 0.48 * up + 1.1 * unit(c['eyeWide' + side]),
+        ) *
+        (1 - shut) *
+        (1 - squint) *
+        (1 - down)
+      weights['cheekSquint' + side] = pad
       weights['noseSneer' + side] = unit(c['noseSneer' + side])
-      weights['mouthSmile' + side] = smilePull
+      weights['mouthSmile' + side] =
+        smilePull * (1 - 0.2 * jaw - 0.22 * rounded)
       weights['mouthFrown' + side] = frown
-      weights['mouthUpperUp' + side] = unit(c['mouthUpperUp' + side]) * part
-      weights['mouthLowerDown' + side] = unit(c['mouthLowerDown' + side]) * part
-      weights['mouthStretch' + side] = unit(c['mouthStretch' + side] ?? wide)
+      weights['mouthUpperUp' + side] =
+        unit(unit(c['mouthUpperUp' + side]) + 0.34 * weights.mouthRollLower) *
+        part
+      weights['mouthLowerDown' + side] =
+        unit(unit(c['mouthLowerDown' + side]) + 0.13 * weights.mouthRollLower) *
+        part
+      weights['mouthStretch' + side] =
+        unit(c['mouthStretch' + side] ?? wide) *
+        (1 - 0.38 * smilePull - 0.27 * rounded)
       weights['mouthPress' + side] = unit(c['mouthPress' + side])
       weights['mouthDimple' + side] = unit(c['mouthDimple' + side])
     }
+    teeth.material.emissiveIntensity = 0.63 + 0.92 * jaw
+    tongue.position.set(
+      weights.jawSlide * 0.003,
+      (fem ? -0.051 : -0.059) - jaw * 0.006,
+      (fem ? 0.069 : 0.078) - jaw * 0.001,
+    )
+    tongue.rotation.x = 0.15 + 0.33 * jaw - 0.26 * weights.mouthRollLower
     creases(weights)
     for (const pose of moving) pose(weights)
     if (root.parent) bend()
     settleHair(t)
     for (const step of sockets) step()
+    const focus = fixation(t, fem ? 1.04 : 4.27)
+    const pitch =
+      -eyeY * 0.245 + (fem ? 0.016 : 0.043) + 0.008 * fixation(t, 2.19)
+    const gaze = eyeX * 0.28 + 0.017 * focus * (1 - 0.68 * unit(Math.abs(eyeX)))
+    const convergence = 0.017 + 0.009 * Math.abs(eyeX) + 0.019 * down
     for (const eye of eyes)
       eye.rotation.set(
-        -eyeY * 0.2 + 0.004 * Math.sin(3.81 * t),
-        eyeX * 0.235 -
-          0.027 * Math.sign(eye.position.x) +
-          0.006 * Math.tanh(Math.sin(2.18 * t) * 6),
+        pitch,
+        gaze - convergence * Math.sign(eye.position.x),
         0,
         'YXZ',
       )

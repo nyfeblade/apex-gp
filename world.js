@@ -2286,6 +2286,24 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     paint(256, 512, (c) => {
       c.fillStyle = '#756457'
       c.fillRect(0, 0, 256, 512)
+      // Sample the two opaque regions of bark in the existing tree atlas.
+      // Mirrored edges prevent a bright line across repeated UVs.
+      if (tex.leaves.image) {
+        c.save()
+        c.globalAlpha = 0.73
+        for (let i = 0; i < 4; i++)
+          for (let j = 0; j < 4; j++) {
+            c.save()
+            c.translate((i + (i % 2)) * 32, (j + (j % 2)) * 128)
+            c.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1)
+            if (j === 0 || j === 3)
+              c.drawImage(tex.leaves.image, 346, 1380, 46, 119, 0, 0, 32, 128)
+            else
+              c.drawImage(tex.leaves.image, 1141, 1404, 42, 70, 0, 0, 32, 128)
+            c.restore()
+          }
+        c.restore()
+      }
       c.fillStyle = '#7d7062'
       c.fillRect(128, 0, 128, 512)
       for (let i = 0; i < 1700; i++) {
@@ -2320,13 +2338,27 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       }
     }),
   )
+  leaves.mat.bumpMap = leaves.mat.map
+  leaves.mat.bumpScale = 0.032
   function trunkRing(p, r, n, a) {
     return Array.from({ length: n }, (_, i) => {
       const t = a + (TAU * i) / n
       return V(p.x + r * Math.cos(t), p.y, p.z + r * Math.sin(t))
     })
   }
+  // Overlap adjacent limbs at different heights around each collar
+  // so the seam does not run straight across the branch.
+  function forkRing(p, r, n, a) {
+    const ring = trunkRing(p, r, n, a)
+    for (let i = 0; i < n; i++) {
+      const t = a + (TAU * i) / n
+      ring[i].y += r * (0.31 + 0.72 * Math.sin(t * 2.21))
+    }
+    return ring
+  }
+  const bands = []
   function bark(a, b, palmBark, tone, v0, v1) {
+    bands.push(leaves.pos.length / 3, a.length)
     const offset = palmBark ? 0.503 : 0.003
     for (let j = 0; j < a.length; j++) {
       const k = (j + 1) % a.length
@@ -2381,6 +2413,74 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         if (d < 1) ao[i + j * res] *= 1 - 0.94 * (1 - d) ** 2
       }
   }
+  // Keep each collar at the terrain surface, including the shore cut and
+  // the changing camber away from the track. Use the same triangle split
+  // as the landscape mesh, so the root contact follows the actual slope.
+  const landscape = ground?.geometry
+  function soil(x, z, fallback) {
+    if (!landscape) return fallback
+    const { widthSegments: n, heightSegments: m } = landscape.parameters
+    const g = landscape.attributes.position
+    const u = clamp(
+      ((x - g.getX(0)) * n) / (g.getX(n) - g.getX(0)),
+      0,
+      n - 0.0001,
+    )
+    const v = clamp(
+      ((z - g.getZ(0)) * m) / (g.getZ(g.count - 1) - g.getZ(0)),
+      0,
+      m - 0.0001,
+    )
+    const i = Math.floor(u),
+      j = Math.floor(v),
+      k = j * (n + 1) + i
+    const a = u - i,
+      b = v - j
+    const h10 = g.getY(k + 1),
+      h01 = g.getY(k + n + 1)
+    return a + b <= 1
+      ? (1 - a - b) * g.getY(k) + a * h10 + b * h01
+      : (a + b - 1) * g.getY(k + n + 2) + (1 - a) * h01 + (1 - b) * h10
+  }
+  const contact = new Buff(
+    new T.MeshBasicMaterial({
+      map: paint(64, 64, (c) => {
+        const glow = c.createRadialGradient(32, 32, 3, 32, 32, 31)
+        glow.addColorStop(0, 'rgba(20,13,9,.83)')
+        glow.addColorStop(0.36, 'rgba(43,28,18,.51)')
+        glow.addColorStop(0.72, 'rgba(46,29,16,.13)')
+        glow.addColorStop(1, 'rgba(46,29,16,0)')
+        c.fillStyle = glow
+        c.fillRect(0, 0, 64, 64)
+        for (let j = 0; j < 110; j++) {
+          const t = j * 2.4
+          const r = 5 + 16 * (0.5 + 0.5 * Math.cos(j * 2.25))
+          c.fillStyle = j % 3 ? '#251c125a' : '#96783e4d'
+          c.fillRect(
+            32 + Math.sin(t) * r,
+            32 + Math.cos(t) * r,
+            0.45 + Math.cos(t) * 0.92,
+            1.1,
+          )
+        }
+      }),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    false,
+  )
+  function collar(p, r) {
+    const foot = (x, z) => V(x, soil(x, z, p.y) + 0.007, z)
+    contact.quad(
+      foot(p.x - r, p.z - r),
+      foot(p.x - r, p.z + r),
+      foot(p.x + r, p.z + r),
+      foot(p.x + r, p.z - r),
+    )
+  }
   tex.leaves.colorSpace = T.SRGBColorSpace
   const treeMat = new T.MeshBasicMaterial({
     map: tex.leaves,
@@ -2389,9 +2489,74 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     alphaTest: 0.33,
     alphaToCoverage: true,
   })
+  // Evaluate gusts directly from the scene clock. Shared vertices have
+  // identical position and flex, even across the midrib or a bent card.
+  const foliageTime = { value: 0 }
+  function sway(shader, palm = false) {
+    shader.uniforms.foliageTime = foliageTime
+    shader.vertexShader =
+      'uniform float foliageTime;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+      #include <begin_vertex>
+      float t=foliageTime;
+      float flex=${palm ? 'uv.x*uv.x' : 'stem.z'};
+      float phase=dot(position.xz,vec2(.125,-.075));
+      float gust=sin(phase+t*1.48)+.46*sin(t*2.44-phase*.65+position.y*.12);
+      float flutter=sin(t*5.2+dot(position,vec3(1.16,.54,.97)));
+      transformed+=flex*(vec3(-.141,.013,.067)*gust+vec3(.042,.057,.033)*flutter);
+    `,
+      )
+  }
+  // Fit the width of each photographic stem to its branch at the fork,
+  // then transition to the original proportions above the join.
+  const stems = []
+  function bough(shader) {
+    shader.vertexShader =
+      'attribute vec3 stem; varying vec3 vStem;\n' +
+      shader.vertexShader.replace(
+        '#include <uv_vertex>',
+        `
+        #include <uv_vertex>
+        vStem=stem;
+      `,
+      )
+    shader.fragmentShader =
+      'varying vec3 vStem;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        vec2 foliageUv=vMapUv;
+        float stemOffset=foliageUv.x-vStem.x;
+        float taper=1.-smoothstep(.008,.356,vStem.z);
+        float radius=foliageUv.y>.5?.0077:.025;
+        float width=mix(radius,radius*vStem.y,taper);
+        foliageUv.x+=clamp(stemOffset/width,-1.,1.)*(radius-width)
+                     *(1.-smoothstep(.032,.115,abs(stemOffset)));
+        diffuseColor*=texture2D(map,foliageUv);
+      `,
+      )
+    sway(shader)
+  }
+  // Give the dynamic shadow pass the same wind and fork taper. The
+  // course-wide shadow map is baked at the first frame as usual.
+  function foliageShadow(mesh, compile, key) {
+    const depth = new T.MeshDepthMaterial({
+      depthPacking: T.RGBADepthPacking,
+      side: T.DoubleSide,
+      map: mesh.material.map,
+      alphaTest: mesh.material.alphaTest,
+    })
+    depth.onBeforeCompile = compile
+    depth.customProgramCacheKey = () => key
+    mesh.customDepthMaterial = depth
+    mesh.geometry.boundingSphere.radius += 0.32
+  }
   // A branch carries its own cluster of foliage. Catch sunlight at the
   // outer edges. Fade leaf clusters that become slivers in side views.
   treeMat.onBeforeCompile = (shader) => {
+    bough(shader)
     shader.uniforms.lightDir = { value: sun }
     shader.vertexShader =
       'uniform vec3 lightDir; varying float coverage;\n' +
@@ -2411,10 +2576,10 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     shader.fragmentShader =
       'varying float coverage;\n' +
       shader.fragmentShader.replace(
-        '#include <map_fragment>',
+        '#include <alphatest_fragment>',
         `
-      #include <map_fragment>
-      diffuseColor.a*=coverage;
+      diffuseColor.a*=mix(1.,coverage,smoothstep(.016,.22,vStem.z));
+      #include <alphatest_fragment>
     `,
       )
   }
@@ -2428,48 +2593,39 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     // above the local terrain and extend the root below the hillside.
     underTree(p, w)
     const height = Math.max(5, h - 3.4)
-    const root = V(x, y - 1.9, z)
+    const floor = soil(x, z, y + 4.5)
     const fork = V(
       x + grain() - 0.5,
-      y + h - height * (0.802 + 0.121 * grain()),
+      Math.max(floor + 1.18, y + h - height * (0.779 + 0.128 * grain())),
       z + grain() - 0.5,
     )
-    const r = height * (0.019 + grain() * 0.014)
+    const r = height * (0.017 + grain() * 0.012)
     const angle = grain() * TAU
-    // Use a static distance band, measured from the whole course. Trees
-    // never swap meshes in front of a moving driver or replay camera.
+    // Static distance bands avoid LOD popping along a moving camera.
     const near = samples.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 48 ** 2)
+    const root = V(x, floor - 0.095, z)
+    const joint = forkRing(fork, r * 0.78, near ? 6 : 5, angle + 0.22)
     if (near) {
-      const knee = root
-        .clone()
-        .lerp(fork, 0.72)
-        .addScaledVector(V(Math.cos(angle), 0, Math.sin(angle)), r * 1.13)
-      const joint = bark(
-        trunkRing(root, r * 1.61, 4, angle),
-        trunkRing(knee, r, 4, angle),
+      const knee = root.clone().lerp(fork, 0.29)
+      knee.y = Math.min(knee.y, floor + 0.65)
+      const feet = trunkRing(root, r * 1.86, 6, angle)
+      for (let j = 0; j < feet.length; j++) {
+        const f = feet[j]
+        f.lerp(root, j % 2 ? 0.32 : -0.12)
+        f.y = soil(f.x, f.z, floor) - 0.068
+      }
+      const waist = bark(
+        feet,
+        trunkRing(knee, r * 1.08, 6, angle + 0.11),
         false,
-        0x968975,
+        0x928e7c,
         0,
-        1,
+        0.26,
       )
-      bark(
-        joint,
-        trunkRing(fork, r * 0.78, 4, angle + 0.22),
-        false,
-        0x8c806d,
-        1,
-        1.4,
-      )
-    } else {
-      bark(
-        trunkRing(root, r * 1.47, 4, angle),
-        trunkRing(fork, r * 0.82, 4, angle),
-        false,
-        0x8c806d,
-        0,
-        1.4,
-      )
-    }
+      bark(waist, joint, false, 0x969480, 0.26, 1.38)
+    } else
+      bark(trunkRing(root, r * 1.56, 5, angle), joint, false, 0x94917f, 0, 1.4)
+    collar(root, r * 5.6)
     // The atlas trunks are off-centre. Anchor the bottom UV at the
     // branching point of each source tree, not the middle of its tile.
     const slender = Math.floor(z) % 2 === 0
@@ -2478,34 +2634,56 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       const axis = V(Math.cos(a), 0, Math.sin(a))
       const end = fork
         .clone()
-        .addScaledVector(axis, w * (0.099 + 0.072 * grain()))
+        .addScaledVector(axis, w * (0.082 + 0.065 * grain()))
       end.y += height * (0.05 + grain() * 0.09)
-      if (near)
-        bark(
-          trunkRing(fork, r * 0.61, 3, a),
-          trunkRing(end, r * 0.45, 3, a),
+
+      const tip = near ? r * 0.36 : r * 0.69
+      const base = near ? end : fork
+      if (near) {
+        const branchRoot = fork.clone().addScaledVector(up, -0.16)
+        const elbow = branchRoot
+          .clone()
+          .lerp(end, 0.47)
+          .addScaledVector(axis, 0.069 + 0.074 * Math.sin(a))
+        elbow.y -= 0.045
+        const knuckle = bark(
+          trunkRing(branchRoot, r * 0.63, 3, a),
+          trunkRing(elbow, r * 0.55, 3, a + 0.13),
           false,
-          0x8d7d6e,
+          0x878670,
           0,
-          0.64,
+          0.29,
         )
+        bark(
+          knuckle,
+          forkRing(end, tip, 3, a + 0.22),
+          false,
+          0x74705d,
+          0.29,
+          0.67,
+        )
+      }
       const tall = slender && i === 1
       const right = (Math.floor(x * 3.4) + i) % 2 !== 0
       const u = right ? 0.5 : 0
-      const bottom = tall ? 0.706 : 0.095
-      const pivot = tall ? (right ? 0.581 : 0.495) : right ? 0.53 : 0.475
+      const bottom = tall ? 0.642 : 0.0755
+      const pivot = tall ? (right ? 0.632 : 0.498) : right ? 0.529 : 0.474
       const b = a + PI * 0.5 + (grain() - 0.5) * 0.57
       const span = w * (1.79 + grain() * 0.168)
       const horizontal = V(Math.cos(b), 0, Math.sin(b)).multiplyScalar(span)
-      const base = (near ? end : fork).clone().addScaledVector(axis, -0.04)
-      base.y -= 0.1
+      const anchor = base.clone().addScaledVector(up, -tip * 0.55)
       const crown = end
         .clone()
         .addScaledVector(axis, (i === 0 ? -0.09 : 0.175) * w)
       crown.y = y + h - (i === 0 ? 0 : height * (0.04 + grain() * 0.21))
       // Fold each cluster on the real fork, with a different sweep on
       // each side. Even in a grazing view one half retains its profile.
-      const mid = u + 0.002 + 0.496 * pivot
+      const mid = u + 0.5 * pivot
+      const neck = clamp(
+        (tip * 1.76) / (span * (tall ? 0.03 : 0.097)),
+        0.066,
+        0.98,
+      )
       for (const sign of [-1, 1]) {
         const extent = sign < 0 ? -pivot : 1 - pivot
         const dir = horizontal
@@ -2515,20 +2693,82 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
             axis,
             -Math.abs(extent) * span * (0.19 + grain() * 0.29),
           )
-        const outerBase = base.clone().add(dir)
+        const outerBase = anchor.clone().add(dir)
         const outerCrown = crown.clone().add(dir)
         outerCrown.y -= height * (i ? 0.024 : 0.066)
         const tint = color.clone().multiplyScalar(1 + 0.26 * axis.dot(sun))
         if (tall) tint.multiply(C(0xe4ddc7))
-        trees.quad(
-          base,
-          outerBase,
-          outerCrown,
-          crown,
-          tint,
-          [mid, bottom, u + (sign < 0 ? 0.002 : 0.498), tall ? 0.998 : 0.498],
-          0.4,
-        )
+        const edge = u + (sign < 0 ? 0.002 : 0.498)
+        const top = tall ? 0.998 : 0.498
+        if (near) {
+          // Bow the outer sprays in depth and move their tips more than
+          // the inner twigs. Both sides of the rib meet at the same point.
+          const center = anchor
+            .clone()
+            .lerp(crown, 0.43)
+            .addScaledVector(axis, 0.036 * w)
+          const spray = center
+            .clone()
+            .addScaledVector(dir, 1.045)
+            .addScaledVector(axis, 0.061 * w)
+          spray.y += Math.sin(a * 4.8 + sign) * height * 0.079
+          const v = lerp(bottom, top, 0.43)
+          stems.push(
+            mid,
+            neck,
+            0,
+            mid,
+            neck,
+            0,
+            mid,
+            neck,
+            0.43,
+            mid,
+            neck,
+            0.43,
+            mid,
+            neck,
+            0.43,
+            mid,
+            neck,
+            0.43,
+            mid,
+            neck,
+            1,
+            mid,
+            neck,
+            1,
+          )
+          trees.quad(
+            anchor,
+            outerBase,
+            spray,
+            center,
+            tint.clone().multiplyScalar(0.65),
+            [mid, bottom, edge, v],
+            0.615,
+          )
+          trees.quad(
+            center,
+            spray,
+            outerCrown,
+            crown,
+            tint,
+            [mid, v, edge, top],
+            0.65,
+          )
+        } else {
+          stems.push(mid, neck, 0, mid, neck, 0, mid, neck, 1, mid, neck, 1)
+          trees.quad(
+            anchor,
+            outerBase,
+            outerCrown,
+            crown,
+            tint,
+            [mid, bottom, edge, top],
+            0.4,
+          )
+        }
       }
     }
   }
@@ -2567,18 +2807,22 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     alphaTest: 0.33,
     alphaToCoverage: true,
   })
+  const palmSway = (shader) => sway(shader, true)
+  frond.onBeforeCompile = palmSway
   const palms = new Buff(frond)
   function palm(p, h) {
     underTree(p, 4.7)
     const root = p.clone()
     const top = p.clone().add(V(rnd() * 1.36 - 0.68, h, rnd() * 1.5 - 0.75))
-    root.y -= 3.5
+    root.y = soil(p.x, p.z, p.y - 1) - 0.18
+    collar(root, 1.67)
     const bend = V(grain() * 0.91 - 0.455, 0, grain() * 0.91 - 0.455)
     const girth = 0.86 + 0.3 * grain()
     let ring = trunkRing(root, 0.295 * girth, 7, p.x)
     let prev = 0
     // Lean out of the root and curve back as the crown seeks sunlight.
     for (const [t, r, tint] of [
+      [0.051, 0.218, 0x969381],
       [0.27, 0.222, 0xb7ae9d],
       [0.46, 0.177, 0xe5ddcb],
       [0.68, 0.16, 0xe7e1d4],
@@ -2629,8 +2873,11 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         const edge = (s) =>
           mid
             .clone()
-            .addScaledVector(R, s * width)
-            .addScaledVector(up, width * (-0.41 + s * twist * u))
+            .addScaledVector(R, s * width * Math.min(1, 0.28 + 3.8 * u))
+            .addScaledVector(
+              up,
+              width * (-0.41 + s * twist * u) * Math.min(1, 0.28 + 3.8 * u),
+            )
         return [edge(-1), mid, edge(1)]
       }
       let start = section(0)
@@ -2967,7 +3214,33 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       )
   }
   sectors(steel.finish(scene))
-  for (let b of [fill, leaves, trees, palms, buildings]) b.finish(scene)
+  for (let b of [fill, buildings, contact]) b.finish(scene)
+  // Blend normals across each strip of bark, including the UV seam.
+  const timber = leaves.finish(scene)
+  const normals = timber.geometry.attributes.normal
+  const n0 = V(),
+    n1 = V()
+  for (let k = 0; k < bands.length; k += 2) {
+    const start = bands[k],
+      count = bands[k + 1]
+    for (let j = 0; j < count; j++)
+      for (let edge = 0; edge < 2; edge++) {
+        const a = start + 4 * j + 1 + edge,
+          b = start + 4 * ((j + 1) % count) + edge * 3
+        n0.fromBufferAttribute(normals, a)
+        n1.fromBufferAttribute(normals, b)
+        n0.add(n1).normalize()
+        normals.setXYZ(a, n0.x, n0.y, n0.z)
+        normals.setXYZ(b, n0.x, n0.y, n0.z)
+      }
+  }
+  bands.length = 0
+  const canopy = trees.finish(scene)
+  canopy.geometry.setAttribute('stem', new T.Float32BufferAttribute(stems, 3))
+  stems.length = 0
+  foliageShadow(canopy, bough, 'bough')
+  foliageShadow(palms.finish(scene), palmSway, 'palm')
+
   const tower = new T.Group(),
     wheel = new T.Group()
   scene.add(tower)
@@ -3038,6 +3311,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
   tower.add(cabins)
   const transform = new T.Matrix4()
   const animate = (t) => {
+    foliageTime.value = t
     wheel.rotation.z = -t * 0.026
     for (let i = 0; i < 24; i++) {
       const a = (i * TAU) / 24 - wheel.rotation.z

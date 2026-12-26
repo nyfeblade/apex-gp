@@ -144,8 +144,12 @@ function buildStage(renderer, factory, options, post) {
       const m = mouth[who]
       for (const key of ['open', 'round', 'wide']) {
         const target = main ? shapes[key] : 0
-        m[key] +=
-          (target - m[key]) * (1 - Math.exp(-dt * (key === 'open' ? 39 : 27)))
+        m[key] =
+          dt === 1
+            ? target
+            : m[key] +
+              (target - m[key]) *
+                (1 - Math.exp(-dt * (key === 'open' ? 39 : 27)))
       }
       const other =
         phase !== 'debrief' &&
@@ -475,7 +479,10 @@ export function storyStage(renderer, factory, options, audio, post) {
     s.w = innerWidth
     s.h = innerHeight
     s.dirty = false
-    const dt = Math.abs(t - s.last) > 0.25 ? 1 : clamp(t - s.last, 0.001, 0.12)
+    // The pose filters use 1 as the seek sentinel. A short backward
+    // scrub must not blend in the expression from later in the line.
+    const dt =
+      t < s.last || t - s.last > 0.25 ? 1 : clamp(t - s.last, 0.001, 0.12)
     const line = stage.render(s, t, dt, decoded)
     s.last = t
     const show = !!line && (captions || !decoded || !options.sound)

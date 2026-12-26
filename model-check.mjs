@@ -177,6 +177,144 @@ for (const wheel of tyres) {
   }
   assert(Math.abs(lowest) < 0.006, 'safety car tyre contact')
 }
+function checkFlagStation() {
+  scene.updateMatrixWorld(true)
+  // Check the real railings, screen and platform in local station space.
+  // Raise the boots a hair so seated soles do not count as penetration.
+  const lower = scene.getObjectByName('Marshal boots and trousers'),
+    person = lower.parent,
+    platform = person.parent,
+    hand = person.getObjectByName('Marshal grip'),
+    pole = person.getObjectByName('Flagstaff'),
+    flag = person.getObjectByName('Signal flag')
+  const feet = lower.matrixWorld.clone()
+  const fingers = hand.children.find((o) => o.isMesh)
+  const hold = new MeshBVH(fingers.geometry.clone())
+  const poleInHand = fingers.matrixWorld
+    .clone()
+    .invert()
+    .multiply(pole.matrixWorld)
+  // Palm sits flush against the outer surface. Reduce the radius by
+  // a tenth of a millimetre to distinguish touch from penetration.
+  const core = pole.geometry
+    .clone()
+    .scale(1 - 0.0001 / 0.0145, 1, 1 - 0.0001 / 0.0145)
+  assert(!hold.intersectsGeometry(core, poleInHand), 'Flagstaff through glove')
+  assert(
+    hold.closestPointToGeometry(pole.geometry, poleInHand).distance < 0.0001,
+  )
+  const solids = platform.children
+    .filter((o) => o.isMesh)
+    .map((o) => ({
+      tree: new MeshBVH(o.geometry.clone()),
+      inverse: o.matrixWorld.clone().invert(),
+    }))
+  const sample = (elapsed, state = 1) => {
+    flags({
+      sc: state === 1 ? 1 : 0,
+      scS: 41,
+      scX: 0,
+      flagMask: 0,
+      green: state === 2,
+      player: { s: 0 },
+      elapsed,
+    })
+    platform.updateMatrixWorld(true)
+  }
+  const check = new T.Matrix4(),
+    local = new T.Matrix4(),
+    point = new T.Vector3(),
+    prev = new T.Vector3()
+  let cuffClearance = Infinity,
+    hits = new Map(),
+    minimum = Infinity,
+    maximum = 0
+  const track = new T.Matrix4().copy(platform.matrixWorld).invert()
+  for (let j = 0; j <= 480; j++) {
+    const state = j < 120 ? 0 : j < 340 ? 1 : 2
+    const t = j / 120
+    sample(t, state)
+    assert.equal(pole.parent.visible, state !== 0)
+    assert.deepEqual(lower.matrixWorld.elements, feet.elements)
+    person.traverseVisible((o) => {
+      if (!o.isMesh) return
+      if (j > 0 && o.parent === lower) return
+      if (o === flag) {
+        o.geometry.boundingBox = null
+      } else if (!o.geometry.boundsTree)
+        o.geometry.boundsTree = new MeshBVH(o.geometry, { indirect: true })
+      local.copy(o.matrixWorld)
+      if (o.parent === lower) local.elements[13] += 0.0001
+      for (const { tree, inverse } of solids) {
+        if (
+          tree.intersectsGeometry(
+            o.geometry,
+            check.multiplyMatrices(inverse, local),
+          )
+        ) {
+          const label = o.parent.name || o.name || 'mesh ' + o.id
+          if (!hits.has(label)) hits.set(label, [j, 0])
+          hits.get(label)[1]++
+        }
+      }
+      if (o.parent === lower && j === 0) {
+        const a = o.geometry.attributes.position
+        check.multiplyMatrices(track, o.matrixWorld)
+        for (let k = 0; k < a.count; k++) {
+          point.fromBufferAttribute(a, k).applyMatrix4(check)
+          minimum = Math.min(minimum, point.y)
+          if (point.y < 0.124) maximum = Math.max(maximum, Math.abs(point.x))
+        }
+      }
+    })
+    if (!state) continue
+    const half = pole.geometry.parameters.height / 2
+    const contact = point
+      .setFromMatrixPosition(hand.matrixWorld)
+      .applyMatrix4(check.copy(pole.matrixWorld).invert())
+    assert(
+      Math.hypot(contact.x, contact.z) < 1e-6 && Math.abs(contact.y) < half,
+    )
+    for (const sleeve of hand.parent.children.filter((o) => o.isMesh)) {
+      // Project the whole cuff, including its inner surface, onto the
+      // shaft axis. A surface test alone can miss a buried handle.
+      if (!sleeve.geometry.boundingBox) sleeve.geometry.computeBoundingBox()
+      const limit = sleeve.geometry.boundingBox
+        .clone()
+        .applyMatrix4(
+          check.copy(pole.matrixWorld).invert().multiply(sleeve.matrixWorld),
+        ).min.y
+      cuffClearance = Math.min(cuffClearance, limit - half)
+    }
+    const a = flag.geometry.attributes.position
+    check.copy(pole.matrixWorld).invert().multiply(flag.matrixWorld)
+    for (let k = 0; k < 25; k++) {
+      point.fromBufferAttribute(a, k).applyMatrix4(check)
+      assert(Math.abs(point.y) < half && Math.hypot(point.x, point.z) < 0.0145)
+      for (let h = 25 + k; h < a.count; h += 25) {
+        point.fromBufferAttribute(a, h)
+        prev.fromBufferAttribute(a, h - 25)
+        assert(Math.abs(point.distanceTo(prev) - 0.039) < 1e-6)
+      }
+    }
+  }
+  assert(Math.abs(minimum - 0.122) < 1e-6 && maximum < 0.265, 'Marshal footing')
+  assert.equal(
+    hits.size,
+    0,
+    'Rail or screen through marshal ' + JSON.stringify([...hits]),
+  )
+  assert(cuffClearance > 0.002, 'Flagstaff inside sleeve')
+  console.log(
+    'Marshal stance, platform clearance, grip and flag attachment verified at 120 Hz',
+  )
+  sample(1.53)
+  const repeat = flag.geometry.attributes.position.array.slice()
+  sample(3.98)
+  sample(1.53)
+  assert.deepEqual(flag.geometry.attributes.position.array, repeat)
+}
+checkFlagStation()
 storyProps(scene)
 for (const name of ['mara', 'nico']) {
   const portrait = face(name)
