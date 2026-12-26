@@ -1,0 +1,8 @@
+{
+  "name": "apex-gp-original-teams",
+  "productName": "Apex GP Original Teams",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Apex GP Original Teams desktop playtest",
+  "main": "main.cjs"
+}

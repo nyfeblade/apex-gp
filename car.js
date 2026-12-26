@@ -1,0 +1,804 @@
+import { racingHelmet } from './helmet.js'
+import { damageVisuals, refreshFinish } from './wreck.js'
+import * as T from 'three'
+import { inflateSync } from 'fflate'
+import { V, bytes, paint, mesh, label, PI, TAU, rnd, tile } from './base.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { colors, names, swatch, numbers, tyreName } from './originals.js'
+import { panels } from './collisions.js'
+import { instruments } from './cockpit.js'
+import { artwork as teamArt } from './custom.js'
+import { artwork } from './custom.js'
+export { colors, names }
+export function garage(tex) {
+  const { raw, coarse, nodes, materials } = JSON.parse(
+    new TextDecoder().decode(inflateSync(bytes(DATA.car))),
+  )
+  const library = {},
+    smallParts = {}
+  // Tyre markings use the actual angular width of each graphic.
+  function createRim(t, selection, cinema = false) {
+    const racing = !!tex.tyre && !globalThis.APEX_STORY && !cinema,
+      compound = ['#f02b3d', '#ffcc2e', '#f9f7f3'][
+        selection ?? (racing && [1, 3].includes(t) ? 0 : 1)
+      ]
+    const tyre = paint(1024, 1024, (c, w, h) => {
+      c.translate(w / 2, h / 2)
+      function arc(radius, width, colour, a = 0, b = TAU) {
+        c.beginPath()
+        c.arc(0, 0, radius, a, b)
+        c.strokeStyle = colour
+        c.lineWidth = width
+        c.stroke()
+      }
+      arc(251, 117, '#13151a')
+      arc(311, 6, '#585858')
+      arc(334, 4, '#171a21')
+      arc(356, 4, '#55555b')
+      if (t === 0) {
+        arc(220, 94, swatch[t])
+        arc(271, 9, '#51101a')
+      }
+      if (!racing) arc(245, 27, swatch[t])
+      if (racing && t === 2) {
+        for (let j = 0; j < 4; j++)
+          arc(
+            225,
+            52,
+            ['#1cb061', '#f03526', '#2379ed', '#ffcf29'][j],
+            Math.PI * 0.5 * j,
+            Math.PI * 0.5 * j + 1.6,
+          )
+      }
+      if (t === 5)
+        for (let j = 0; j < 6; j++)
+          arc(218, 21, '#ddef52', (j * TAU) / 6, (j * TAU) / 6 + 0.38)
+      arc(134, 4, '#4c4d47')
+      for (let j = 0; j < 8; j++)
+        arc(
+          393,
+          11,
+          compound,
+          (j * Math.PI) / 4 + 0.283,
+          (j * Math.PI) / 4 + 0.502,
+        )
+      arc(455, 3, '#313337')
+      if (racing) {
+        const m = tex.tyre.image,
+          logo = document.createElement('canvas')
+        logo.width = m.width
+        logo.height = m.height
+        const dst = logo.getContext('2d')
+        dst.drawImage(m, 0, 0)
+        let a = dst.getImageData(0, 0, m.width, m.height)
+        for (let i = 0; i < a.data.length; i += 4)
+          a.data[i + 3] = Math.min(255, Math.max(0, (185 - a.data[i + 1]) * 2))
+        dst.putImageData(a, 0, 0)
+        dst.globalCompositeOperation = 'source-in'
+        dst.fillStyle = compound
+        dst.fillRect(0, 0, m.width, m.height)
+        for (let side of [0, PI])
+          for (let j = 0; j < 90; j++) {
+            c.save()
+            c.rotate(side + (j / 90 - 0.5) * 0.896)
+            c.drawImage(
+              logo,
+              (m.width * j) / 90,
+              0,
+              m.width / 90,
+              m.height,
+              -2.2,
+              -436,
+              4.9,
+              84,
+            )
+            c.restore()
+          }
+      }
+      for (let j = 0; j < 4; j++) {
+        let word =
+          j % 2
+            ? racing
+              ? tyreName
+              : ['SOFT', 'MEDIUM', 'HARD'][selection ?? 1]
+            : racing
+              ? ''
+              : 'APEX'
+        for (let [k, l] of [...word].entries()) {
+          c.save()
+          c.rotate((j * PI) / 2 + (k - (word.length - 1) / 2) * 0.127)
+          label(c, l, 0, -395, 65, compound)
+          c.restore()
+        }
+      }
+    })
+    return tyre
+  }
+  const shadow = (lost) =>
+    paint(256, 512, (c, w, h) => {
+      function shade(x, y, u, v, a) {
+        c.save()
+        c.translate(x, y)
+        c.scale(u, v)
+        let g = c.createRadialGradient(0, 0, 0, 0, 0, 1)
+        g.addColorStop(0, 'rgba(0,0,0,' + a + ')')
+        g.addColorStop(0.52, 'rgba(0,0,0,' + a * 0.87 + ')')
+        g.addColorStop(1, 'rgba(0,0,0,0)')
+        c.fillStyle = g
+        c.fillRect(-1, -1, 2, 2)
+        c.restore()
+      }
+      shade(128, 267, 95, 205, 0.87)
+      shade(128, 263, 76, 216, 0.97)
+      shade(128, 273, 99, 136, 0.88)
+      if (!(lost & 3)) shade(128, 68, 105, 33, 0.94)
+      if (!(lost & 3)) shade(128, 65, 86, 19, 0.96)
+      if (!(lost & 4)) shade(128, 421, 61, 33, 0.6)
+      for (let s of [-1, 1])
+        for (let y of [129, 389]) {
+          shade(128 + s * 64, y, 41, 45, 0.91)
+          shade(128 + s * 64, y, 26, 24, 0.98)
+        }
+    })
+  const woven = tile(
+    paint(128, 128, (c, w, h) => {
+      c.fillStyle = '#44464b'
+      c.fillRect(0, 0, 128, 128)
+      for (let j = 0; j < 8; j++)
+        for (let i = 0; i < 8; i++) {
+          c.save()
+          c.translate(8 + i * 16, 8 + j * 16)
+          if ((i + j) % 4 < 2) c.rotate(PI / 2)
+          const g = c.createLinearGradient(-8, 0, 8, 0)
+          g.addColorStop(0, '#74747b')
+          g.addColorStop(0.6, '#f9f9fc')
+          g.addColorStop(1, '#989ba2')
+          c.fillStyle = g
+          c.fillRect(-8, -8, 16, 16)
+          c.fillStyle = '#01020938'
+          for (let a = -7; a < 8; a += 3) c.fillRect(a, -8, 1, 16)
+          c.restore()
+        }
+    }),
+    11,
+  )
+  const wear = tile(
+    paint(
+      512,
+      512,
+      (c, w, h) => {
+        for (let x = 0; x < w; x++) {
+          let k =
+            rnd() * 60 + 150 + 27 * Math.sin(x * 0.25) * Math.cos(x * 0.24)
+          for (let y = 0; y < h; y += 2) {
+            let b = k + rnd() * 62 - (rnd() < 0.06 ? 72 : 0)
+            c.fillStyle = 'rgb(' + b + ',' + b + ',' + b + ')'
+            c.fillRect(x, y, 1, 2)
+          }
+        }
+      },
+      true,
+    ),
+    1,
+    1,
+  )
+  for (let [data, parts] of [
+    [raw, library],
+    [coarse, smallParts],
+  ])
+    for (let [k, [a, b, c, d, f]] of Object.entries(data)) {
+      let g = new T.BufferGeometry(),
+        arr = bytes(c),
+        rgb = new Float32Array(arr.length * 3)
+      arr.forEach((v, i) => {
+        let a = v / 255
+        rgb.fill(a * a, i * 3, i * 3 + 3)
+      })
+      let pos = new Int16Array(bytes(a).buffer)
+      const postVertex = (x, y, z) =>
+        x < 300 && y >= 5700 && z < -5450 && z > -7100
+      // The original hoop ran across the centre of the visor. Raise its
+      // forward span and taper the support down to the existing chassis.
+      const material = k.split('_')[1]
+      // The new articulated helmet replaces the static OpenWeld shells.
+      if (
+        k.startsWith('Body_') &&
+        ['Crown', 'Visor', 'Bone'].includes(material)
+      )
+        continue
+      if (
+        k.startsWith('Body_') &&
+        ['Halo', 'Carbon', 'Aero'].includes(material)
+      ) {
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = Math.abs(pos[i]),
+            y = pos[i + 1],
+            z = pos[i + 2]
+          const hoop =
+            material === 'Halo' ||
+            (material === 'Carbon' &&
+              x < 3160 &&
+              y > 7470 &&
+              z < 1600 &&
+              z > -6500)
+          const stanchion = material === 'Aero' && postVertex(x, y, z)
+          if (hoop || stanchion) {
+            const fade = stanchion
+              ? T.MathUtils.smoothstep(y, 6010, 7390)
+              : 1 - T.MathUtils.smoothstep(z, -2600, 2900)
+            pos[i + 1] += Math.round(1950 * fade)
+            // 20 mm across the bevels, using 0.1 mm mesh units.
+            if (stanchion)
+              pos[i] = Math.round(
+                (pos[i] * 100) / (data === coarse ? 185 : 275),
+              )
+          }
+        }
+      }
+      g.setAttribute(
+        'position',
+        new T.Float32BufferAttribute(
+          Float32Array.from(pos, (n) => n * 0.0001),
+          3,
+        ),
+      )
+      g.setAttribute(
+        'normal',
+        new T.BufferAttribute(new Int8Array(bytes(b).buffer), 3, true),
+      )
+      g.setAttribute('color', new T.BufferAttribute(rgb, 3))
+      g.setIndex(
+        new T.BufferAttribute(
+          f === 2
+            ? new Uint16Array(bytes(d).buffer)
+            : new Uint32Array(bytes(d).buffer),
+          1,
+        ),
+      )
+      // The old gasket and both hinge pins share materials with the body.
+      // Split the centre post out so only this mesh can fade at eye level.
+      if (k === 'Body_Ink' || k === 'Body_Titanium' || k === 'Body_Aero') {
+        const pillar = k === 'Body_Aero'
+        const inside = (j) => {
+          const i = j * 3,
+            x = Math.abs(pos[i]),
+            y = pos[i + 1],
+            z = pos[i + 2]
+          return pillar
+            ? postVertex(x, y, z)
+            : x <= 1625 && y >= 6550 && y <= 8480 && z >= -1390 && z <= 1990
+        }
+        const keep = [],
+          removed = [],
+          ix = g.index.array
+        for (let n = 0; n < ix.length; n += 3) {
+          const a = ix[n],
+            b = ix[n + 1],
+            c = ix[n + 2]
+          const dest = inside(a) && inside(b) && inside(c) ? removed : keep
+          dest.push(a, b, c)
+        }
+        g.setIndex(keep)
+        if (pillar) {
+          // Share vertex buffers and give each mesh its own index list.
+          const post = new T.BufferGeometry()
+          post.attributes = { ...g.attributes }
+          post.setIndex(removed)
+          parts.Body_Aero_Centre = post
+        }
+      }
+      let uv = [],
+        type = k.split('_')[1]
+      for (let i = 0; i < pos.length; i += 3) {
+        let x = pos[i] * 0.0001,
+          y = pos[i + 1] * 0.0001,
+          z = pos[i + 2] * 0.0001
+        switch (type) {
+          case 'Halo':
+            {
+              let right = Math.atan2(x, -z - 0.319)
+              let rise = 0.752 + 0.026 * Math.min(1, Math.abs(right) * 0.84)
+              let nx = g.attributes.normal.getX(i / 3),
+                ny = g.attributes.normal.getY(i / 3),
+                nz = g.attributes.normal.getZ(i / 3)
+              let facing = nz * Math.cos(right) - nx * Math.sin(right)
+              let tilt = Math.atan2(ny, facing)
+              uv.push(0.5 + right / 6.22, 0.5 + (tilt - 0.77) * 0.63)
+            }
+            break
+          case 'Cowl': {
+            const v = (y - 0.32) / 0.77 + Math.max(0, 0.1 - Math.abs(x)) * 0.85
+            uv.push(
+              (z - 0.096) / 1.86,
+              (x > 0 ? 0 : 0.5) + Math.min(0.997, Math.max(0.003, v)) * 0.5,
+            )
+            break
+          }
+          case 'Pontoon':
+            uv.push(
+              (z + 0.545) / 2,
+              (x > 0 ? 0 : 0.5) +
+                Math.min(0.997, Math.max(0.003, (y - 0.1) / 0.54)) * 0.5,
+            )
+            break
+          case 'Nose':
+            uv.push(0.5 + x / 0.68, 1 - (z + 2.81) / 2.24)
+            break
+          case 'Fore':
+            uv.push(
+              0.5 + (x < 0 ? z + 1 : -(z + 1)) / 1.015,
+              (y - 0.215) / 0.393,
+            )
+            break
+          case 'Keel':
+            uv.push(
+              0.5 + (x < 0 ? z + 0.7 : -(z + 0.7)) / 0.575,
+              (y - 0.056) / 0.253,
+            )
+            break
+          case 'Flap':
+            uv.push(0.5 + x / 2, 1 - (z + 2.67 - 0.14 * Math.abs(x)) / 0.33)
+            break
+          case 'Crown':
+            uv.push(0.5 + x / 0.303, 0.5 - (z - 0.074) / 0.361)
+            break
+          case 'Side':
+            uv.push(
+              0.5 + (x > 0 ? -z : z) / 1.18,
+              Math.min(1, (y - 0.46) / 0.17),
+            )
+            break
+          case 'Pods':
+            uv.push(
+              0.5 + (x - Math.sign(x) * 0.598) / 0.218,
+              0.5 - (z + 0.443) / 0.105,
+            )
+            break
+          case 'Fin':
+            uv.push(
+              0.5 + (x - Math.sign(x) * 0.746) / 0.213,
+              0.5 - (z + 1.822) / 0.255,
+            )
+            break
+          case 'Vane': {
+            let v = z > 0 ? (y - 0.244) / 0.804 : (y - 0.01) / 0.443
+            uv.push(
+              0.5 + ((x > 0 ? -1 : 1) * (z > 0 ? z - 2.35 : z + 2.375)) / 0.667,
+              (z > 0 ? 0 : 0.5) + Math.min(0.997, Math.max(0.003, v)) * 0.5,
+            )
+            break
+          }
+          case 'Blade':
+            uv.push(
+              0.5 + (g.attributes.normal.getZ(i / 3) < 0 ? -x : x) / 1.08,
+              (y - 0.844) / 0.169,
+            )
+            break
+          case 'Rubber':
+            uv.push(x * 1.24 + 0.5, Math.atan2(y, z) / TAU + 0.5)
+            break
+          default:
+            uv.push(x + z * 0.47, y + z)
+        }
+      }
+      g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      if (k === 'Body_Aero')
+        parts.Body_Aero_Centre.setAttribute('uv', g.attributes.uv)
+      parts[k] = g
+    }
+  const matt = {},
+    vinyl = {}
+  const art = artwork(tex)
+  let current = 0,
+    selected = []
+  function livery(color, number, vinylSet = vinyl, cinema = false) {
+    const team = colors.indexOf(color),
+      small = vinylSet !== vinyl
+    if (!small) {
+      current = team
+      for (let o of selected) o.material = tyres[team][0]
+    }
+    function surface(n, w, h, draw) {
+      if (n === 'Crown') return
+      const scale = small ? 0.33 : 1
+      const tx = paint(
+        Math.ceil(w * scale),
+        Math.ceil(h * scale),
+        (c, W, H) => {
+          c.scale(W / w, H / h)
+
+          draw(c, w, h)
+        },
+      )
+      if (!vinylSet[n]) {
+        vinylSet[n] = new (
+          small ? T.MeshStandardMaterial : T.MeshPhysicalMaterial
+        )({
+          ...(small ? { roughness: 0.29, metalness: 0.24 } : materials[n]),
+          map: tx,
+          color: 0xffffff,
+          vertexColors: true,
+          envMapIntensity: n === 'Halo' ? 0.53 : 1.16,
+        })
+      } else {
+        vinylSet[n].map.dispose()
+        vinylSet[n].map = tx
+        refreshFinish(vinylSet[n])
+      }
+    }
+    ;(cinema ? teamArt() : art).kit(team, number ?? numbers[team][0], surface)
+    if (!small) {
+      matt.Scarlet?.color.set(swatch[team])
+      if (matt.Scarlet) refreshFinish(matt.Scarlet)
+      if (matt.Tail) matt.Tail.emissiveIntensity = 0.82
+    }
+  }
+  livery(colors[0])
+  for (let [type, params] of Object.entries(materials)) {
+    let m =
+      vinyl[type] ??
+      new T.MeshPhysicalMaterial({ ...params, vertexColors: true })
+    if (type === 'Tail') {
+      m.emissive.set('#ff1101')
+      m.emissiveIntensity = 1.38
+    }
+    if (type === 'Rubber') {
+      m.roughnessMap = tex.rubberR
+      m.normalMap = tex.rubberN
+      m.map = tex.rubber
+      m.normalScale.set(0.26, 0.5)
+      m.roughness = 1.08
+      m.envMapIntensity = 0.67
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.wear = { value: wear }
+        shader.fragmentShader =
+          'uniform sampler2D wear;\n' +
+          shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            `
+ float lines=texture2D(wear,vMapUv).r;
+ vec3 rubber=texture2D(map,vMapUv).rgb;
+ float grit=clamp(rubber.g*13.,0.,.64);
+ diffuseColor.rgb*=vec3(.3+grit+lines*.93);
+ `,
+          )
+      }
+    }
+    if (type === 'Aero' || type === 'Carbon') {
+      m.map = woven
+      m.color.multiplyScalar(1.37)
+      m.bumpMap = woven
+      m.bumpScale = 0.00006
+    }
+    if (type === 'Aero' || type === 'Carbon') m.envMapIntensity = 0.39
+    if (type === 'Scarlet') m.envMapIntensity = 1.04
+    if (type === 'Aero') {
+      m.roughness = 0.52
+      m.envMapIntensity = 0.26
+      m.clearcoat = 0.034
+      m.specularIntensity = 0.32
+      m.metalness = 0.36
+    }
+    matt[type] = m
+  }
+  const patches = Array.from(
+    { length: 8 },
+    (_, bits) =>
+      new T.MeshBasicMaterial({
+        map: shadow(bits),
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+  )
+  function wheelsFor(tyre) {
+    const decals = new T.MeshStandardMaterial({
+      map: tyre,
+      transparent: true,
+      depthWrite: false,
+      alphaTest: 0.035,
+      roughness: 0.54,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+    const turning = decals.clone()
+    turning.map = paint(512, 512, (c, w, h) => {
+      c.translate(256, 256)
+      c.globalCompositeOperation = 'lighter'
+      c.globalAlpha = 0.04
+      for (let j = 0; j < 25; j++) {
+        c.rotate(0.027)
+        c.drawImage(tyre.image, -256, -256, 512, 512)
+      }
+    })
+    return [decals, turning]
+  }
+  const tyres = colors.map((_, i) => wheelsFor(createRim(i)))
+  const compounds = new Map()
+  function compoundSet(team, choice) {
+    if (choice == null) return tyres[team]
+    const key = team * 3 + choice
+    if (!compounds.has(key))
+      compounds.set(key, wheelsFor(createRim(team, choice)))
+    return compounds.get(key)
+  }
+  const tirePlane = new T.PlaneGeometry(0.744, 0.744)
+  function create(paintCode, number = 27, cinema = false) {
+    let root = new T.Group(),
+      car = new T.Group(),
+      wheels = {},
+      levels = [],
+      sidewalls = [],
+      mirrors = [],
+      parts = {}
+    const fixed = colors.indexOf(paintCode),
+      control = paintCode
+        ? null
+        : instruments(car, woven, art.badges, () => current)
+    const shopTires = cinema ? wheelsFor(createRim(0, 1, true)) : null
+    let pillar, eyeMaterial
+    const decals = (shopTires ?? tyres[fixed < 0 ? current : fixed])[0]
+    root.add(car)
+    for (const name of panels) {
+      const g = (parts[name] = new T.Group())
+      car.add(g)
+    }
+    const links = {}
+    for (const key of ['LinkFL', 'LinkFR', 'LinkRL', 'LinkRR']) {
+      links[key] = new T.Group()
+      car.add(links[key])
+    }
+    const parent = (name) => wheels[name] || parts[name] || links[name] || car
+    for (let [group, p] of Object.entries(nodes))
+      if (/^(Front|Rear)[RL]$/.test(group)) {
+        let obj = new T.Group()
+        const upright = new T.Group()
+        upright.position.fromArray(p)
+        upright.add(obj)
+        car.add(upright)
+        wheels[group] = obj
+        let s = p[0] > 0 ? 1 : -1
+        let decal = mesh(
+          obj,
+          tirePlane,
+          decals,
+          V((group.startsWith('Front') ? 0.161 : 0.204) * s, 0, 0),
+        )
+        sidewalls.push(decal)
+        if (!paintCode) selected.push(decal)
+        decal.rotation.y = (PI * s) / 2
+      }
+    if (paintCode === undefined)
+      for (let [k, g] of Object.entries(library)) {
+        let [name, t] = k.split('_')
+        if (t === 'Hands' || t === 'Yoke') continue
+        // Open the driver's leg well in the otherwise solid display model.
+        // Keep the original sills outside the arm envelope, and preserve
+        // low-detail opponents, for which this pocket is never visible.
+        if (
+          name === 'Body' &&
+          ['Pits', 'Scarlet', 'Nose', 'Side'].includes(t)
+        ) {
+          g = g.clone()
+          const p = g.attributes.position
+          for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i),
+              y = p.getY(i),
+              z = p.getZ(i)
+            if (
+              z < -0.655 ||
+              z > 0.505 ||
+              y < 0.345 ||
+              y > 0.613 ||
+              Math.abs(x) > 0.344
+            )
+              continue
+            if (t === 'Side') {
+              p.setX(
+                i,
+                x +
+                  Math.sign(x) *
+                    0.021 *
+                    T.MathUtils.smoothstep(y, 0.341, 0.519),
+              )
+              continue
+            }
+            const taper =
+              (1 - T.MathUtils.smoothstep(Math.abs(x), 0.213, 0.31)) *
+              T.MathUtils.smoothstep(z, -0.635, -0.445) *
+              (1 - T.MathUtils.smoothstep(z, 0.18, 0.47))
+            p.setY(
+              i,
+              y - Math.max(0, y - (t === 'Pits' ? 0.408 : 0.391)) * taper,
+            )
+          }
+          p.needsUpdate = true
+        }
+        let o = mesh(parent(name), g, matt[t])
+        if (k === 'Body_Aero_Centre') {
+          pillar = o
+          // A single camera blacks out a strip that the other eye can see.
+          // Approximate binocular overlap only while looking through the visor.
+          eyeMaterial = matt.Aero.clone()
+          eyeMaterial.transparent = true
+          eyeMaterial.opacity = 0.46
+          eyeMaterial.depthWrite = false
+          eyeMaterial.side = T.FrontSide
+        }
+        o.castShadow = o.receiveShadow = true
+      }
+    else {
+      // Rivals use batched vertex paint and one set of common tyre meshes.
+      const team = {}
+      livery(paintCode, number, team, cinema)
+      const groups = new Map()
+      for (let parts of [smallParts, library]) {
+        const bulk = {},
+          red = new T.Color(swatch[fixed])
+        for (let [k, geom] of Object.entries(parts)) {
+          let [name, t] = k.split('_')
+          if (team[t] || t === 'Rubber' || t === 'Tail') {
+            if (parts === smallParts) groups.set(k, geom)
+            else {
+              let o = mesh(parent(name), geom, team[t] || matt[t])
+              o.castShadow = o.receiveShadow = true
+              levels.push([o, groups.get(k), geom])
+            }
+            continue
+          }
+          let g = geom.clone(),
+            c = g.attributes.color,
+            p = g.attributes.position
+          let col = t === 'Scarlet' ? red : new T.Color(materials[t].color)
+          if (t === 'Blue')
+            col = new T.Color().setHSL((number * 0.41) % 1, 0.87, 0.52)
+          for (let i = 0; i < c.count; i++) {
+            const v = c.getX(i)
+            c.setXYZ(i, v * col.r, v * col.g, v * col.b)
+          }
+          ;(bulk[name] ??= []).push(g)
+        }
+        for (let [name, arr] of Object.entries(bulk)) {
+          if (parts === smallParts) {
+            groups.set(name, mergeGeometries(arr))
+            continue
+          }
+          const o = mesh(
+            parent(name),
+            mergeGeometries(arr),
+            new T.MeshStandardMaterial({
+              roughness: name === 'Body' ? 0.398 : 0.68,
+              metalness: 0.29,
+              vertexColors: true,
+            }),
+          )
+          o.castShadow = o.receiveShadow = true
+          levels.push([o, groups.get(name), o.geometry])
+        }
+      }
+    }
+    if (!paintCode)
+      for (let s of [-1, 1]) {
+        const g = new T.PlaneGeometry(0.173, 0.048)
+        let uv = g.attributes.uv
+        for (let i = 0; i < 4; i++)
+          uv.setX(i, (s > 0 ? 0.485 : 1) - uv.getX(i) * 0.485)
+        const panel = mesh(
+          car,
+          g,
+          new T.MeshBasicMaterial({ color: 0xdce9f7 }),
+          V(s * 0.595, 0.71, -0.391),
+        )
+        panel.rotation.y = -s * 0.14
+        panel.visible = false
+        mirrors.push(panel)
+      }
+    let blob = mesh(
+      root,
+      new T.PlaneGeometry(3.4, 6.95),
+      patches[0],
+      V(0, 0.012, 0),
+    )
+    blob.rotation.x = -PI / 2
+    // Keep the packaged wing components separate from the displayed LOD
+    // and any temporary damage geometry. A detached piece belongs to this car.
+    const panelGeometry = new Map()
+    for (const group of Object.values(parts))
+      for (const mesh of group.children)
+        panelGeometry.set(mesh, [mesh.geometry, mesh.material])
+    function panelSource(name) {
+      const panel = new T.Group()
+      for (const child of parts[name].children) {
+        const [geo, finish] = panelGeometry.get(child)
+        const o = child.clone(false)
+        o.geometry = geo
+        o.material = finish
+        panel.add(o)
+      }
+      return panel
+    }
+    const damage = damageVisuals(car, links, levels, nodes, parts)
+    const rigid = levels.filter(
+      ([o]) =>
+        o.parent !== car &&
+        !Object.values(links).includes(o.parent) &&
+        !Object.values(parts).includes(o.parent),
+    )
+    let spin = 0,
+      frontSpin = 0
+    const helmet = racingHelmet(car, fixed < 0)
+    function inSeat(active) {
+      helmet.visible = !active
+      if (pillar) pillar.material = active ? eyeMaterial : matt.Aero
+    }
+    function move(speed, angle, dt, distance = 0, driver, elapsed) {
+      // Grid identity travels with the recorded frame, including a
+      // championship start or replay entered without the paint selector.
+      if (
+        fixed < 0 &&
+        driver &&
+        Number.isInteger(driver.team) &&
+        driver.team !== current
+      )
+        livery(colors[driver.team], driver.num)
+      helmet.pose(
+        fixed < 0 ? current : fixed,
+        fixed < 0 ? numbers[current][0] : number,
+        driver,
+        dt,
+        distance,
+      )
+      blob.material = patches[driver?.broken || 0]
+      if (control) control.update(driver, dt, angle)
+      for (const [o, low, high] of rigid)
+        o.geometry = distance > 26 ? low : high
+      damage.damage(driver, distance > 26, elapsed)
+      for (let [i, name] of panels.entries()) {
+        const section = parts[name]
+        section.position.set(0, 0, 0)
+        section.visible = !(driver?.broken & (1 << i))
+        damage.panel(section, i, driver)
+      }
+      const set = shopTires
+        ? shopTires
+        : fixed < 0
+          ? compoundSet(current, driver?.compound)
+          : driver?.stops || driver?.service
+            ? compoundSet(fixed, driver.compound)
+            : tyres[fixed]
+      for (let disk of sidewalls)
+        disk.material = set[Math.abs(speed) > 9 ? 1 : 0]
+      spin =
+        (spin - (speed / 0.363) * dt * (1 + (driver?.slipRatio || 0) * 0.31)) %
+        TAU
+      frontSpin =
+        (frontSpin - (speed / 0.363) * dt * (1 - (driver?.lock || 0))) % TAU
+      if (driver?.service && driver?.pit === 2) spin = frontSpin = 0
+      for (let [k, w] of Object.entries(wheels)) {
+        const front = k.startsWith('Front')
+        damage.wheel(k, w, driver, front ? angle : 0, front ? frontSpin : spin)
+      }
+    }
+    return {
+      root,
+      car,
+      move,
+      wheels,
+      mirrors,
+      parts,
+      helmet,
+      inSeat,
+      panelSource,
+      get team() {
+        return fixed < 0 ? current : fixed
+      },
+    }
+  }
+  return {
+    create,
+    livery,
+    badges: art.badges,
+    tyre: (team, compound) => compoundSet(team, compound)[0],
+  }
+}

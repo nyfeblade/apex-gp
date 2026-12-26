@@ -1,0 +1,311 @@
+// Distances are measured parallel to the main straight. The pit lane has a
+// timing line, shared fast lane and six staggered boxes. No race time is skipped.
+import { replaceWing } from './damage.js'
+import { stintPlan } from './strategy.js'
+import { length, clamp, lerp, mod } from './math.js'
+export const pitCall = 242,
+  lastCall = 197,
+  laneCommit = 8.72
+export const pitX = 16.93
+export const bay = (team) => -61 + 24 * team
+export const serviceTime = 2.46
+export function ease(x, a, b) {
+  const t = clamp((x - a) / (b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+export const namesOfTyres = ['Soft', 'Medium', 'Hard']
+export function pitLane(state, options, event) {
+  const { player, cars } = state
+  const m = options.chapter
+  if (m?.index === 1 && cars[5]) cars[5].compound = m.pick === 0 ? 0 : 1
+  for (const c of cars)
+    Object.assign(c, {
+      pit: 0,
+      penalty: 0,
+      requested: 0,
+      nextTyre: c.compound === 1 ? 0 : 1,
+      stops: 0,
+      pitTime: 0,
+      pitPos: -500,
+      pitWing: 0,
+      pitWait: 0,
+      service: 0,
+      oldTyre: c.compound,
+    })
+  // Split each pair of team-mates across different windows, including
+  // optional-stop races. A caution can bring an earlier box call.
+  const seed = options.seed ?? 1
+  const plan = new Map()
+  const seen = new Set()
+  for (const c of cars) {
+    const later = Number(seen.has(c.team)) ^ ((seed + c.team) & 1)
+    seen.add(c.team)
+    if (state.longRace && c !== player) {
+      const tactics = stintPlan(state.laps, seed, c.team, later)
+      c.compound = c.oldTyre = tactics.start
+      c.nextTyre = tactics.windows[0].next
+      plan.set(c, tactics)
+      continue
+    }
+    if (m?.stop && c.id === 5) {
+      plan.set(c, m.pick === 0 ? 0 : state.laps - 2)
+      continue
+    }
+    const long = state.laps >= 5
+    plan.set(
+      c,
+      long
+        ? 1 + later + ((seed + c.team) % 5 === 0 ? (later ? 1 : -1) : 0)
+        : later,
+    )
+  }
+  function enter(c, line) {
+    Object.assign(c, {
+      pit: 1,
+      line,
+      startX: c.x,
+      oldTyre: c.compound,
+      pitTime: 0,
+      pitWing: +(c.front > 0.12 || !!(c.broken & 3)),
+      requested: 0,
+      pitWait: 0,
+      service: 0,
+      pitStart: c.s - line,
+      spin: 0,
+      rotation: 0,
+      boosting: 0,
+      reverse: false,
+      shift: 0,
+      bodyRate: 0,
+      yawRate: 0,
+      slip: 0,
+      drift: 0,
+      rack: 0,
+      kerb: 0,
+      kerbL: 0,
+      kerbR: 0,
+      lock: 0,
+      firing: false,
+      managed: 0,
+      assistBrake: 0,
+      slipLoad: 0,
+      slipRatio: 0,
+      lateral: 0,
+      limiter: 0,
+    })
+    c.pitPos = c.s - line - bay(c.team)
+    if (c === player) {
+      state.firstBoxLap ??= c.laps + 1
+      event('pitEntry')
+    }
+  }
+  if (options.practice) {
+    state.countdown = 0
+    player.s = -pitCall
+    player.x = 2.85
+    player.v = 52
+    player.wear = 0.65
+    enter(player, 0)
+  }
+  state.box = (command) => {
+    const c = player
+    if (!command || c.retired || state.finished || c.pit) return
+    if (state.laps === 1) {
+      event('noStop', 'Use Free Drive or a multi-lap race')
+      return
+    }
+    if (command === 2) c.nextTyre = (c.nextTyre + 1) % 3
+    else if (command === 1) {
+      if (
+        !c.requested &&
+        (c.laps >= state.laps - 1 ||
+          (c.laps === state.laps - 2 && c.s > (c.laps + 1) * length - lastCall))
+      ) {
+        event('noStop')
+        return
+      }
+      c.requested = 1 - c.requested
+    }
+  }
+  return function pit(c, dt) {
+    if (c.retired) return false
+    if (!c.pit) {
+      if (c.spin || c.reverse || c.laps >= state.laps - 1) return false
+      const line = (c.laps + 1) * length
+      const left = line - c.s
+      if (c !== player && left < 440 && !c.requested) {
+        if (state.longRace) plan.get(c).choose(c, state)
+        else if (
+          c.flat > 0.14 ||
+          c.front > 0.31 ||
+          c.wear > 0.6 ||
+          (!c.stops &&
+            (c.laps >= plan.get(c) ||
+              (state.sc && (options.strategy || plan.get(c) <= c.laps + 1))))
+        ) {
+          const remaining = state.laps - c.laps - 1
+          c.nextTyre = remaining >= 3 ? 2 : c.compound === 0 ? 1 : 0
+          c.requested = 1
+        }
+      }
+      // A driver can enter unannounced by crossing the painted splitter
+      // on the right. The lane controller then owns braking and service.
+      const driveIn =
+        c === player &&
+        left <= 228 &&
+        left >= 157 &&
+        c.x >= laneCommit &&
+        c.dx >= -0.5
+      if (!driveIn && (!c.requested || left > pitCall || left < lastCall))
+        return false
+      enter(c, line)
+    }
+    if (state.longRace) c.fuel = Math.max(0, c.fuel - 0.002 * dt)
+    const loc = c.s - c.line
+    const box = bay(c.team),
+      d = loc - box
+    const others = cars.filter(
+      (a) => a !== c && a.pit && !a.retired && !a.finish,
+    )
+    const stopped = c.pit === 2
+    const old = c.v
+    if (stopped) {
+      c.pitTime += dt
+      c.v = 0
+      if (c.pitTime >= 1.97 && !c.service) {
+        c.service = 1
+        c.compound = c.nextTyre
+        c.wear =
+          c.punctures =
+          c.flat =
+          c.pull =
+          c.lossFL =
+          c.lossFR =
+          c.lossRL =
+          c.lossRR =
+            0
+        c.temperature = 78
+        c.drag = c.floor * 0.032 + 0.047 * Math.abs(c.alignment)
+      }
+      if (c.pitWing && c.pitTime >= 4.72) {
+        c.broken &= ~3
+        replaceWing(c)
+        c.front = 0
+      }
+      if (c.pitTime >= (c.pitWing ? 5.38 : serviceTime)) {
+        // A car already on the limiter gains up to v²/(2a) before
+        // the departing car matches it. Cars launching from different
+        // garages at the same time can safely accelerate in parallel.
+        const traffic = others.some(
+          (a) =>
+            a.pit !== 2 &&
+            (a.pit === 3 || a.x < 15.56) &&
+            a.s - a.line >
+              box - (a.pit === 3 ? 8.6 + (a.v * a.v) / 21.6 : 32) &&
+            a.s - a.line < box + 8 &&
+            (a.pit === 3 || a.v > 1),
+        )
+        c.pitWait = +traffic
+        if (!traffic) {
+          c.pit = 3
+          c.stops++
+          c.nextTyre = c.compound === 1 ? 0 : 1
+          if (c === player) event('release', c.pitTime)
+        }
+      }
+    } else {
+      let remaining = c.pit === 1 ? -d : Infinity
+      for (const a of others) {
+        const gap = a.s - a.line - loc
+        if (gap <= 0) continue
+        // Reserve a slot before converging on the single-file speed trap.
+        if (loc < -145 && gap < 13) {
+          remaining = Math.min(
+            remaining,
+            Math.max(0, gap - 8.6) + (a.v * a.v) / 61,
+          )
+        }
+        if (c.team === a.team)
+          remaining = Math.min(
+            remaining,
+            Math.max(0, gap - 6.28) + (a.pit === 3 ? (a.v * a.v) / 31 : 0),
+          )
+        else if (
+          (a.x < 15.56 || a.pit === 3) &&
+          a.pit !== 2 &&
+          (c.x < 15.56 || c.pit === 3)
+        )
+          remaining = Math.min(
+            remaining,
+            Math.max(0, gap - 7.5) + (a.v * a.v) / 31,
+          )
+      }
+      const merging =
+        loc > 125 &&
+        loc < 171 &&
+        cars.some(
+          (a) =>
+            a !== c &&
+            !a.pit &&
+            !a.retired &&
+            !a.finish &&
+            a.x > 4.2 &&
+            mod(a.s - c.s + 48, length) < 61,
+        )
+      if (merging) remaining = Math.min(remaining, Math.max(0, 159 - loc))
+      const speed =
+        loc < -143
+          ? Math.sqrt((80 / 3.6) ** 2 + Math.max(0, -143 - loc) * 40)
+          : loc < 148
+            ? 80 / 3.6
+            : 36
+      const aim = Math.min(speed, Math.sqrt(Math.max(0, remaining * 29)))
+      c.v = clamp(
+        old + clamp(aim - old, -dt * 31, dt * 10.8),
+        0,
+        Math.min(remaining / dt, 100),
+      )
+      c.s += c.v * dt
+      if (c.pit === 1 && box - (c.s - c.line) < 0.002) {
+        c.s = c.line + box
+        c.pit = 2
+        c.v = 0
+        if (c === player) event('onJacks')
+      }
+    }
+    const q = c.s - c.line
+    c.pitPos = q - box
+    const xAt = (t) =>
+      lerp(c.startX, 13.39, ease(t, c.pitStart, -132)) +
+      (pitX - 13.39) *
+        (ease(t, box - 16.5, box - 2.5) - ease(t, box + 2.5, box + 16.5)) -
+      9.96 * ease(t, 148, 211)
+    c.x = xAt(q)
+    c.dx = (c.v * (xAt(q + 0.2) - xAt(q - 0.2))) / 0.4
+    c.angle = Math.atan2(c.dx, Math.max(1, c.v))
+    c.frontAngle = -clamp(
+      3.53 * (xAt(q + 1) + xAt(q - 1) - 2 * c.x),
+      -0.24,
+      0.24,
+    )
+    c.a = clamp((c.v - old) / dt, -31, 11)
+    c.braking = c.a < -0.5 || c.pit === 2
+    c.pressure = c.braking ? 0.65 : 0
+    c.throttle = c.braking ? 0 : c.a > 0.5 ? 0.83 : 0.27
+    c.gear = c.v > 29 ? 2 : 1
+    c.rpm =
+      c.pit === 2
+        ? 4100 + Math.sin(c.pitTime * 11) * 240
+        : Math.max(4500, c.v * (c.gear === 1 ? 420 : 315))
+    c.suggested = c.gear
+    if (q >= 211) {
+      c.pit = 0
+      c.stint = 0
+      c.a = c.angle = c.frontAngle = c.dx = 0
+      c.lane = c.x
+      if (c === player) event('pitExit')
+    }
+    if (options.practice && c.pitPos > 26) state.finished = true
+    return true
+  }
+}

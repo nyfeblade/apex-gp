@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover,user-scalable=no"><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23121724'/%3E%3Cpath d='M6 47 32 15h10L19 47zm19 0 21-29 13 29z' fill='%23ff2044'/%3E%3C/svg%3E"><title>Apex GP — Riviera Grand Prix</title>
+<style>/*font*//*style*/</style></head><body>
+<canvas id="screen"></canvas>
+<div id="home" hidden>
+ <div class="brand"><svg viewBox="0 0 96 40"><path fill="currentColor" d="M0 39 37 1h15L15 39zm22 0L59 1h12L49 25h22l-7-8 10-11 22 33z"/></svg>APEX<span>GP</span></div>
+ <span id="padInfo" hidden></span>
+ <div class="viewer">
+  <button id="leave" class="ghost"><i data-icon="x"></i>Back to menu</button>
+  <span>Drag to rotate</span>
+ </div>
+ <main>
+  <div class="brow"><i class="tricolor"></i> Circuit d’Azur <span id="variant"></span> <b></b> France</div>
+  <h1>Riviera<br><span>Grand Prix</span></h1>
+  <div class="specs"><span><i data-icon="flag"></i><em id="lapCount">3 laps</em></span><span><i data-icon="car"></i><em id="drivers">12 drivers</em></span><span><i data-icon="track"></i><em id="trackSize">5.42 km</em></span></div>
+  <div class="actions" role="group" aria-label="Session"><button id="start" class="primary"><span><em id="startLabel">Start race</em> <i data-icon="arrows"></i></span></button>
+  <button id="setup" title="Race setup" aria-label="Race setup" class="ghost"><i data-icon="tune"></i>Race setup</button></div>
+  <div id="quickRace" role="group" aria-label="Quick race">
+   <span><i data-icon="flag"></i>Quick race</span>
+   <button id="race3">3 laps</button><button id="race5">5 laps</button>
+  </div>
+  <div id="quickModes" role="group" aria-label="Other driving modes"><button id="champ" class="ghost"><i data-icon="cup"></i>Championship</button>
+  <button id="free" class="ghost"><i data-icon="track"></i>Free drive</button></div>
+  <button id="campaign" aria-label="Story campaign · The Second Seat"><span><small>Story campaign</small>The Second Seat</span><i data-icon="arrows"></i></button>
+ </main>
+ <div class="foot">
+  <div class="garageActions" role="group" aria-label="Garage">
+   <button id="guide" class="ghost" aria-label="Controls"><i data-icon="keys"></i><span>Controls</span></button>
+   <button id="practice" title="Pit stop practice (B)" class="ghost"><i data-icon="flag"></i><span>Pit practice</span></button>
+   <button id="inspect" title="Inspect car (V)" class="ghost" aria-label="Inspect car"><i data-icon="cam"></i><span>Inspect car</span></button>
+  </div>
+  <div class="lens"><label for="zoom">Zoom</label><input id="zoom" type="range" min="1" max="3" value="1" step=".025"></div>
+  <div class="paintbox"><div id="palette" role="group" aria-label="Select team"></div><div class="paintname"><span><!--edition--></span><strong id="paintLabel"></strong></div></div>
+ </div>
+</div>
+<div class="tools" role="group" aria-label="Game options" hidden>
+ <button id="camWheel" title="Camera wheel (K)" aria-label="Camera wheel"><i data-icon="wheel"></i><span>Camera wheel</span></button>
+ <button data-icon="sound" class="sound" title="Toggle sound (M)" aria-label="Toggle sound"></button>
+ <button data-icon="gear" id="settings" title="Settings" aria-label="Settings"></button>
+ <button data-icon="expand" class="full" title="Fullscreen (F)" aria-label="Toggle fullscreen"></button>
+</div>
+<div id="radio" hidden role="status"></div><div id="hud" hidden>
+ <button id="wheelStatus" title="Switch camera off (K)" hidden><i data-icon="wheel"></i><span></span></button>
+ <div id="turn" hidden><strong></strong><div><small></small><b></b></div></div>
+ <div id="mirror" hidden></div>
+ <div id="trial" hidden><small>Time trial</small><b></b><em></em></div>
+ <div id="split" hidden></div>
+ <div id="slip" hidden>Drift</div>
+ <div class="standings">
+  <div class="position"><div><small>Position</small><b id="rank">08</b><span> / 12</span></div><div><small>Lap</small><b id="lap">1</b><span id="total"> / 3</span></div></div>
+  <div id="board"></div><div id="mission" hidden></div><div id="inLane" hidden></div>
+ </div>
+ <div class="timing"><div><small>Lap time</small><b id="time">0:00.000</b></div><div><small>Best</small><b id="best">–:––.–––</b></div></div>
+ <div class="raceTools" role="group" aria-label="Race controls"><button id="view" title="Change camera (C)" aria-label="Change camera" data-icon="cam"></button><button title="Pause (Esc)" aria-label="Pause" data-icon="pause" id="pause"></button></div>
+ <canvas id="map" width="480" height="480"></canvas>
+ <div id="speedo">
+  <div class="readTire"><b id="rubber"></b><span id="temp"></span><span id="life"></span><span id="lateral"></span></div>
+  <div class="rev"></div>
+  <div class="readout"><div id="gear">1</div><div id="speed">000</div><small><b id="boxMode">AUTO</b>km/h</small></div>
+  <div class="pedals"><b></b><span></span></div>
+  <div class="powerRead"><b id="rpm"></b><span id="powerMode"></span></div>
+  <div class="ers"><i data-icon="bolt"></i><div><em></em></div><span id="energy">100%</span></div>
+ </div>
+ <button id="audioFocus" hidden>Click for sound</button>
+ <div id="raceNews" hidden></div>
+ <div id="pitAsk" role="group" aria-label="Pit strategy" hidden><button id="callPit">Box</button><button id="chooseTyre"></button></div>
+ <div id="pitLive" hidden><div><i></i><b id="job"></b><span id="stopWatch"></span></div>
+ <aside><small id="laneInfo"></small><span id="steps"></span></aside></div>
+ <div id="damage" hidden></div><div id="yellow" hidden>Yellow flag · Incident ahead</div>
+ <div id="paddles" hidden><button id="shiftDown" aria-label="Downshift">−</button><button id="shiftUp" aria-label="Upshift">+</button></div>
+ <div id="message"></div>
+ <div id="startPanel"><div class="lights"><i></i><i></i><i></i><i></i><i></i></div><div id="hint"></div><span id="padHelp"></span></div>
+ <div id="touch"><div><button data-code="ArrowLeft" aria-label="Steer left">‹</button><button data-code="ArrowRight" aria-label="Steer right">›</button><button data-code="ShiftLeft" id="slide">DRIFT</button></div><div><button data-code="Space" aria-label="Deploy energy" data-icon="bolt"></button><button data-code="ArrowDown">BRAKE</button><button data-code="ArrowUp">GAS</button></div></div>
+</div>
+<section id="movie" hidden>
+ <div id="movieFade"></div>
+ <div id="movieTop"><b>APEX<i>GP</i></b><small id="movieLabel"></small></div>
+ <div id="movieCaption"><small id="movieKicker"></small><strong id="movieHero"></strong><span id="movieDetail"></span></div>
+ <div id="movieLower"><small id="movieSong"></small><button id="skipFilm">Skip <i data-icon="arrows"></i></button></div>
+ <div id="movieBar"></div>
+</section>
+<div id="replay" hidden><div><b>APEX <em>GP</em></b><span>REPLAY</span></div><nav id="chapters" hidden aria-label="Race highlights">
+<button id="prevChapter" aria-label="Previous highlight">‹</button><aside><small id="chapterIndex"></small><strong id="chapterName"></strong></aside><button id="nextChapter" aria-label="Next highlight">›</button></nav>
+<button id="exitReplay">Exit replay  ×</button><section aria-label="Replay controls">
+<button id="replayCamera" title="Change replay camera (C)">Director</button>
+<button id="replayRate" title="Playback speed">0.8×</button>
+<button id="jump" hidden>View crash</button>
+<button id="freeze" title="Pause or play replay (P)">Pause</button>
+</section><input type="range" min="0" max="1000" step="1" value="0" id="seek" aria-label="Replay timeline"></div>
+<section id="story" role="dialog" aria-label="The Second Seat" aria-modal="true" hidden></section>
+<div id="overlay" hidden><article aria-modal="true" role="dialog" aria-labelledby="heading"><header><h2 id="heading"></h2><button id="close" data-icon="x" aria-label="Close"></button></header><div id="contents"></div></article></div>
+<div id="loading"><div><div class="brand"><svg viewBox="0 0 96 40"><path fill="currentColor" d="M0 39 37 1h15L15 39zm22 0L59 1h12L49 25h22l-7-8 10-11 22 33z"/></svg>APEX<span>GP</span></div><div class="progress"></div><small>Preparing the circuit</small></div></div>
+<script>/*script*/</script></body></html>

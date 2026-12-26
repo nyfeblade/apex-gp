@@ -1,0 +1,75 @@
+// One 720-degree cycle contains six ignition pulses. The exhaust, intake
+// and wall reflections share a running clock. It never restarts on a shift.
+// Generated at 10,800 rpm, then resampled in the audio thread by the browser.
+export function combustion(ctx) {
+  const hz = 44100,
+    period = 490,
+    cycles = 727,
+    N = period * cycles
+  const buffer = ctx.createBuffer(2, N, hz)
+  const banks = [buffer.getChannelData(0), buffer.getChannelData(1)]
+  const firing = [1, 0.8, 0.95, 0.685, 1.13, 0.825]
+  // The same ignition event reaches both ears with slightly different delays.
+  for (let cycle = 0; cycle < cycles; cycle++) {
+    for (let n = 0; n < 6; n++) {
+      const bank = n & 1
+      const amplitude = firing[n] * (0.79 + 0.4 * Math.random())
+      const when =
+        cycle * period +
+        Math.floor(
+          ((n + (bank ? 0.049 : -0.032)) * period) / 6 + Math.random() * 4,
+        )
+      for (let j = 0; j < 238; j++) {
+        const pulse = Math.exp(-j / 13) - 0.214 * Math.exp(-j / 64)
+        const gas = (Math.random() - 0.5) * 0.76 * Math.exp(-j / 26)
+        const tail = 0.14 * Math.sin(j * 0.208) * Math.exp(-j / 59)
+        const sound = amplitude * (pulse + gas + tail)
+        for (let k = 0; k < 2; k++) {
+          let a = banks[k]
+          let i = when + j + N + (k === bank ? 0 : 3)
+          a[i % N] += sound * (k === bank ? 1 : 0.65)
+          a[(i + 42 + k * 5) % N] -= sound * 0.29
+          a[(i + 116 - k * 7) % N] += sound * 0.31
+          a[(i + 268 + k * 31) % N] += sound * 0.21
+        }
+      }
+    }
+  }
+  for (let k = 0; k < 2; k++) {
+    const a = buffer.getChannelData(k)
+    for (let i = 0; i < a.length; i++) a[i] = Math.tanh(a[i] * 1.37) * 0.62
+  }
+  return buffer
+}
+// Match energy across the recorded layers, remove codec padding at the seam,
+// and overlap a tail with a head before it reaches the real-time graph.
+export function steady(ctx, source) {
+  const hz = source.sampleRate,
+    pad = Math.floor(hz * 0.047),
+    fade = Math.floor(hz * 0.25)
+  const n = source.length - pad * 2 - fade
+  if (n < fade * 2) return source
+  const output = ctx.createBuffer(source.numberOfChannels, n, hz)
+  for (let k = 0; k < source.numberOfChannels; k++) {
+    const a = source.getChannelData(k),
+      b = output.getChannelData(k)
+    const sum = new Float64Array(a.length + 1)
+    for (let i = 0; i < a.length; i++) sum[i + 1] = sum[i] + a[i] * a[i]
+    const block = Math.round(0.087 * hz)
+    const frame = (i) => {
+      const l = Math.max(pad, i - block),
+        r = Math.min(source.length - pad, i + block)
+      const rms = Math.sqrt((sum[r] - sum[l]) / Math.max(1, r - l))
+      return a[i] * Math.min(2.45, 0.098 / Math.max(0.008, rms))
+    }
+    for (let i = 0; i < n; i++) {
+      const index = pad + i
+      const theta = (i * Math.PI) / (2 * fade)
+      b[i] =
+        i >= fade
+          ? frame(index)
+          : frame(index) * Math.sin(theta) + frame(index + n) * Math.cos(theta)
+    }
+  }
+  return output
+}

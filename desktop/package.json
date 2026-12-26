@@ -1,0 +1,17 @@
+{
+  "name": "apex-gp-desktop-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local packaging tools for Apex GP Original Teams",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "stage": "node tools.mjs stage",
+    "start": "node tools.mjs check && electron app",
+    "portable": "node tools.mjs portable",
+    "test": "node --check app/main.cjs && node --test test.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}

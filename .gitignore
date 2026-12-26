@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+/Apex GP*.html
+/_site/
+/desktop/app/game.html
+/desktop/dist/
+__pycache__/
+*.pyc

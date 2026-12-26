@@ -1,0 +1,387 @@
+/* The calendar and classification share the game's controller rows. */
+#overlay[data-page='championship'] article,
+#overlay article:has(.tourBanner) {
+  width: min(94vw, 44em);
+  padding: 1.65em 2em;
+  font-variant-numeric: tabular-nums;
+  scrollbar-color: #525969 transparent;
+  scrollbar-width: thin;
+}
+#overlay article:has(.tourBanner) header {
+  margin-bottom: 1.06em;
+}
+.tourBanner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 9em;
+  background: linear-gradient(115deg, #252b39, #131927);
+  border-radius: 0.35em;
+  border-left: 0.31em solid var(--teamInk);
+}
+.tourBanner:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.42;
+  background: linear-gradient(117deg, var(--teamInk), transparent 67%);
+  z-index: -1;
+}
+.tourBanner:after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 58%;
+  opacity: 0.46;
+  background: repeating-linear-gradient(
+    120deg,
+    transparent 0 12px,
+    #ffffff15 12px 13px
+  );
+  mask-image: linear-gradient(90deg, transparent, #000);
+  z-index: -1;
+}
+.tourCaption {
+  padding: 1.12em 0 1.12em 1.3em;
+  min-width: 0;
+}
+.tourBanner small,
+.tourStats small,
+.tourRail b,
+.tourBoard th,
+.tourStatus,
+.tourMap span {
+  font:
+    680 0.76em/1.2 inter,
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.115em;
+  color: #ccd4e1;
+}
+.tourBanner strong {
+  display: block;
+  font:
+    3.08em/0.98 cond,
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.012em;
+  margin: 0.1em 0 0.12em;
+}
+.tourTeam {
+  font:
+    1.18em/1.2 tall,
+    sans-serif;
+  letter-spacing: 0.026em;
+  color: #f2f5fa;
+}
+.tourMap {
+  display: flex;
+  width: 43%;
+  padding: 0.78em 1.45em 0.78em 0.6em;
+  gap: 0.65em;
+  align-items: center;
+}
+.tourMap svg {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  max-height: 7.25em;
+  filter: drop-shadow(0 3px 6px #080a14);
+}
+.tourMap .trackBed {
+  stroke: #03050a;
+  stroke-width: 11;
+}
+.tourMap .trackLine {
+  stroke: #f0f6ff;
+  stroke-width: 5;
+}
+.tourMap circle {
+  fill: #ff243b;
+  stroke-width: 2;
+  stroke: #fff;
+}
+.tourMap span {
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  line-height: 1;
+  color: #acb8cc;
+}
+.tourScore {
+  display: grid;
+  place-items: center;
+  padding-right: 2em;
+}
+.tourScore strong {
+  color: #ffdc7d;
+}
+.tourRail {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.32em;
+  list-style: none;
+  margin: 0.85em 0 1em;
+  padding: 0;
+}
+.tourRail li {
+  border-top: 3px solid #333846;
+  padding-top: 0.6em;
+  color: #a1a9bb;
+}
+.tourRail b,
+.tourRail span {
+  display: block;
+}
+.tourRail span {
+  font:
+    1.1em/1.2 tall,
+    sans-serif;
+  letter-spacing: 0.01em;
+  margin-top: 0.16em;
+  white-space: nowrap;
+}
+.tourRail em {
+  font-size: 0.77em;
+  display: block;
+  margin-top: 0.24em;
+  font-weight: 550;
+  color: #aebad0;
+}
+.tourRail .weather1 {
+  color: #ffbd80;
+}
+.tourRail .weather2 {
+  color: #7bc7ff;
+}
+.tourRail .live {
+  border-color: #fc283f;
+  color: #fff;
+}
+.tourRail .live b {
+  color: #ff6779;
+}
+.tourRail .past {
+  border-color: #47cdb3;
+  color: #cfdae6;
+}
+.tourRail .past b {
+  color: #86f4d9;
+}
+.tourSegment {
+  padding: 0.82em 0;
+}
+.tourSegment .seg button {
+  min-width: 4.5em;
+}
+.tourSegment.tourTabs {
+  padding: 0;
+  border: none;
+  margin: 1.1em 0 0.5em;
+}
+.tourTabs .seg {
+  width: 100%;
+  gap: 0.35em;
+}
+.tourTabs .seg button {
+  flex: 1;
+}
+.tourStats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 0.78em 0;
+  border-block: 1px solid #ffffff1c;
+}
+.tourStats div + div {
+  border-left: 1px solid #ffffff21;
+  padding-left: 1.36em;
+}
+.tourStats small {
+  display: block;
+  color: #a9b4ca;
+  font-size: 0.71em;
+}
+.tourStats b {
+  font:
+    2.16em/1 cond,
+    sans-serif;
+  margin-right: 0.22em;
+}
+.tourStats span {
+  font-size: 0.88em;
+  font-weight: 600;
+  color: #cad3e1;
+}
+.tourStatus {
+  margin: 1.2em 0 0;
+  color: #b5c3db;
+}
+article .tourAction {
+  margin-top: 0.7em;
+}
+.tourBoard {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+}
+.tourBoard th,
+.tourBoard td {
+  padding: 0.59em 0.56em;
+}
+.tourBoard th {
+  font-size: 0.71em;
+  font-weight: 650;
+  color: #aab7ca;
+}
+.tourBoard td {
+  font-weight: 570;
+  font-size: 0.91em;
+}
+.tourBoard :is(th, td):nth-child(2),
+.tourBoard :is(th, td):first-child {
+  text-align: left;
+}
+.tourBoard td:first-child {
+  font-family: tall, sans-serif;
+  font-size: 1.06em;
+  padding-block: 0.38em;
+  width: 10%;
+  color: #c0ccdd;
+}
+.tourBoard td:nth-child(2):before {
+  content: '';
+  display: inline-block;
+  vertical-align: -0.09em;
+  margin-right: 0.64em;
+  width: 0.3em;
+  height: 1.05em;
+  background: var(--teamInk);
+  box-shadow: 0 0 0 1px #ffffff17;
+}
+.tourBoard.tourRounds td:nth-child(2):before {
+  display: none;
+}
+.tourBoard td:last-child {
+  font-weight: 780;
+}
+.tourBoard tr {
+  border-bottom: 1px solid #ffffff12;
+}
+.tourBoard tbody tr.currentEntry {
+  background: #33ddc219;
+  color: #8df7df;
+}
+.tourBoard .currentEntry td:first-child {
+  color: inherit;
+}
+article .tourNote {
+  margin: 0.88em 0 0;
+  color: #b6bfce;
+  line-height: 1.52;
+  font-size: 0.88em;
+}
+article .tourNote + .tourNote {
+  font-size: 0.8em;
+  color: #94e8cf;
+}
+article .tourNote.tourWarning {
+  color: #fcd089;
+}
+article .tourSecondary {
+  padding: 0.77em 0;
+  font-size: 0.95em;
+}
+article .tourDelete,
+.tourReset:hover {
+  color: #ff7083;
+}
+article .tourReset {
+  border-top: 1px solid #ffffff1c;
+  font-size: 0.82em;
+  color: #acb6c7;
+}
+@media (max-width: 520px), (max-height: 550px) {
+  #overlay article:has(.tourBanner) {
+    padding: 1.1em 1.25em;
+  }
+  .tourBanner {
+    min-height: 7.5em;
+  }
+  .tourBanner strong {
+    font-size: 2.2em;
+  }
+  .tourCaption {
+    padding: 1.04em 0 1.04em 0.95em;
+  }
+  .tourBanner small {
+    font-size: 0.66em;
+  }
+  .tourMap {
+    padding: 0.65em;
+    width: 39%;
+    gap: 0.32em;
+  }
+  .tourMap span {
+    font-size: 0.64em;
+  }
+  .tourScore {
+    padding-right: 1em;
+  }
+  .tourTeam {
+    font-size: 1em;
+  }
+  .tourRail {
+    gap: 0.32em;
+  }
+  .tourRail b {
+    font-size: 0.65em;
+  }
+  .tourRail span {
+    font-size: 0.96em;
+    white-space: normal;
+  }
+  .tourSegment .seg button {
+    min-width: 3.3em;
+  }
+  .tourSegment {
+    padding: 0.69em 0;
+  }
+  .tourBoard th,
+  .tourBoard td {
+    padding: 0.55em 0.32em;
+  }
+  .tourBoard td {
+    font-size: 0.84em;
+  }
+  .tourStats div + div {
+    padding-left: 0.76em;
+  }
+  .tourStats b {
+    font-size: 1.8em;
+  }
+  .tourStats span {
+    font-size: 0.78em;
+  }
+}
+@media (max-width: 365px) {
+  .tourSegment .seg button {
+    padding-inline: 0.5em;
+  }
+  .tourBoard td {
+    font-size: 0.8em;
+  }
+  .tourStats span {
+    display: block;
+    font-size: 0.76em;
+  }
+  .tourRail span {
+    font-size: 0.88em;
+  }
+  .tourBanner strong {
+    font-size: 2em;
+  }
+}

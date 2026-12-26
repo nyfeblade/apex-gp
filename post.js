@@ -1,0 +1,175 @@
+import * as T from 'three'
+import { V, sun } from './base.js'
+export function finish(renderer, raceScene, raceCam) {
+  const depth = new T.DepthTexture(1, 1, T.UnsignedIntType)
+  const target = new T.WebGLRenderTarget(1, 1, {
+    type: T.HalfFloatType,
+    depthTexture: depth,
+    samples: 4,
+  })
+  const pass = new T.Scene(),
+    pCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2)
+  const u = {
+    nearPlane: { value: 0.055 },
+    src: { value: target.texture },
+    depth: { value: depth },
+    dims: { value: new T.Vector2() },
+    solar: { value: V() },
+    pan: { value: 0 },
+    mount: { value: 0 },
+    focus: { value: 8 },
+    lens: { value: 0 },
+    drama: { value: 0 },
+    speed: { value: 0 },
+    sunny: { value: 0 },
+    pixel: { value: 0 },
+    strong: { value: 1 },
+    taps: { value: 14 },
+  }
+  const shader = new T.ShaderMaterial({
+    uniforms: u,
+    depthWrite: false,
+    depthTest: false,
+    vertexShader:
+      'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: `
+ uniform sampler2D src,depth;
+ uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,speed,sunny,pixel,strong,taps;
+ varying vec2 screenUV;
+ float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
+ float z(vec2 uv){return nearPlane/(1.+nearPlane/2500.-texture2D(depth,uv).x);}
+ vec3 film(vec3 x){
+   vec3 y=max(x*.901-vec3(.0075),vec3(.0));
+   vec3 result=(y*(2.03*y+.26))/(y*(1.98*y+.94)+.212);
+   float bright=max(result.r,max(result.g,result.b));
+   return mix(result,vec3(bright),.07*smoothstep(.74,1.,bright));
+ }
+ void main(){
+ vec2 q=screenUV-.5;
+ // Small wide-angle lens distortion anchored to the T-camera housing.
+ vec2 v=.5+q*(1.+mount*(.14*dot(q,q)-.07));
+ float d=z(v),n=hash(gl_FragCoord.xy);
+ vec2 units=vec2(dims.y/dims.x,1.);
+ vec3 c=texture2D(src,v).rgb;
+ vec2 rnd=vec2(cos(n*6.283),sin(n*6.283));
+ mat2 golden=mat2(-.73737,-.67549,.67549,-.73737);
+ if(d<78.&&strong>.5){
+   // Paired taps cancel the slope of a plane and keep the asphalt flat.
+   float shade=0.;
+   vec2 dir=rnd;
+   for(int i=1;i<=6;i++){
+     dir=golden*dir;
+     float r=min(.045*float(i),.076*d);
+     vec2 delta=units*pixel*r*dir/d;
+     vec2 s=vec2(d-z(v+delta),d-z(v-delta))/r;
+     vec2 near=clamp(s-.14,0.,1.)*(1.-smoothstep(vec2(1.6),vec2(4.),abs(s)));
+     float cancel=1.-clamp(abs(s.x+s.y)/max(.01,abs(s.x)+abs(s.y)),.0,1.);
+     shade+=(near.x+near.y)*(1.-cancel);
+   }
+   c*=max(.52,1.-.081*shade);
+ }
+ vec3 glow=vec3(.0);vec2 dir=rnd;
+ float blur=lens*clamp((abs(1.-focus/d)-.24)*1.67,0.,1.);
+ if(drama>.5)blur=clamp((abs(1.-focus/d)-.128)*2.06,0.,1.);
+ float smear=speed*clamp((length(q)-.117)*2.12,.0,1.)*smoothstep(2.6,5.,d);
+ vec3 sum=c;float tot=1.;
+ // Keep the same aperture, exposure and shutter span when taps are
+ // reduced. Uniform changes avoid compiling a new shader at the cut.
+ float stepSize = 14./taps;
+ float background=smoothstep(2.42,4.7,abs(d-focus)+4.*smoothstep(.25,.46,length(q)));
+ for(int i=1;i<=28;i++){
+    if(float(i)>taps)break;
+    float tap=(float(i)-.5)*stepSize+.5;
+    dir=golden*dir;
+    vec2 off=dir*sqrt(tap)*mix(.00182,.00325,drama)*units;
+    vec3 s=texture2D(src,v+off).rgb;
+    glow+=max(min(s,vec3(5.))-vec3(1.07),vec3(0.));
+    if(blur>.03||abs(pan)>.0001){
+       vec2 uv=v+off*blur;
+       uv.x+=pan*background*(tap+n-7.5)/14.;
+       float w=1.-smoothstep(.22,.49,abs(z(uv)-d)/max(d,1.));
+       if(abs(pan)>.0001)w=mix(w,smoothstep(2.15,3.,abs(z(uv)-focus)),background);
+       sum+=min(texture2D(src,uv).rgb,vec3(8.))*w;tot+=w;
+    }else if(smear>.025){
+       vec2 uv=v-(v-vec2(.5,.44+.29*mount))*(tap+n-7.)*smear*.0024;
+       float w=smoothstep(2.6,4.5,z(uv));sum+=texture2D(src,uv).rgb*w;tot+=w;
+    }
+ }
+ c=sum/tot+glow*(.013*stepSize);
+ vec2 g=(solar.xy-v)/units;float l=length(g);
+ float lit=smoothstep(600.,1100.,z(clamp(solar.xy,vec2(.002),vec2(.998))));
+ c+=vec3(1.,.842,.641)*sunny*lit*(.031/(.045+pow(l,1.98))+.075*exp(-l*3.));
+ if(mount>.5){
+   // Sub-pixel colour fringe at the edge of the action lens.
+   vec2 edge=q*dot(q,q)*.0023;
+   c.r=mix(c.r,texture2D(src,v+edge).r,.27);
+   c.b=mix(c.b,texture2D(src,v-edge).b,.23);
+   c*=vec3(1.03,1.032,1.065);
+ }
+ c*=1.-(.51+.08*mount)*dot(q,q);
+ if(drama>.5){c*=vec3(1.04,1.01,.99)*(1.08-.30*dot(q,q));}
+ if(drama>.5){
+      float behind=smoothstep(.23,1.4,d-focus);
+      c*=mix(vec3(1.),vec3(.42,.49,.56),behind);
+      c*=mix(vec3(.91,.98,1.09),vec3(1.055,1.01,.975),smoothstep(.015,.38,max(c.r,max(c.g,c.b))));
+    }
+ c=film(c);
+ c=mix(vec3(dot(c,vec3(.23,.68,.09))),c,1.034);
+ c+=vec3(.0027,.0038,.0062);
+ gl_FragColor=vec4(c,1.);
+ #include <colorspace_fragment>
+ gl_FragColor.rgb+=(n-.5)*.012;
+ }`,
+  })
+  pass.add(new T.Mesh(new T.PlaneGeometry(2, 2), shader))
+  return function render(
+    focus,
+    velocity = 0,
+    quality = 2,
+    replay = false,
+    playing = false,
+    pan = 0,
+    mount = false,
+    scale = 1,
+    shot = null,
+  ) {
+    const scene = shot?.scene ?? raceScene,
+      cam = shot?.camera ?? raceCam
+    u.drama.value = shot ? 1 : 0
+    if (quality === 0 && playing && !replay) {
+      renderer.render(scene, cam)
+      return
+    }
+    renderer.getDrawingBufferSize(u.dims.value)
+    let { x: w, y: h } = u.dims.value
+    const samples = quality === 2 ? 4 : 0
+    if (samples !== target.samples) {
+      target.dispose()
+      target.samples = samples
+    }
+    target.setSize(w, h)
+    renderer.setRenderTarget(target)
+    renderer.render(scene, cam)
+    renderer.setRenderTarget(null)
+    const p = V().copy(cam.position).addScaledVector(sun, 1200).project(cam)
+    u.solar.value.copy(p).multiplyScalar(0.5).addScalar(0.5)
+    u.sunny.value = shot
+      ? 0
+      : T.MathUtils.smoothstep(
+          cam.getWorldDirection(V()).dot(sun),
+          0.71,
+          0.998,
+        ) * 0.68
+    u.nearPlane.value = cam.near
+    u.focus.value = focus || 8
+    u.lens.value = replay ? 0.64 : focus ? 0.84 : 0
+    u.speed.value = velocity
+    u.mount.value = mount ? 1 : 0
+    u.pan.value = pan
+    u.strong.value = quality === 2 ? 1 : 0
+    u.taps.value =
+      shot && quality > 0 ? 28 : scale < 0.8 ? 8 : scale < 0.95 ? 11 : 14
+    u.pixel.value = 0.5 / Math.tan(cam.fov * 0.008726646)
+    renderer.render(pass, pCam)
+  }
+}
