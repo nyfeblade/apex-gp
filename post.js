@@ -37,6 +37,12 @@ export function finish(renderer, raceScene, raceCam) {
  uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,speed,sunny,pixel,strong,taps;
  varying vec2 screenUV;
  float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
+ // A distant backdrop stays out of focus across object boundaries.
+ // Keep nearby actors and props out of the background blur, and tint
+ // each tap at its own depth to avoid a sharp silhouette after grading.
+ vec3 stageLight(float dist){
+   return mix(vec3(1.),vec3(.42,.49,.56),smoothstep(.23,1.4,dist-focus));
+ }
  float z(vec2 uv){return nearPlane/(1.+nearPlane/2500.-texture2D(depth,uv).x);}
  vec3 film(vec3 x){
    vec3 y=max(x*.901-vec3(.0075),vec3(.0));
@@ -72,6 +78,7 @@ export function finish(renderer, raceScene, raceCam) {
  float blur=lens*clamp((abs(1.-focus/d)-.24)*1.67,0.,1.);
  if(drama>.5)blur=clamp((abs(1.-focus/d)-.128)*2.06,0.,1.);
  float smear=speed*clamp((length(q)-.117)*2.12,.0,1.)*smoothstep(2.6,5.,d);
+ if(drama>.5)c*=stageLight(d);
  vec3 sum=c;float tot=1.;
  // Keep the same aperture, exposure and shutter span when taps are
  // reduced. Uniform changes avoid compiling a new shader at the cut.
@@ -87,9 +94,16 @@ export function finish(renderer, raceScene, raceCam) {
     if(blur>.03||abs(pan)>.0001){
        vec2 uv=v+off*blur;
        uv.x+=pan*background*(tap+n-7.5)/14.;
-       float w=1.-smoothstep(.22,.49,abs(z(uv)-d)/max(d,1.));
-       if(abs(pan)>.0001)w=mix(w,smoothstep(2.15,3.,abs(z(uv)-focus)),background);
-       sum+=min(texture2D(src,uv).rgb,vec3(8.))*w;tot+=w;
+       float sampleZ=z(uv);
+       float w=1.-smoothstep(.22,.49,abs(sampleZ-d)/max(d,1.));
+       vec3 sampleColor=min(texture2D(src,uv).rgb,vec3(8.));
+       if(drama>.5){
+          float farLayer=smoothstep(.14,.42,1.-focus/d);
+          w=mix(w,smoothstep(.09,.28,1.-focus/sampleZ),farLayer);
+          sampleColor*=stageLight(sampleZ);
+       }
+       if(abs(pan)>.0001)w=mix(w,smoothstep(2.15,3.,abs(sampleZ-focus)),background);
+       sum+=sampleColor*w;tot+=w;
     }else if(smear>.025){
        vec2 uv=v-(v-vec2(.5,.44+.29*mount))*(tap+n-7.)*smear*.0024;
        float w=smoothstep(2.6,4.5,z(uv));sum+=texture2D(src,uv).rgb*w;tot+=w;
@@ -109,8 +123,6 @@ export function finish(renderer, raceScene, raceCam) {
  c*=1.-(.51+.08*mount)*dot(q,q);
  if(drama>.5){c*=vec3(1.04,1.01,.99)*(1.08-.30*dot(q,q));}
  if(drama>.5){
-      float behind=smoothstep(.23,1.4,d-focus);
-      c*=mix(vec3(1.),vec3(.42,.49,.56),behind);
       c*=mix(vec3(.91,.98,1.09),vec3(1.055,1.01,.975),smoothstep(.015,.38,max(c.r,max(c.g,c.b))));
     }
  c=film(c);

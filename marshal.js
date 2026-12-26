@@ -140,6 +140,7 @@ function sign(root, text, p, w, h, yaw) {
 }
 function safetyCar(scene) {
   const car = new T.Group()
+  car.name = 'Safety car'
   scene.add(car)
   const { box, orb, rod, path, loft, finish } = batch(car)
   const body = new T.MeshPhysicalMaterial({
@@ -200,12 +201,23 @@ function safetyCar(scene) {
   loft(
     body,
     rings.map(([z, w, h, c]) => {
+      // Keep the bonnet over the liner as the fenders rise at the axles.
+      const dz = Math.min(...wheelZ.map((v) => Math.abs(z - v)))
+      const crown = 0.36 + Math.sqrt(Math.max(0, 0.39 ** 2 - dz * dz))
+      // Smooth maximum, preserving 20 mm clearance above the wheel lining.
+      const flare = 0.5 * (crown - c + Math.hypot(crown - c, 0.047))
       const half = [
         [w, h - 0.069],
         [w * 0.974, h - 0.02],
         [w * 0.903, h],
+        [w * 0.848, h + 0.002],
         [w * 0.816, h - 0.003],
-        [w * 0.707, c + 0.021],
+        [w * 0.79, 0.88 * h + 0.12 * c - 0.003],
+        [w * 0.738, 0.35 * h + 0.65 * (c + flare) + 0.012],
+        [w * 0.707, c + flare + 0.014],
+        [w * 0.662, c + flare + 0.004],
+        [w * 0.622, c + flare - 0.001],
+        [w * 0.592, c + flare * 0.46 - 0.003],
         [w * 0.56, c - 0.003],
         [w * 0.36, c + 0.01],
       ]
@@ -249,7 +261,15 @@ function safetyCar(scene) {
         32,
       )
       box(body, [s * 1.024, 0.352, z + 0.147], 0.013, 0.157, 0.057, 0.006)
-      rod(black, [s * 0.618, 0.346, z], [s * 0.964, 0.346, z], 0.379, 0.379, 32)
+      // Wrap the liner around the upper tyre only. A solid cylinder ran
+      // through the road and eclipsed the contact patch on each corner.
+      const edge = [[0, 0.146, z + 0.383], ...arc, [0, 0.146, z - 0.383]]
+      loft(
+        black,
+        edge.map(([, y, v]) =>
+          pts([0.962, y, v], [0.654, y, v], [0.654, 0.146, v]),
+        ),
+      )
     }
     // Doors, flush handles, extractor vanes, mirror caps and sill extensions.
     path(
@@ -336,15 +356,24 @@ function safetyCar(scene) {
     orb(black, [s * 1.049, 0.884, -0.382], 0.137, 0.061, 0.098)
     orb(body, [s * 1.049, 0.901, -0.395], 0.135, 0.054, 0.096)
     orb(chrome, [s * 1.048, 0.878, -0.316], 0.109, 0.037, 0.024)
-    for (let j = 0; j < 5; j++)
-      box(
-        black,
-        [s * 0.417, 0.656 + 0.009 * j, -1.643 + 0.066 * j],
-        0.245,
-        0.018,
-        0.047,
-        0.008,
-      ).rotation.x = -0.13
+    for (let j = 0; j < 6; j++) {
+      const z = -1.681 + j * 0.068
+      const height = profile(z)[3] + 0.019
+      for (const [mat, dy, depth] of [
+        [black, 0, 0.053],
+        [graphite, 0.006, 0.011],
+      ]) {
+        const slat = box(
+          mat,
+          [s * (0.347 - 0.004 * j), height + dy, z + dy * 2],
+          0.219,
+          0.013,
+          depth,
+          0.005,
+        )
+        slat.rotation.set(-0.139, s * 0.016, -s * 0.056)
+      }
+    }
   }
   // Windscreen, side glazing and roof rails.
   const canopy = [
@@ -363,7 +392,11 @@ function safetyCar(scene) {
     [-w, l, z],
     [-a, h - 0.027, z],
     [-a * 0.86, h, z],
+    [-a * 0.55, h + 0.02, z],
+    [-a * 0.28, h + 0.029, z],
     [0, h + 0.033, z],
+    [a * 0.28, h + 0.029, z],
+    [a * 0.55, h + 0.02, z],
     [a * 0.86, h, z],
     [a, h - 0.027, z],
     [w, l, z],
@@ -383,7 +416,9 @@ function safetyCar(scene) {
     canopy.slice(3, 7).map(([z, w, h, a]) => [
       [-a, h - 0.01, z],
       [-a * 0.87, h + 0.01, z],
+      [-a * 0.55, h + 0.03, z],
       [0, h + 0.043, z],
+      [a * 0.55, h + 0.03, z],
       [a * 0.87, h + 0.01, z],
       [a, h - 0.01, z],
     ]),
@@ -421,23 +456,23 @@ function safetyCar(scene) {
     path(
       black,
       [
-        [side * 0.68, 0.766, -0.884],
-        [side * 0.41, 0.796, -0.884],
-        [side * 0.24, 0.816, -0.859],
+        [side * 0.68, 0.795, -0.884],
+        [side * 0.41, 0.817, -0.884],
+        [side * 0.24, 0.839, -0.859],
       ],
       0.009,
     )
     path(
       graphite,
       [
-        [side * 0.68, 0.787, -0.852],
-        [side * 0.45, 0.812, -0.836],
-        [side * 0.17, 0.826, -0.839],
-        [side * 0.033, 0.831, -0.843],
+        [side * 0.68, 0.819, -0.852],
+        [side * 0.45, 0.847, -0.836],
+        [side * 0.17, 0.857, -0.839],
+        [side * 0.033, 0.859, -0.843],
       ],
       0.008,
     )
-    orb(black, [side * 0.66, 0.771, -0.876], 0.026, 0.019, 0.021)
+    orb(black, [side * 0.66, 0.797, -0.876], 0.026, 0.019, 0.021)
   }
   // Front air dam, side intake slats and twin LED daytime running lamps.
   box(body, [0, 0.309, -2.248], 1.795, 0.432, 0.183, 0.081)

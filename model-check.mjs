@@ -62,6 +62,33 @@ function validate(root, label) {
 const scene = new T.Scene()
 const flags = marshals(scene)
 flags({ sc: 1, scX: 0, scS: 64, elapsed: 1, player: { s: 58 } })
+const safety = scene.getObjectByName('Safety car')
+assert(safety?.visible)
+safety.updateMatrixWorld(true)
+const tyres = safety.children.filter((o) => o.isGroup)
+assert.equal(tyres.length, 4)
+for (const part of safety.children) {
+  if (!part.isMesh || part.material.transparent) continue
+  part.geometry.computeBoundingBox()
+  assert(
+    part.geometry.boundingBox.clone().applyMatrix4(part.matrix).min.y > 0.065,
+    'safety car body or arch through road',
+  )
+}
+for (const wheel of tyres) {
+  const y = new T.Vector3()
+  let lowest = Infinity
+  for (const mesh of wheel.children) {
+    const a = mesh.geometry.attributes.position
+    for (let i = 0; i < a.count; i++) {
+      y.fromBufferAttribute(a, i)
+        .applyMatrix4(mesh.matrix)
+        .applyMatrix4(wheel.matrix)
+      lowest = Math.min(lowest, y.y)
+    }
+  }
+  assert(Math.abs(lowest) < 0.006, 'safety car tyre contact')
+}
 storyProps(scene)
 for (const name of ['mara', 'nico']) {
   const cast = actor(scene, name)
