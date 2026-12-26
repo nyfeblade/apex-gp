@@ -197,6 +197,8 @@ The build creates `Apex GP - Original Teams.html`. See **SIMULATION.md** for the
 
 The [Pages workflow](.github/workflows/pages.yml) runs the tests on pushes to `main` and publishes Original Teams after they pass. To reproduce the site, run `npm ci` and `npm run build:pages` with Node.js 24. The game in `_site/index.html` is the same standalone file as `Apex GP - Original Teams.html`. The rest of the site contains [credits](CREDITS.txt) and the [adapted performance database](media/performances.json).
 
+The public entry point is `build.mjs`. It always builds the six fictional teams defined via `livery.js`. The Pages step checks the team list, the embedded PNG and the files in `_site` before upload. Keep generated HTML, archives and alternate artwork out of this repository.
+
 ## Edit the car
 
 Open **Veloce 27.openweld.json** in OpenWeld. Save your changes as a separate file. The game applies its own decals, paint finishes, tire textures and lights at runtime. Keep the original material and wheel group names for compatibility.

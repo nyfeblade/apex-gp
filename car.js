@@ -4,11 +4,10 @@ import * as T from 'three'
 import { inflateSync } from 'fflate'
 import { V, bytes, paint, mesh, label, PI, TAU, rnd, tile } from './base.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { colors, names, swatch, numbers, tyreName } from './originals.js'
+import { colors, names, swatch, numbers, tyreName, artwork } from './livery.js'
 import { panels } from './collisions.js'
 import { instruments } from './cockpit.js'
 import { artwork as teamArt } from './custom.js'
-import { artwork } from './custom.js'
 export { colors, names }
 export function garage(tex) {
   const { raw, coarse, nodes, materials } = JSON.parse(

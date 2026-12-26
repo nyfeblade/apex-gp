@@ -2,7 +2,7 @@
 // A single dynamic mesh per crew deforms around the knees and elbows.
 import * as T from 'three'
 import { V, paint, label, lerp, clamp } from './base.js'
-import { names, swatch, short } from './originals.js'
+import { names, swatch, short } from './livery.js'
 const cloths = new Map(),
   dark = '#12151c',
   black = '#090c12',

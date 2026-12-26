@@ -2,7 +2,7 @@ import { transfer } from './wing-service.js'
 import { wheelTeam, support } from './stop-motion.js'
 import * as T from 'three'
 import { V, mesh, paint, label, road, lerp, clamp } from './base.js'
-import { colors, short } from './originals.js'
+import { colors, short } from './livery.js'
 import { teamRig } from './crew.js'
 import { ease as E, pitX, bay, serviceTime } from './pit.js'
 const metal = 0x77818d,

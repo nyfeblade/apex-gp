@@ -9,7 +9,7 @@ import { handling } from './dynamics.js'
 import { fresh, degrade } from './damage.js'
 import { resetMotion, collisions } from './collisions.js'
 import { length, mod, clamp, lerp } from './math.js'
-import { colors, numbers, short } from './originals.js'
+import { colors, numbers, short } from './livery.js'
 // Switch the selected team into the player's existing slot. Every number
 // remains unique, each constructor keeps two cars.
 export function entryList(chosen = 0) {

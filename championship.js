@@ -1,7 +1,7 @@
 import { circuitNames } from './course-data.js'
 import { route } from './circuits.js'
 import { entryList } from './race.js'
-import { colors, names, numbers, short } from './originals.js'
+import { colors, names, numbers, short } from './livery.js'
 import { gridCode } from './grid.js'
 
 const schedule = [1, 3, 2, 4, 0, 5]

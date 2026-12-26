@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, paint, mesh, mix, clamp, PI } from './base.js'
-import { colors, swatch, short } from './originals.js'
+import { colors, swatch, short } from './livery.js'
 
 // Cross-sections in mm, measured in the same car space as the cockpit:
 // height, half breadth, leading and trailing edges, lower jaw pinch.

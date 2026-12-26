@@ -1,5 +1,5 @@
 import { wardrobe, livery } from './suit.js'
-import { swatch } from './originals.js'
+import { swatch } from './livery.js'
 import * as T from 'three'
 import { V, mesh, paint, label, clamp, lerp } from './base.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'

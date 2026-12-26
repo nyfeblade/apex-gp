@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import * as T from 'three'
 import { damageVisuals, refreshFinish } from './wreck.js'
 import { fresh, impulse, strike } from './damage.js'
-import { swatch } from './originals.js'
+import { swatch } from './livery.js'
 globalThis.document = {
   createElement: () => ({
     getContext: () => ({

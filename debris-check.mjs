@@ -6,7 +6,7 @@ import { destruction } from './impact.js'
 import { collisions, panels, limitAt, resetMotion } from './collisions.js'
 import { fresh } from './damage.js'
 import { gap } from './race.js'
-import { swatch } from './originals.js'
+import { swatch } from './livery.js'
 import { road } from './base.js'
 globalThis.document = {
   createElement: () => ({

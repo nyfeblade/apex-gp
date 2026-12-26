@@ -9,3 +9,14 @@ node_modules/
 /desktop/dist/
 __pycache__/
 *.pyc
+
+# Local builds, archives and non-public artwork
+*.zip
+*.dmg
+*.app/
+*.tar*
+*.7z
+**/mark-*
+/teams.js
+/sponsors.js
+/BRANDS.txt

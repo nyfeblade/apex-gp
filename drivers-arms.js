@@ -5,7 +5,7 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, TAU, paint, mesh, clamp, label, mix } from './base.js'
-import { swatch, short, numbers, colors } from './originals.js'
+import { swatch, short, numbers, colors } from './livery.js'
 
 function gloveTexture(team, badges) {
   const accent = [

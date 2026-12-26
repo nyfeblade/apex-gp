@@ -2,7 +2,7 @@
 // A late render or a replay seek lands on the very same camera path.
 import { at, clamp, lerp } from './base.js'
 import { circuitNames, layout, length } from './course-data.js'
-import { names } from './originals.js'
+import { names } from './livery.js'
 import { failures } from './damage.js'
 
 const unit = (x) => clamp(x, 0, 1)
