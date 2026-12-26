@@ -197,16 +197,16 @@ async function init() {
   })
   let eyes = new T.CubeCamera(0.15, 2200, probe)
   eyes.position.copy(here.p).add(V(0, 1.11, 0))
-  eyes.update(renderer, scene)
-  scene.environment = probe.texture
   scene.environmentIntensity = 0.69
-  scene.add(hero.root)
+  // Capture only the circuit. Moving cars and crew join the scene below.
   const conditions = weather(
     scene,
     renderer,
     { key, fill, bounce, farSun },
     tex,
+    eyes,
   )
+  scene.add(hero.root)
   const post = finish(renderer, scene, cam)
   const flags = marshals(scene),
     box = service(scene, hero, factory)

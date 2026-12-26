@@ -1,3 +1,4 @@
+import { barrierMaterial, roadPaint, scrubTexture } from './track-finish.js'
 import {
   layout,
   station,
@@ -143,6 +144,45 @@ class Buff {
     o.castShadow = this.shadows
     o.receiveShadow = this.shadows
     return o
+  }
+}
+// Circuit-wide meshes intersect even a tiny mirror or the local shadow
+// camera. Distribute their triangles into coarse cells once. The GPU
+// still shares a single set of vertex attributes for each material.
+function sectors(object) {
+  const source = object.geometry,
+    { position } = source.attributes
+  const ids = source.index.array
+  if (ids.length < 3 * 21000 || object.material.transparent) return
+  const buckets = new Map()
+  const p = V()
+  for (let k = 0; k < ids.length; k += 3) {
+    p.fromBufferAttribute(position, ids[k])
+    // Centre the grid on the circuit using the far shadow camera origin.
+    const key =
+      Math.floor((p.x / scale - 338) / 235 + 1.5) +
+      8 * Math.floor((p.z / scale - 29) / 253 + 1)
+    let cell = buckets.get(key)
+    if (!cell) {
+      cell = { bounds: new T.Box3(), index: [] }
+      buckets.set(key, cell)
+    }
+    for (let i = k; i < k + 3; i++) {
+      cell.index.push(ids[i])
+      cell.bounds.expandByPoint(p.fromBufferAttribute(position, ids[i]))
+    }
+  }
+  let first = true
+  for (const { bounds, index } of buckets.values()) {
+    const obj = first ? object : object.clone(false)
+    const g = new T.BufferGeometry()
+    Object.assign(g.attributes, source.attributes)
+    g.setIndex(new T.BufferAttribute(new ids.constructor(index), 1))
+    g.boundingBox = bounds
+    g.boundingSphere = bounds.getBoundingSphere(new T.Sphere())
+    obj.geometry = g
+    if (!first) object.parent.add(obj)
+    first = false
   }
 }
 function cube(buf, p, x, y, z, c, R = right, F = front, U = up) {
@@ -393,7 +433,7 @@ function roadMat(tex) {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor=clamp(roughnessFactor-.078*build+.61*(lines-.05)+side*.055,.44,.95);`,
+    roughnessFactor=clamp(roughnessFactor-.118*build+.73*(lines-.05)+side*.055-.21*tar,.44,.95);`,
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <map_fragment>',
@@ -404,20 +444,30 @@ function roadMat(tex) {
  float racepath = x-lane;
  float striation=texture2D(map,vec2(racepath*.23,z*.014)).g;
  float build=1.-smoothstep(1.6,3.7,abs(racepath)+2.*striation);
- float burn=1.-.235*build-.22*exp(-pow(abs(abs(racepath)-.88),2.)*5.);
+ // Wheel paths follow the racing line. Coarse and fine layers use
+ // different scales so small stone clusters survive at the driver's feet.
+ float side=smoothstep(5.55,7.5,abs(x));
  float lines=texture2D(map,vec2(x*.81,z*.018)).r;
  float patches=texture2D(map,vMapUv*.113).r;
- float side=smoothstep(5.55,7.5,abs(x));
- float joint=fract(x*.239+.54+.00088*sin(z*1.62));
- float grid=1.-smoothstep(.002,.013,min(joint,1.-joint));
  float aggregate=texture2D(raceAsphalt,vMapUv*.88).r;
  float rubber=texture2D(raceAsphalt,vec2(racepath*.81,z*.013)).r;
- vec3 surface=vec3(.97,.98,1.)*(t.g*.78+aggregate*1.26);
  float longGrain=texture2D(map,vec2(x*.257,z*.027)).g;
- float contrast=clamp(.321+patches*3.+lines*2.66+rubber*4.+striation*1.78+longGrain*3.38,.46,1.79);
- float grooves=1.-.12*(1.-smoothstep(.007,.021,abs(fract(z*.057+.006*sin(x))-.5)));
- contrast*=grooves;
- diffuseColor.rgb*=surface*contrast*burn*(1.+.154*side)*(1.-.43*grid);
+ float traffic=clamp(1.11+.92*(rubber-.023)-2.99*(longGrain-.061)-4.46*(striation-.06),.43,1.29);
+ float band=(abs(racepath)-.85+.029*sin(.24*z));
+ float burn=1.-traffic*(.223*build+.187*exp(-band*band*4.2));
+ vec3 surface=vec3(.989,.992,1.)*(t.g*.77+aggregate*1.23);
+ float macro=texture2D(map,vMapUv*.042+vec2(.527,.21)).g;
+ float contrast=clamp(.164+patches*3.45+lines*2.2+rubber*3.4+striation*1.72+longGrain*3.35+macro*2.95,.5,1.59);
+ // Worn construction seams in the asphalt, interrupted by resurfacing.
+ float offset=.014*sin(z*.92)+.018*sin(z*.27)+.137*(lines-.06);
+ float joint=fract((x+offset)*.239+.54);
+ float seamWidth=clamp(fwidth(joint),.0008,.1);
+ float seam=1.-smoothstep(.0006,.0036+seamWidth,min(joint,1.-joint));
+ float tar=seam*clamp(.85+4.5*(patches-.06)-.43*sin(z*.087),.06,1.)*min(.32,.0012/seamWidth);
+ float scar=abs(fract(z*.027+.003*sin(x*2.)+.015*(aggregate-.02))-.52);
+ float repair=(1.-smoothstep(.0007,.0025,scar))*(1.-smoothstep(.004,.027,fwidth(scar)));
+ float shoulder=smoothstep(5.81,7.72,abs(x));
+ diffuseColor.rgb*=surface*contrast*burn*(1.+.076*side)*(1.-tar-.128*repair)*(1.-shoulder*.23);
 
  `,
     )
@@ -441,6 +491,7 @@ function circuit(scene, tex) {
       polygonOffsetFactor: -1,
     }),
     rails = makeMat({ metalness: 0.46, roughness: 0.39 })
+  mark.onBeforeCompile = roadPaint
   solid.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       '#include <uv_vertex>',
@@ -487,12 +538,45 @@ function circuit(scene, tex) {
     tarmac = new Buff(m, false),
     lines = new Buff(mark, false),
     walls = new Buff(solid),
-    signs = new Buff(banner, false),
+    signs = new Buff(barrierMaterial(banner.clone(), true), false),
+    beams = new Buff(barrierMaterial(rails.clone(), false)),
     metal = new Buff(rails),
     fence = new Buff(chain, false)
+  const zones = [],
+    panels = [],
+    laps = []
+  const panelGroup = (out, i, y1, y2) => {
+    const x = i / 3,
+      z = (i + 1) / 3
+    out.push(x, y1, x, y2, z, y2, z, y1)
+  }
   const steps = Math.round(1910 * scale),
     h = length / steps
   let current = road(0)
+  const paved = (s) =>
+    Math.abs(bend(s)) > 0.0024 ||
+    Math.abs(bend(s + 24)) > 0.006 ||
+    Math.abs(bend(s - 25)) > 0.006
+  const paving = Array.from({ length: steps }, (_, i) => {
+    const d = i * h
+    return paved(d) ? (d > length - 231 || d < 213 ? 1 : 3) : 0
+  })
+  // The vertical step between adjacent blocks tapers to a point at
+  // each shoulder. Keep its end triangles separate for hard normals.
+  const kerbEnd = (a, b, c) => {
+    const v = lines.pos.length / 3
+    lines.ix.push(v, v + 1, v + 2)
+    colm.set(0x89847c)
+    for (const p of [a, b, c]) {
+      lines.pos.push(p.x, p.y, p.z)
+      lines.col.push(colm.r, colm.g, colm.b)
+      zones.push(0, 0, 0)
+    }
+    lines.uv.push(0, 0, 1, 0, 1, 1)
+  }
+  const surfaceZone = (tag, stress) => {
+    for (const along of [0, 0, 1, 1]) zones.push(tag, along, stress)
+  }
   for (let i = 0; i < steps; i++) {
     const s = i * h,
       next = road(s + h),
@@ -504,46 +588,114 @@ function circuit(scene, tex) {
           .addScaledVector(current.u, y),
       b = (x, y = 0) =>
         next.p.clone().addScaledVector(next.r, x).addScaledVector(next.u, y)
-    const strip = (target, x1, x2, y1, y2, c) =>
-      target.quad(a(x1, y1), a(x2, y2), b(x2, y2), b(x1, y1), c, [
+    const strip = (
+      target,
+      x1,
+      x2,
+      y1,
+      y2,
+      c,
+      zone = 0,
+      load = 0,
+      y3 = y2,
+      y4 = y1,
+    ) => {
+      if (target === lines) surfaceZone(zone, load)
+      if (target === beams) panelGroup(laps, i, y1, y2)
+      target.quad(a(x1, y1), a(x2, y2), b(x2, y3), b(x1, y4), c, [
         x1 / 3.68,
         (i * 810 * scale) / steps,
         x2 / 3.68,
         ((i + 1) * 810 * scale) / steps,
       ])
-    strip(tarmac, -edge - 0.4, edge + 0.4, 0, 0, white)
-    for (let j = 0; j < 4; j++) {
-      const station = s + (j >= 2 ? h : 0)
-      tarmac.col[tarmac.col.length - 12 + j * 3] = lineAt(station)
     }
+    strip(tarmac, -edge - 0.4, edge + 0.4, 0, 0, white)
+    const path = lineAt(s),
+      pathEnd = lineAt(s + h)
+    for (let j = 0; j < 4; j++)
+      tarmac.col[tarmac.col.length - 12 + j * 3] = j >= 2 ? pathEnd : path
     for (let l of [-1, 1]) {
       let w = (x) => l * (x >= 7.2 && x <= 8.61 ? x + edge - 7.2 : x)
-      strip(lines, w(7.2), w(7.39), 0.004, 0.004, white)
-      let kerb =
-        Math.abs(k) > 0.0024 ||
-        Math.abs(bend(s + 24)) > 0.006 ||
-        Math.abs(bend(s - 25)) > 0.006
-      let c = kerb ? (i % 2 ? 0xffffff : 0xc71419) : 0x777881
-      if (l === 1 && (s > length - 231 || s < 213)) {
-        kerb = false
-        c = 0x666770
-      }
+      const hasKerb = (index) =>
+        paving[(index + steps) % steps] & (l === 1 ? 2 : 1)
+      const kerb = hasKerb(i),
+        load = clamp(0.27 + Math.abs(k) * 48 + 0.18 * l * path, 0, 1)
+      strip(lines, w(7.2), w(7.39), 0.004, 0.004, white, 1, load)
       if (kerb) {
-        strip(lines, w(7.4), w(7.576), 0.007, 0.008, 0x494b4d)
-        for (let band of [7.72, 7.98, 8.26]) {
-          let y = 0.007 + 0.073 * (band - 7.58)
-          strip(
-            lines,
-            w(band),
-            w(band + 0.023),
-            y,
-            y + 0.003,
-            i % 2 ? 0xb4b5b6 : 0x8c1a20,
+        const c = i % 2 ? 0xf7f5f1 : 0xcc1719
+        // Cast ramps slope in both directions, with the ribs returning
+        // to road level at the ends of a run. Close the leading face.
+        const root = 0.003,
+          toe = 0.016,
+          crest = 0.049,
+          lip = 0.067
+        const start = hasKerb(i - 1) ? 1 : 0,
+          end = hasKerb(i + 1) ? 1 : 0
+        strip(lines, w(7.39), w(7.58), 0.003, 0.003, 0x474849, 1, load)
+        strip(
+          lines,
+          w(7.58),
+          w(7.73),
+          root,
+          toe * start,
+          c,
+          2,
+          load,
+          toe * end,
+          root,
+        )
+        strip(
+          lines,
+          w(7.73),
+          w(8.385),
+          toe * start,
+          crest * start,
+          c,
+          2,
+          load,
+          lip * end,
+          toe * end,
+        )
+        strip(
+          lines,
+          w(8.385),
+          w(8.45),
+          crest * start,
+          (crest - 0.009) * start,
+          c,
+          2,
+          load,
+          (lip - 0.009) * end,
+          lip * end,
+        )
+        strip(
+          lines,
+          w(8.45),
+          w(8.61),
+          (crest - 0.009) * start,
+          0,
+          c,
+          2,
+          load,
+          0,
+          (lip - 0.009) * end,
+        )
+        if (start) {
+          const from = w(7.73),
+            top = w(8.385),
+            lipX = w(8.45)
+          kerbEnd(a(from, toe), a(top, crest), a(top, lip))
+          lines.quad(
+            a(top, crest),
+            a(lipX, crest - 0.009),
+            a(lipX, lip - 0.009),
+            a(top, lip),
+            0x89847c,
           )
+          surfaceZone(0, 0)
+          kerbEnd(a(lipX, crest - 0.009), a(w(8.61), 0), a(lipX, lip - 0.009))
         }
-      }
-      strip(lines, w(7.58), w(8.44), 0.002, kerb ? 0.067 : 0, c)
-      strip(lines, w(8.44), w(8.61), kerb ? 0.067 : 0, 0, c)
+      } else strip(lines, w(7.39), w(8.61), 0.002, 0, 0x686b72, 1, load)
       const pit = l === 1 && (s < 147 || s > length - 133)
       const gate = l === 1 && !pit && (s < 213 || s > length - 229)
       strip(
@@ -553,6 +705,8 @@ function circuit(scene, tex) {
         0,
         -0.025,
         pit || gate ? 0x62666e : kerb ? 0x22746a : 0xffffff,
+        3,
+        load,
       )
       if (kerb && !pit)
         for (let j = 0; j < 2; j++)
@@ -563,6 +717,8 @@ function circuit(scene, tex) {
             0.006,
             0.006,
             0xf0ede5,
+            3,
+            load,
           )
       const wall = pit ? 9.1 : gate ? 21 : 12.35
       let board = s < 185 || s > length - 198 || Math.floor(s / 115) % 3 === 1
@@ -570,22 +726,12 @@ function circuit(scene, tex) {
       strip(walls, w(wall), w(wall + 0.36), 1.06, 1.06, cream)
       if (!board) {
         for (let j = 0; j < 3; j++) {
-          strip(
-            metal,
-            w(wall - 0.04),
-            w(wall - 0.11),
-            0.05 + j * 0.31,
-            0.178 + j * 0.31,
-            0x727878,
-          )
-          strip(
-            metal,
-            w(wall - 0.11),
-            w(wall - 0.04),
-            0.178 + j * 0.31,
-            0.36 + j * 0.31,
-            0xacb3bc,
-          )
+          const foot = 0.05 + j * 0.31
+          const flange = w(wall - 0.046),
+            nose = w(wall - 0.125)
+          strip(beams, flange, nose, foot, foot + 0.099, 0x76797c)
+          strip(beams, nose, nose, foot + 0.099, foot + 0.189, 0x969b9e)
+          strip(beams, nose, flange, foot + 0.189, foot + 0.31, 0xa4a7a8)
         }
       } else {
         let n = Math.floor(i / 36 + (l > 0 ? 3 : 0)) % 8
@@ -596,6 +742,7 @@ function circuit(scene, tex) {
           l < 0
             ? [u, 1 - (n + 0.983) / 8, u + 1 / 3, 1 - (n + 0.017) / 8]
             : [1 - u, 1 - (n + 0.983) / 8, 1 - u - 1 / 3, 1 - (n + 0.017) / 8]
+        panels.push(i / 3, 0, (i + 1) / 3, 0, (i + 1) / 3, 1, i / 3, 1)
         signs.quad(
           a(x, 0.061),
           b(x, 0.061),
@@ -694,16 +841,38 @@ function circuit(scene, tex) {
     }),
     false,
   )
+  const patch = scrubTexture()
+  rubberStrips.mat.onBeforeCompile = (shader) => {
+    shader.uniforms.stroke = { value: patch }
+    shader.vertexShader =
+      'varying vec2 strokeUV;\n' +
+      shader.vertexShader.replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\nstrokeUV=uv;',
+      )
+    shader.fragmentShader =
+      'uniform sampler2D stroke;varying vec2 strokeUV;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\n diffuseColor.a*=texture2D(stroke,strokeUV).r;',
+      )
+  }
+  rubberStrips.mat.opacity = 0.395
   // Braking streaks
   for (let s0 of [218, 552, 763, 1328, 1731, 1914, 2336, 2490, 2660])
     for (let k = 0; k < 17; k++) {
       let z = station(s0) + rnd() * 43,
         x = (rnd() - 0.5) * 6,
         off = (rnd() - 0.5) * 2,
-        w = 0.06 + rnd() * 0.18
+        w = 0.21 + rnd() * 0.183
       for (let i = 0; i < 9; i++) {
-        let a = x + (off * i) / 9,
-          b = a + off / 9,
+        const skid = (j) =>
+          x +
+          (off * j) / 9 +
+          0.152 * Math.sin(0.5 * j + k) +
+          0.16 * lineAt(z + j * 4)
+        let a = skid(i),
+          b = skid(i + 1),
           t = z + i * 4
         rubberStrips.quad(
           at(t, a, 0.008),
@@ -711,7 +880,7 @@ function circuit(scene, tex) {
           at(t + 4, b + w, 0.008),
           at(t + 4, b, 0.008),
           C(0x343843).multiplyScalar(0.77 + (0.27 * Math.abs(i - 4)) / 4),
-          [0, 0, 1, 1],
+          [0, i / 9, 1, (i + 1) / 9],
         )
       }
     }
@@ -720,28 +889,80 @@ function circuit(scene, tex) {
     new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
     false,
   )
-  // Abraded rubber collects outside the racing line.
-  for (let j = 0; j < 16300; j++) {
-    let s = (133.4683 * j) % length,
-      k = bend(s),
-      seed = Math.sin(j * 382.4) * 0.5 + 0.5
+  // Broken tyre fragments. Scatter in clusters just outside the rubbered
+  // line, leaving plenty of clean tarmac. Dimensions here are metres.
+  const chipSeed = (i) =>
+    Math.sin(i * 241.67 + Math.cos(i * 36.198) * 12.67) * 0.5 + 0.5
+  for (let j = 0; j < 16200; j++) {
+    const s = (133.4683 * j) % length,
+      k = bend(s)
     if (Math.abs(k) < 0.0043) continue
-    let x = (4.88 + seed * 2.24) * Math.sign(k),
-      w = 0.012 + 0.016 * Math.sin(j * 11.1)
-    flecks.quad(
-      at(s, x - w, 0.009),
-      at(s, x + 0.017, 0.009),
-      at(s + w * 1.75, x + 0.008, 0.009),
-      at(s + 0.03, x - 0.018, 0.009),
-      0x171619,
+    const side = Math.sign(k),
+      seed = chipSeed(j)
+    const x = (edge - 0.21 - 2.45 * seed ** 1.9) * side
+    const frame = road(s, x, 0.0035)
+    const size = 0.005 + 0.011 * chipSeed(j + 33),
+      heading = chipSeed(j + 12) * TAU,
+      cos = Math.cos(heading) * size,
+      sin = Math.sin(heading) * size
+    const v = (a, b, c) =>
+      frame.p
+        .clone()
+        .addScaledVector(frame.r, a * cos - b * sin)
+        .addScaledVector(frame.f, a * sin + b * cos)
+        .addScaledVector(frame.u, c * size)
+    const a = v(-0.73, -0.68, 0),
+      b = v(1, -0.36, 0),
+      c = v(0.67, 0.62, 0),
+      d = v(-1.17, 0.41, 0)
+    const u = v(-0.53, -0.18, 0.44),
+      t = v(0.42, 0.05, 0.61)
+    const face = chipSeed(j - 3) > 0.3 ? 0x232329 : 0x333234
+    const start = flecks.pos.length / 3
+    flecks.pos.push(
+      ...a.toArray(),
+      ...b.toArray(),
+      ...c.toArray(),
+      ...d.toArray(),
+      ...u.toArray(),
+      ...t.toArray(),
     )
+    colm.set(face)
+    for (let v = 0; v < 6; v++) {
+      flecks.uv.push(0, 0)
+      const amount = v < 4 ? 0.37 : 1
+      flecks.col.push(colm.r * amount, colm.g * amount, colm.b * amount)
+    }
+    for (const id of [0, 1, 5, 0, 5, 4, 1, 2, 5, 2, 3, 4, 2, 4, 5, 3, 0, 4])
+      flecks.ix.push(start + id)
   }
-  flecks.finish(scene)
+  const fragments = flecks.finish(scene)
+  if (fragments) fragments.name = 'Tyre marbles'
   grass.finish(scene).receiveShadow = true
   tarmac.finish(scene).receiveShadow = true
-  lines.finish(scene).receiveShadow = true
-  signs.finish(scene).receiveShadow = true
-  for (let b of [walls, metal, fence]) b.finish(scene)
+  const paintMesh = lines.finish(scene)
+  paintMesh.receiveShadow = true
+  paintMesh.name = 'Kerbs and markings'
+  const surfaceData = new Float32Array(
+    paintMesh.geometry.attributes.position.count * 3,
+  )
+  surfaceData.set(zones)
+  paintMesh.geometry.setAttribute(
+    'finishZone',
+    new T.BufferAttribute(surfaceData, 3),
+  )
+  sectors(paintMesh)
+  const panelMesh = (buffer, data, label) => {
+    const obj = buffer.finish(scene)
+    obj.receiveShadow = true
+    obj.name = label
+    obj.geometry.setAttribute('panelUV', new T.Float32BufferAttribute(data, 2))
+    sectors(obj)
+  }
+  panelMesh(signs, panels, 'Barrier panels')
+  panelMesh(beams, laps, 'Armco barriers')
+  for (let b of [walls, metal]) sectors(b.finish(scene))
+  fence.finish(scene)
   return { solid, banner, rails }
 }
 function stadium(scene, { solid, banner, rails }, tex, footprints) {
@@ -1316,6 +1537,137 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
       0x7a858f,
     )
     part(bars, -2.96, 11.94, 0, 0.068, 0.22, 8, 0xaebdcc)
+    // Wrap the front elevation around both ends. These are also in
+    // direct view when the broadcast camera follows a pit entry.
+    if (i === 0 || i === 25) {
+      const d = i === 0 ? -1 : 1
+      const fascia = (buf, x, y, offset, w, h, l, c) =>
+        part(buf, x, y, d * (4 + offset), w, h, l, c)
+      const v = (x, y, t) => z(x, y, (4 + t) * d)
+      fascia(mass, 5.18, -0.46, 0.98, 11.6, 0.9, 2.12, 0x747b80)
+      fascia(mass, 5.18, -0.09, 0.96, 11.63, 0.14, 2.23, 0x959a9e)
+      fascia(mass, 5.14, 1.92, 0.033, 10.75, 3.91, 0.059, 0x3b434d)
+      // Vertical zinc rainscreen panels, with dark reveals and a sill.
+      for (let j = 0; j < 12; j++)
+        fascia(
+          bars,
+          0.235 + j * 0.891,
+          1.96,
+          0.075,
+          0.859,
+          3.78,
+          0.052,
+          j % 3 ? 0x878e93 : 0x969ca2,
+        )
+      fascia(mass, 5.14, 0.143, 0.134, 10.75, 0.285, 0.085, 0x212c34)
+      // Double service doors, glazed vision panels and push bars.
+      fascia(bars, 1.92, 1.28, 0.153, 2.39, 2.62, 0.178, 0x151924)
+      for (const k of [-1, 1]) {
+        const x = 1.92 + k * 0.545
+        fascia(mass, x, 1.24, 0.246, 1.063, 2.425, 0.069, 0x39434b)
+        fascia(bars, x, 1.747, 0.294, 0.788, 0.947, 0.054, 0x13171e)
+        fascia(glass, x, 1.747, 0.326, 0.718, 0.875, 0.022, 0xbeddec)
+        fascia(bars, x, 0.196, 0.294, 0.996, 0.303, 0.028, 0x838b8f)
+        fascia(bars, x, 1.094, 0.329, 0.795, 0.047, 0.109, 0xc0c2c9)
+        fascia(bars, x - k * 0.358, 1.155, 0.331, 0.048, 0.342, 0.09, 0xd5d6d9)
+      }
+      fascia(bars, 1.93, 2.78, 0.66, 3.26, 0.137, 1.53, 0x272b32)
+      fascia(luminaires, 1.92, 2.698, 0.88, 1.37, 0.045, 0.089, white)
+      fascia(mass, 1.93, 2.78, 1.431, 3.26, 0.106, 0.033, red)
+      // Service grille and two fire cabinets sit clear of the doors.
+      fascia(mass, 7.84, 1.76, 0.16, 4.07, 2.58, 0.108, ink)
+      for (let j = 0; j < 17; j++)
+        fascia(
+          bars,
+          7.84,
+          0.579 + j * 0.147,
+          0.237,
+          3.923,
+          0.055,
+          0.122,
+          0x717980,
+        )
+      for (let x of [5.866, 7.84, 9.814])
+        fascia(bars, x, 1.76, 0.27, 0.071, 2.58, 0.149, 0x434d58)
+      for (let x of [4.32, 4.975]) {
+        fascia(mass, x, 1.22, 0.24, 0.59, 0.94, 0.28, 0xc62029)
+        fascia(bars, x, 1.24, 0.39, 0.392, 0.66, 0.038, 0x361f28)
+        fascia(mass, x, 1.528, 0.417, 0.247, 0.048, 0.026, white)
+      }
+      for (let x of [-0.052, 3.815, 5.52, 10.337]) {
+        const at = (y) => v(x, y, 1.76)
+        for (const [a, b, col] of [
+          [-0.07, 0.54, ink],
+          [0.54, 0.74, 0xfab634],
+          [0.74, 0.9, ink],
+          [0.9, 0.995, 0xfab634],
+        ])
+          pole(bars, at(a), at(b), 0.097, col, 10)
+        fascia(mass, x, 0.995, 1.76, 0.177, 0.032, 0.177, ink)
+        fascia(bars, x, 0.033, 1.76, 0.316, 0.088, 0.316, 0x535962)
+      }
+      fascia(mass, 4, 4.235, 0.061, 13.61, 1.19, 0.109, ink)
+      for (const x of [0.61, 7.39]) {
+        const p = (a, h) => v(x - a * d, h, 0.127)
+        ads.quad(
+          p(-3.39, 3.68),
+          p(3.39, 3.68),
+          p(3.39, 4.79),
+          p(-3.39, 4.79),
+          white,
+          [0, 1 - (n + 0.98) / 8, 1, 1 - (n + 0.02) / 8],
+        )
+      }
+      for (const y of [5.96, 9.71]) {
+        for (let j = 0; j < 9; j++)
+          fascia(
+            bars,
+            -1.35 + j * 1.55,
+            y,
+            0.054,
+            0.092,
+            3.403,
+            0.115,
+            0x858e96,
+          )
+        fascia(bars, 4.846, y + 0.93, 0.084, 12.49, 0.074, 0.083, 0x566170)
+        fascia(
+          bars,
+          4.846,
+          y - (y < 7 ? 1.063 : 1.57),
+          0.116,
+          12.49,
+          0.136,
+          0.213,
+          0x3e4856,
+        )
+        for (let k = 0; k <= 3; k++)
+          fascia(
+            bars,
+            -2.62 + k * 0.422,
+            y - 1.188,
+            0.008,
+            0.06,
+            0.974,
+            0.075,
+            grey,
+          )
+        fascia(bars, -1.987, y - 0.708, 0.008, 1.342, 0.064, 0.072, grey)
+      }
+      // Triangular truss under the sloped canopy, raised perimeter flashing.
+      for (const [x, y] of [
+        [-2.96, 11.96],
+        [10.3, 11.59],
+      ]) {
+        const top = (t) => v(lerp(x, 5, t), lerp(y, high, t), 0.017)
+        pole(bars, top(0), top(1), 0.093, cream, 6)
+        for (let j = 1; j < 7; j++) {
+          const base = v(lerp(x, 5, j / 7), 11.59, 0.017)
+          pole(bars, base, top(j / 7), 0.045, grey, 5)
+          pole(bars, base, top((j + 1) / 7), 0.039, grey, 5)
+        }
+      }
+    }
   }
   const bayPanel = new Buff(
     makeMat({
@@ -1561,6 +1913,31 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
   cube(mass, V(32, 25.14, 4), 11.6, 1.4, 7.3, 0x6e7078)
   for (let z of [-2, 3, 7])
     pole(bars, V(32, 24, z), V(32, 30 + rnd() * 5, z), 0.077, 0x454856)
+  const lenses = paint(256, 256, (c) => {
+    c.clearRect(0, 0, 256, 256)
+    const g = c.createRadialGradient(118, 114, 17, 128, 128, 126)
+    g.addColorStop(0, '#ffb8aa')
+    g.addColorStop(0.74, '#e77365')
+    g.addColorStop(1, '#84312c')
+    c.fillStyle = g
+    c.beginPath()
+    c.arc(128, 128, 124, 0, TAU)
+    c.fill()
+    for (let j = 0; j < 19; j++)
+      for (let i = 0; i < 18; i++) {
+        const x = 9 + 14 * i + (j % 2 ? 7 : 0),
+          y = 11 + j * 13
+        if (Math.hypot(x - 128, y - 128) > 117) continue
+        c.fillStyle = '#763b3a'
+        c.beginPath()
+        c.arc(x, y, 6.7, 0, TAU)
+        c.fill()
+        c.fillStyle = 'white'
+        c.beginPath()
+        c.arc(x, y, 4.9, 0, TAU)
+        c.fill()
+      }
+  })
   let lights = []
   const ledMat = new T.MeshBasicMaterial({ color: 0xfce5bd })
   const leds = new Buff(ledMat, false)
@@ -1616,19 +1993,68 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
     }
     for (let i = -2; i <= 2; i++)
       cube(leds, a(i * 4.4, 5.934), 2.71, 0.09, 0.42, white, r, f)
+    // Cantilever light hoods, longitudinal conduits and inspection walk.
+    for (const side of [-1, 1]) {
+      const z = side * 0.75
+      for (const h of [5.8, 5.92])
+        pole(bars, a(-12, h, z), a(12, h, z), 0.036, 0x6a7177, 6)
+      for (let x = -12; x <= 12; x += 1.5) {
+        pole(bars, a(x, 5.8, z), a(x, 5.99, z), 0.039, 0x555b60, 5)
+      }
+    }
     if (s === 4) {
+      const disk = (center, radius, angle, depth) =>
+        center
+          .clone()
+          .addScaledVector(r, radius * Math.cos(angle))
+          .addScaledVector(up, radius * Math.sin(angle))
+          .addScaledVector(f, depth)
       for (let j = -2; j <= 2; j++) {
-        cube(mass, a(0.68 * j, 5.14, -0.92), 0.605, 1.72, 0.54, 0x101014, r, f)
-        let mat = new T.MeshBasicMaterial({ color: 0x3c1419 })
+        const x = 0.68 * j
+        cube(mass, a(x, 5.14, -0.92), 0.605, 1.72, 0.54, 0x101014, r, f)
+        cube(bars, a(x, 5.98, -0.89), 0.16, 0.19, 0.47, 0x444751, r, f)
+        const mat = new T.MeshBasicMaterial({
+          color: 0x3c1419,
+          map: lenses,
+          alphaTest: 0.32,
+          side: T.DoubleSide,
+        })
+        const row = new Buff(mat, false)
         lights.push(mat)
         for (let i = 0; i < 4; i++) {
-          mesh(
-            scene,
-            new T.CircleGeometry(0.161, 16),
-            mat,
-            a(j * 0.68, 5.756 - 0.402 * i, -1.202),
+          const y = 5.756 - 0.402 * i
+          const core = a(x, y, -1.195)
+          const edge = (dx, dy) => a(x + dx, y + dy, -1.204)
+          row.quad(
+            edge(-0.169, -0.169),
+            edge(0.169, -0.169),
+            edge(0.169, 0.169),
+            edge(-0.169, 0.169),
           )
+          for (let k = 0; k < 20; k++) {
+            const q = (k * TAU) / 20,
+              w = q + TAU / 20
+            bars.quad(
+              disk(core, 0.186, q, 0),
+              disk(core, 0.186, w, 0),
+              disk(core, 0.162, w, -0.021),
+              disk(core, 0.162, q, -0.021),
+              0x303036,
+            )
+            if (k < 10) {
+              const hood = (angle) =>
+                -0.034 - 0.127 * Math.max(0, Math.sin(angle))
+              bars.quad(
+                disk(core, 0.186, q, 0),
+                disk(core, 0.186, w, 0),
+                disk(core, 0.186, w, hood(w)),
+                disk(core, 0.186, q, hood(q)),
+                0x18191b,
+              )
+            }
+          }
         }
+        row.finish(scene).name = 'Start signal ' + (j + 3)
       }
     }
   }
@@ -1742,21 +2168,47 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
       )
   })
   let boards = new Buff(makeMat({ map: dist }))
+  // Support the boards from outside the safety fence. Keep every face
+  // above the return cable and the bottom of the assembly above 4.3 m.
+  // Distances are measured from the same braking references on each lap.
   for (let t of [619, 850, 1432, 1795, 1999, 2326, 2560, 2711]) {
     t = station(t)
-    let d = bend(t) < 0 ? -1 : 1
+    const side = bend(t) < 0 ? -1 : 1
     for (let i = 0; i < 3; i++) {
-      let s = t - (i + 1) * 50,
-        x = d * 13.93
+      const s = t - (i + 1) * 50
+      const { p, r, f } = road(s)
+      const a = (x, y, d = 0) =>
+        p
+          .clone()
+          .addScaledVector(r, side * x)
+          .addScaledVector(up, y)
+          .addScaledVector(f, d)
+      const center = 10.97
+      pole(bars, a(12.86, -4), a(12.86, 5.52), 0.078, 0x666a70, 6)
+      for (const h of [4.56, 5.13]) {
+        cube(bars, a(11.49, h, 0.061), 2.91, 0.089, 0.101, 0x525a65, r, f)
+        cube(bars, a(12.86, h, 0), 0.21, 0.155, 0.19, 0x878a8f, r, f)
+      }
+      pole(
+        bars,
+        a(12.86, 4.28, 0.075),
+        a(11.65, 5.13, 0.075),
+        0.053,
+        0x686b70,
+        5,
+      )
+      cube(bars, a(center, 4.87), 1.913, 1.067, 0.079, 0x282a30, r, f)
+      const face = a(center, 4.87, -0.043)
+      const v = (x, y) =>
+        face.clone().addScaledVector(r, x).addScaledVector(up, y)
       boards.quad(
-        at(s, x - 0.982, 1.19),
-        at(s, x + 0.982, 1.19),
-        at(s, x + 0.982, 2.28),
-        at(s, x - 0.982, 2.28),
+        v(-0.92, -0.49),
+        v(0.92, -0.49),
+        v(0.92, 0.49),
+        v(-0.92, 0.49),
         white,
         [0, 1 - (i + 0.992) / 4, 1, 1 - (i + 0.008) / 4],
       )
-      pole(bars, at(s, x, -4), at(s, x, 1.31), 0.05, cream)
     }
   }
   ads.finish(scene).receiveShadow = true
@@ -1771,7 +2223,9 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
     'fabric',
     new T.Float32BufferAttribute(shirts, 3),
   )
-  for (let b of [mass, bars, glass, flags, boards, leds]) b.finish(scene)
+  boards.finish(scene).name = 'Braking boards'
+  sectors(bars.finish(scene))
+  for (let b of [mass, glass, flags, leds]) b.finish(scene)
   return lights
 }
 function surroundings(scene, { solid, rails }, tex, footprints) {
@@ -1819,6 +2273,114 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       roughness: 0.42,
     }),
   )
+  // Bark, leaf scars and ragged frond edges use their own noise stream.
+  // Keep the circuit's random stream stable for every later scenery site.
+  let grainSeed = 18377
+  const grain = () =>
+    ((grainSeed = Math.imul(grainSeed, 1664525) + 1013904223) >>> 0) /
+    4294967296
+  // Both bark types share a draw. The left half of the UV range is
+  // fissured wood, the other half is the palm's ringed skirt and trunk.
+  leaves.shadows = true
+  leaves.mat.map = tile(
+    paint(256, 512, (c) => {
+      c.fillStyle = '#756457'
+      c.fillRect(0, 0, 256, 512)
+      c.fillStyle = '#7d7062'
+      c.fillRect(128, 0, 128, 512)
+      for (let i = 0; i < 1700; i++) {
+        const x = grain() * 256,
+          y = grain() * 512,
+          k = 2 + grain() ** 2 * (x < 128 ? 96 : 22)
+        c.strokeStyle = grain() < 0.55 ? '#231a1145' : '#fff3ca32'
+        c.lineWidth = 0.25 + grain() ** 2 * 2.7
+        c.beginPath()
+        c.moveTo(x, y)
+        c.lineTo(x + grain() * 3 - 1.5, y + k * 0.38)
+        c.lineTo(x + grain() * 5 - 2.5, y + k)
+        c.stroke()
+      }
+      for (let i = 0; i < 24; i++) {
+        const y = (i * 512) / 24 + grain() * 5
+        for (const j of [-3, 0, 4]) {
+          c.strokeStyle =
+            j === 0 ? '#38261795' : j === 4 ? '#fff0cc77' : '#38261740'
+          c.lineWidth = j === -3 ? 6 : 2
+          c.beginPath()
+          for (let x = 128; x <= 256; x += 4)
+            c.lineTo(
+              x,
+              y +
+                j +
+                2.5 * Math.sin(i * 9 + ((x - 128) * TAU) / 128) +
+                grain() * 2,
+            )
+          c.stroke()
+        }
+      }
+    }),
+  )
+  function trunkRing(p, r, n, a) {
+    return Array.from({ length: n }, (_, i) => {
+      const t = a + (TAU * i) / n
+      return V(p.x + r * Math.cos(t), p.y, p.z + r * Math.sin(t))
+    })
+  }
+  function bark(a, b, palmBark, tone, v0, v1) {
+    const offset = palmBark ? 0.503 : 0.003
+    for (let j = 0; j < a.length; j++) {
+      const k = (j + 1) % a.length
+      leaves.quad(
+        a[j],
+        a[k],
+        b[k],
+        b[j],
+        tone,
+        [
+          offset + (0.494 * j) / a.length,
+          v0,
+          offset + (0.494 * (j + 1)) / a.length,
+          v1,
+        ],
+        0.83,
+      )
+    }
+    return b
+  }
+
+  // A low-frequency, single-channel occlusion bake under each crown.
+  // UVs on the ground run from west to east and north to south. Using
+  // the ground's own AO slot lets shade follow slopes without decals.
+  const ground = scene.children.find((o) => o.material?.map === tex.grass)
+  const res = 1280
+  const ao = new Uint8Array(res * res).fill(255)
+  const shade = new T.DataTexture(ao, res, res, T.RedFormat)
+  shade.magFilter = shade.minFilter = T.LinearFilter
+  shade.needsUpdate = true
+  if (ground) ground.material.aoMap = shade
+  function underTree(p, r) {
+    if (!ground) return
+    const g = ground.geometry.attributes.position
+    const unit = res / (g.getX(g.count - 1) - g.getX(0))
+    const x = (p.x - g.getX(0)) * unit
+    const y =
+      ((g.getZ(g.count - 1) - p.z) * res) / (g.getZ(g.count - 1) - g.getZ(0))
+    const radius = Math.max(1.9, r * unit),
+      r2 = radius * radius
+    for (
+      let j = Math.max(0, Math.floor(y - radius));
+      j < Math.min(res, y + radius);
+      j++
+    )
+      for (
+        let i = Math.max(0, Math.floor(x - radius));
+        i < Math.min(res, x + radius);
+        i++
+      ) {
+        const d = ((x - i - 0.5) ** 2 + (y - j - 0.5) ** 2) / r2
+        if (d < 1) ao[i + j * res] *= 1 - 0.94 * (1 - d) ** 2
+      }
+  }
   tex.leaves.colorSpace = T.SRGBColorSpace
   const treeMat = new T.MeshBasicMaterial({
     map: tex.leaves,
@@ -1827,90 +2389,265 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     alphaTest: 0.33,
     alphaToCoverage: true,
   })
+  // A branch carries its own cluster of foliage. Catch sunlight at the
+  // outer edges. Fade leaf clusters that become slivers in side views.
+  treeMat.onBeforeCompile = (shader) => {
+    shader.uniforms.lightDir = { value: sun }
+    shader.vertexShader =
+      'uniform vec3 lightDir; varying float coverage;\n' +
+      shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `
+        #include <color_vertex>
+        vec3 eye=normalize(cameraPosition-position);
+        float exposure=dot(eye,lightDir);
+        float side=gl_VertexID%4==0 || gl_VertexID%4==3 ? 0. : 1.;
+        float rim=side*dot(cross(vec3(0.,1.,0.),normal),lightDir);
+        vColor.rgb*=.94+rim*.21+.16*exposure;
+        vColor.rgb+=vec3(.15,.15,.056)*max(0.,-exposure);
+        coverage=smoothstep(.043,.235,abs(dot(eye,normal)));
+      `,
+      )
+    shader.fragmentShader =
+      'varying float coverage;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      #include <map_fragment>
+      diffuseColor.a*=coverage;
+    `,
+      )
+  }
   const trees = new Buff(treeMat, true)
   function pine(x, y, z, h) {
-    let w = h * (0.4 + rnd() * 0.15)
-    let color = C(0xc7d9be).multiplyScalar(0.48 + 0.85 * rnd()),
-      u0 = Math.floor(x * 3.4) % 2 === 0 ? 0 : 0.5,
-      v0 = Math.floor(z) % 2 === 0 ? 0 : 0.5
-    let p = V(x, y, z)
+    const w = h * (0.4 + rnd() * 0.15)
+    const color = C(0xe2f1d6).multiplyScalar(0.72 + 0.62 * rnd())
+    const p = V(x, y, z)
     if (clashes(p, w * 0.9)) return
-    for (let l = 0; l < 3; l++) {
-      let a = (l * PI) / 3 + x
-      let u = V(Math.cos(a) * w, 0, Math.sin(a) * w)
-      trees.quad(
-        p.clone().sub(u),
-        p.clone().add(u),
-        p.clone().add(u).addScaledVector(up, h),
-        p.clone().sub(u).addScaledVector(up, h),
-        color,
-        [u0 + 0.001, v0 + 0.001, u0 + 0.499, v0 + 0.499],
-        0.54,
+    // The overall height includes the old buried base. Set the fork
+    // above the local terrain and extend the root below the hillside.
+    underTree(p, w)
+    const height = Math.max(5, h - 3.4)
+    const root = V(x, y - 1.9, z)
+    const fork = V(
+      x + grain() - 0.5,
+      y + h - height * (0.802 + 0.121 * grain()),
+      z + grain() - 0.5,
+    )
+    const r = height * (0.019 + grain() * 0.014)
+    const angle = grain() * TAU
+    // Use a static distance band, measured from the whole course. Trees
+    // never swap meshes in front of a moving driver or replay camera.
+    const near = samples.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 48 ** 2)
+    if (near) {
+      const knee = root
+        .clone()
+        .lerp(fork, 0.72)
+        .addScaledVector(V(Math.cos(angle), 0, Math.sin(angle)), r * 1.13)
+      const joint = bark(
+        trunkRing(root, r * 1.61, 4, angle),
+        trunkRing(knee, r, 4, angle),
+        false,
+        0x968975,
+        0,
+        1,
       )
+      bark(
+        joint,
+        trunkRing(fork, r * 0.78, 4, angle + 0.22),
+        false,
+        0x8c806d,
+        1,
+        1.4,
+      )
+    } else {
+      bark(
+        trunkRing(root, r * 1.47, 4, angle),
+        trunkRing(fork, r * 0.82, 4, angle),
+        false,
+        0x8c806d,
+        0,
+        1.4,
+      )
+    }
+    // The atlas trunks are off-centre. Anchor the bottom UV at the
+    // branching point of each source tree, not the middle of its tile.
+    const slender = Math.floor(z) % 2 === 0
+    for (let i = 0; i < 3; i++) {
+      const a = angle + (TAU * i) / 3 + 0.29 * grain()
+      const axis = V(Math.cos(a), 0, Math.sin(a))
+      const end = fork
+        .clone()
+        .addScaledVector(axis, w * (0.099 + 0.072 * grain()))
+      end.y += height * (0.05 + grain() * 0.09)
+      if (near)
+        bark(
+          trunkRing(fork, r * 0.61, 3, a),
+          trunkRing(end, r * 0.45, 3, a),
+          false,
+          0x8d7d6e,
+          0,
+          0.64,
+        )
+      const tall = slender && i === 1
+      const right = (Math.floor(x * 3.4) + i) % 2 !== 0
+      const u = right ? 0.5 : 0
+      const bottom = tall ? 0.706 : 0.095
+      const pivot = tall ? (right ? 0.581 : 0.495) : right ? 0.53 : 0.475
+      const b = a + PI * 0.5 + (grain() - 0.5) * 0.57
+      const span = w * (1.79 + grain() * 0.168)
+      const horizontal = V(Math.cos(b), 0, Math.sin(b)).multiplyScalar(span)
+      const base = (near ? end : fork).clone().addScaledVector(axis, -0.04)
+      base.y -= 0.1
+      const crown = end
+        .clone()
+        .addScaledVector(axis, (i === 0 ? -0.09 : 0.175) * w)
+      crown.y = y + h - (i === 0 ? 0 : height * (0.04 + grain() * 0.21))
+      // Fold each cluster on the real fork, with a different sweep on
+      // each side. Even in a grazing view one half retains its profile.
+      const mid = u + 0.002 + 0.496 * pivot
+      for (const sign of [-1, 1]) {
+        const extent = sign < 0 ? -pivot : 1 - pivot
+        const dir = horizontal
+          .clone()
+          .multiplyScalar(extent * 0.916)
+          .addScaledVector(
+            axis,
+            -Math.abs(extent) * span * (0.19 + grain() * 0.29),
+          )
+        const outerBase = base.clone().add(dir)
+        const outerCrown = crown.clone().add(dir)
+        outerCrown.y -= height * (i ? 0.024 : 0.066)
+        const tint = color.clone().multiplyScalar(1 + 0.26 * axis.dot(sun))
+        if (tall) tint.multiply(C(0xe4ddc7))
+        trees.quad(
+          base,
+          outerBase,
+          outerCrown,
+          crown,
+          tint,
+          [mid, bottom, u + (sign < 0 ? 0.002 : 0.498), tall ? 0.998 : 0.498],
+          0.4,
+        )
+      }
     }
   }
   const frond = makeMat({
     map: paint(512, 128, (c, w, h) => {
-      c.fillStyle = '#c3c3ac'
-      c.fillRect(0, 61, 512, 5)
+      c.fillStyle = '#c8bd83'
+      c.beginPath()
+      c.moveTo(0, 59)
+      c.lineTo(512, 64)
+      c.lineTo(0, 69)
+      c.fill()
+      // Keep four circuit random draws per blade as in the original.
       for (let i = 0; i < 93; i++)
-        for (let s of [-1, 1]) {
-          c.fillStyle =
-            'hsl(' + (69 + 25 * rnd()) + ',46%,' + (30 + rnd() * 36) + '%)'
+        for (const s of [-1, 1]) {
+          const hue = 75 + 31 * rnd()
+          const value = 33 + rnd() * 19
+          const reach = 0.65 + rnd() * 0.35
+          const sweep = 31 + rnd() * 28
+          const x = i * 4.92 + grain() * 4
+          const y = s * reach * 65 * Math.sin(i * 0.033) ** 0.58
+          if (grain() < 0.086) continue
+          c.fillStyle = 'hsl(' + hue + ',35%,' + value + '%)'
           c.beginPath()
-          let x = i * 5.2,
-            y =
-              64 + s * (0.72 + rnd() * 0.28) * 63 * Math.sin(i * 0.032) ** 0.64
-          c.moveTo(x, 65)
-          c.lineTo(x + 13, 65)
-          c.lineTo(x + 32 + rnd() * 25, y)
+          c.moveTo(x, 64)
+          c.lineTo(x + 8, 64)
+          c.quadraticCurveTo(
+            x + 14 + sweep * 0.1,
+            64 + y * 0.6,
+            x + sweep,
+            64 + y,
+          )
+          c.quadraticCurveTo(x + sweep * 0.32, 64 + y * 0.86, x, 64)
           c.fill()
         }
     }),
     alphaTest: 0.33,
+    alphaToCoverage: true,
   })
   const palms = new Buff(frond)
   function palm(p, h) {
-    let root = p.clone(),
-      top = p.clone().add(V(rnd() * 1.36 - 0.68, h, rnd() * 1.5 - 0.75))
-    // Vary the crown and break up the trunk silhouette with old leaf scars.
+    underTree(p, 4.7)
+    const root = p.clone()
+    const top = p.clone().add(V(rnd() * 1.36 - 0.68, h, rnd() * 1.5 - 0.75))
     root.y -= 3.5
-    pole(fill, root, top, 0.196, 0x714e40, 7, 0.113)
-    pole(fill, root.clone().lerp(top, 0.919), top, 0.162, 0x7e6438, 6, 0.247)
-    for (let j = 0; j < 7; j++) {
-      const v = 0.47 + j * 0.074
-      pole(
-        fill,
-        root.clone().lerp(top, v - 0.016),
-        root.clone().lerp(top, v),
-        0.13,
-        0x917254,
-        5,
-        0.171 - 0.026 * v,
+    const bend = V(grain() * 0.91 - 0.455, 0, grain() * 0.91 - 0.455)
+    const girth = 0.86 + 0.3 * grain()
+    let ring = trunkRing(root, 0.295 * girth, 7, p.x)
+    let prev = 0
+    // Lean out of the root and curve back as the crown seeks sunlight.
+    for (const [t, r, tint] of [
+      [0.27, 0.222, 0xb7ae9d],
+      [0.46, 0.177, 0xe5ddcb],
+      [0.68, 0.16, 0xe7e1d4],
+      [0.88, 0.149, 0xded8c3],
+      [0.955, 0.233, 0xb4a479],
+      [1, 0.175, 0x9c9859],
+    ]) {
+      const pt = root
+        .clone()
+        .lerp(top, t)
+        .addScaledVector(bend, Math.sin(t * PI))
+      ring = bark(
+        ring,
+        trunkRing(pt, girth * r, 7, p.x),
+        true,
+        tint,
+        prev * 3.5,
+        t * 3.5,
       )
+      prev = t
     }
+    const crown = top.clone()
+    crown.y -= 0.18
+    const wind = V(-0.25, 0, 0.08).multiplyScalar(0.15 + grain())
+    const size = 0.91 + 0.2 * grain()
     for (let i = 0; i < 17; i++) {
-      let a = i * 2.4 + p.x * 1.1 + p.z * 0.37,
-        axis = V(Math.cos(a), 0, Math.sin(a)),
-        R = V(-axis.z, 0, axis.x),
-        k = (i + 1) / 17,
-        len = 2.37 + rnd() * 1.42
-      const pt = (u, s) =>
-        top
+      const a = i * 2.4 + p.x * 1.1 + p.z * 0.37 + 0.35 * grain()
+      const axis = V(Math.cos(a), 0, Math.sin(a))
+      const R = V(-axis.z, 0, axis.x)
+      const k = (i + grain()) / 17
+      const len = (2.48 + rnd() * 1.34) * size
+      const width = 0.59 + 0.21 * grain()
+      const twist = (grain() - 0.5) * 0.82
+      const reach = 0.39 + 0.81 * Math.sin(k * 2.63)
+      const lift = 1.41 - k * 1.54 + 0.22 * (grain() - 0.5)
+      const arch = 0.57 + 0.34 * grain()
+      const tint = C(
+        k > 0.84 ? 0xc39057 : k > 0.59 ? 0x96a475 : 0xc9dfa8,
+      ).multiplyScalar(0.73 + grain() * 0.3)
+      // Fold along the midrib. Drooping edges and a different torsion
+      // for each blade retain a profile when seen nearly edge-on.
+      const section = (u) => {
+        const mid = crown
           .clone()
-          .addScaledVector(axis, u * len * (0.43 + 0.74 * k))
-          .addScaledVector(up, len * u * (1.34 - k * 1.29) - len * u * u * 0.67)
-          .addScaledVector(R, s * 0.54)
-      for (let j = 0; j < 5; j++) {
-        let u = j * 0.2
-        palms.quad(
-          pt(u, -1),
-          pt(u + 0.2, -1),
-          pt(u + 0.2, 1),
-          pt(u, 1),
-          k > 0.86 ? 0x988854 : k > 0.63 ? 0x839449 : 0xbfc878,
-          [u, 0, u + 0.2, 1],
-        )
+          .addScaledVector(axis, len * u * reach)
+          .addScaledVector(up, len * u * (lift - u * arch))
+          .addScaledVector(wind, u * u)
+        const edge = (s) =>
+          mid
+            .clone()
+            .addScaledVector(R, s * width)
+            .addScaledVector(up, width * (-0.41 + s * twist * u))
+        return [edge(-1), mid, edge(1)]
+      }
+      let start = section(0)
+      for (let j = 0; j < 4; j++) {
+        const u = j * 0.25,
+          end = section(u + 0.25)
+        for (let side = 0; side < 2; side++)
+          palms.quad(
+            start[side],
+            end[side],
+            end[side + 1],
+            start[side + 1],
+            tint,
+            [u, side * 0.5, u + 0.25, (side + 1) * 0.5],
+            0.83,
+          )
+        start = end
       }
     }
   }
@@ -2229,7 +2966,8 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         i % 2 ? white : red,
       )
   }
-  for (let b of [fill, steel, leaves, trees, palms, buildings]) b.finish(scene)
+  sectors(steel.finish(scene))
+  for (let b of [fill, leaves, trees, palms, buildings]) b.finish(scene)
   const tower = new T.Group(),
     wheel = new T.Group()
   scene.add(tower)

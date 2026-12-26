@@ -379,7 +379,13 @@ function atmosphere(day, storm) {
   return m
 }
 
-export function weather(scene, renderer, { key, fill, bounce, farSun }, tex) {
+export function weather(
+  scene,
+  renderer,
+  { key, fill, bounce, farSun },
+  tex,
+  eyes,
+) {
   const lights = [key, farSun, fill, bounce]
   const day = {
     farPosition: farSun.position.clone(),
@@ -408,6 +414,37 @@ export function weather(scene, renderer, { key, fill, bounce, farSun }, tex) {
     water = null,
     rain = null
   const pulse = { value: 0 }
+  // Clear coats, visor and metal should reflect the selected sky. Reuse
+  // one cubemap and rebuild only on a weather change. The static shadow
+  // map must also be captured without cars, rain or the pit crews.
+  const scenery = new Set(scene.children)
+  function capture() {
+    const hidden = scene.children.filter((o) => o.visible && !scenery.has(o))
+    const domes = sky.map(([o]) => o.position.clone())
+    const follow = key.shadow.autoUpdate
+    const focus = key.target.position.clone()
+    const source = key.position.clone()
+    try {
+      for (const o of hidden) o.visible = false
+      for (const [o] of sky) o.position.copy(eyes.position)
+      if (water) water.amount.value = 0
+      key.shadow.autoUpdate = false
+      key.shadow.needsUpdate = farSun.shadow.needsUpdate = true
+      key.target.position.copy(eyes.position)
+      key.position.copy(eyes.position).addScaledVector(sun, 73)
+      scene.environment = null
+      eyes.update(renderer, scene)
+    } finally {
+      scene.environment = eyes.renderTarget.texture
+      key.target.position.copy(focus)
+      key.position.copy(source)
+      key.shadow.autoUpdate = follow
+      key.shadow.needsUpdate = true
+      for (const [i, [o]] of sky.entries()) o.position.copy(domes[i])
+      for (const o of hidden) o.visible = true
+    }
+  }
+  capture()
   function configure(mode) {
     const storm = mode === 2
     active = mode
@@ -429,6 +466,7 @@ export function weather(scene, renderer, { key, fill, bounce, farSun }, tex) {
         )
       for (const record of stripes) {
         const m = (record[2] = record[1].clone())
+        m.onBeforeCompile = record[1].onBeforeCompile
         m.normalScale.multiplyScalar(0.44)
         m.roughness = 0.32
         m.color.multiplyScalar(0.75)
@@ -499,7 +537,7 @@ export function weather(scene, renderer, { key, fill, bounce, farSun }, tex) {
       farSun.position
         .copy(farSun.target.position)
         .addScaledVector(sun, 1100 / sun.length())
-    farSun.shadow.needsUpdate = true
+    capture()
   }
   function update(mode, cam, r, time, dt, quality = 2) {
     mode = mode === 2 || mode === 1 ? mode : 0

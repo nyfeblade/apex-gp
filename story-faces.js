@@ -462,8 +462,52 @@ function complexion(mesh, fem) {
     }
   }
 }
+// One procedural atlas for both characters. Each lane contains curved
+// individual fibres with varied thickness, root density and split ends.
+// Keeping colour and coverage together allows hardware mip filtering in
+// wider shots without swapping to a separate, darker material.
+function fibreAtlas() {
+  if (textures.has('fibres')) return textures.get('fibres')
+  const canvas = document.createElement('canvas')
+  canvas.width = 768
+  canvas.height = 512
+  const ctx = canvas.getContext('2d')
+  let state = 41913
+  const sample = () =>
+    (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 4294967296
+  for (let lane = 0; lane < 6; lane++) {
+    const size = lane >> 1
+    const count = [72, 50, 34][size]
+    for (let i = 0; i < count; i++) {
+      const centre = lane * 128 + 64
+      const x = (sample() - 0.5) * 83
+      const bend = sample() - 0.5
+      const length = 382 + sample() * 125 - 0.54 * Math.abs(x) - size * 8
+      const tone = Math.round(86 + sample() * 166)
+      ctx.lineWidth = 1.28 + sample() * (1.03 + size * 0.76)
+      ctx.strokeStyle = 'rgb(' + tone + ',' + tone + ',' + tone + ')'
+      ctx.beginPath()
+      const root = 4 + sample() * 25
+      ctx.moveTo(centre + x * 0.61, root)
+      ctx.bezierCurveTo(
+        centre + x * 1.16,
+        132,
+        centre + x + bend * 17,
+        318,
+        centre + x * 0.87 + bend * 24,
+        length,
+      )
+      ctx.stroke()
+    }
+  }
+  const map = new T.CanvasTexture(canvas)
+  map.anisotropy = 2
+  textures.set('fibres', map)
+  return map
+}
+
 function locks(root, fem) {
-  // Tapered bundles, a few fine fibres and shorter wisps break up the hairline.
+  // Tapered bundles and fine isolated wisps share one geometry and draw call.
   let seed = fem ? 624927 : 15753
   function rand() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -475,44 +519,75 @@ function locks(root, fem) {
     colors = [],
     idx = []
   const v = (points) => points.map((p) => V(...p))
+  const uv = [],
+    movement = []
+  // A curved strip follows each authored centreline. Its width axis tracks
+  // the skull, not the camera. Carry the previous frame over curls so the
+  // two sides cannot swap when a lock turns out from the surface.
   function strand(keys, radius, shade) {
     const line = new T.CatmullRomCurve3(v(keys))
-    const n = radius < 0.0004 ? 8 : radius < 0.0011 ? 13 : 21,
-      k = radius < 0.0011 ? 3 : 5
-    line.arcLengthDivisions = n * 2
-    const frames = line.computeFrenetFrames(n, false)
-    const base = vertices.length / 3,
-      c = new T.Color(fem ? 0x38241b : 0x251b18).multiplyScalar(shade)
+    const broad = radius > 0.00118
+    const n =
+      fem && keys.length > 4 ? 17 : broad ? 16 : radius > 0.0004 ? 12 : 9
+    const lanes = broad ? 3 : 2
+    const base = vertices.length / 3
+    const c = new T.Color(fem ? 0x412c22 : 0x2c201c).multiplyScalar(shade)
+    const phase = base * 1.814
+    const group = (broad ? 0 : radius > 0.0004 ? 2 : 4) + (base % 7 > 3 ? 1 : 0)
+    const width = radius * (broad ? (fem ? 1.46 : 1.35) : fem ? 1.05 : 1.26)
+    const path = line.getPoints(n)
+    const axis = V(),
+      prev = V(),
+      across = V(),
+      up = V(),
+      p = V(),
+      normal = V()
     for (let j = 0; j <= n; j++) {
       const u = j / n,
-        center = line.getPointAt(u),
-        r =
-          radius *
-          (0.12 +
-            0.88 * Math.pow(Math.sin(Math.PI * Math.pow(u, 1.16)), 0.66)) *
-          (1 - u * 0.67)
-      const tint = 0.37 + 0.64 * Math.sin(Math.PI * u) + 0.41 * u
-      const shaft = frames.tangents[j]
-      const scalp = center
-        .clone()
-        .sub(V(0, 0.028, -0.007))
+        center = path[j]
+      axis
+        .copy(path[Math.min(n, j + 1)])
+        .sub(path[Math.max(0, j - 1)])
         .normalize()
-      for (let a = 0; a < k; a++) {
-        const m = (a * 2 * Math.PI) / k
-        const normal = frames.normals[j]
-          .clone()
-          .multiplyScalar(Math.sin(m))
-          .addScaledVector(frames.binormals[j], Math.cos(m))
-        vertices.push(...center.clone().addScaledVector(normal, r).toArray())
-        // Broad bundles share a smooth groom normal, while their actual
-        // centreline controls the two specular lobes.
-        normals.push(...normal.lerp(scalp, 0.54).normalize().toArray())
-        fibres.push(shaft.x, shaft.y, shaft.z, shade)
+      up.set(center.x, center.y - 0.025, center.z + 0.006).normalize()
+      across.crossVectors(up, axis)
+      if (across.lengthSq() < 0.003) across.copy(j ? prev : V(1, 0, 0))
+      across.normalize()
+      if (j) {
+        if (across.dot(prev) < 0) across.negate()
+        across
+          .lerp(prev, 0.58)
+          .addScaledVector(axis, -across.dot(axis))
+          .normalize()
+      }
+      prev.copy(across)
+      const s =
+        (0.18 + 0.82 * Math.sin(Math.PI * Math.pow(u, 0.86)) ** 0.68) *
+        (1 - 0.33 * u)
+      const tip = u * u * (broad ? 0.45 : 0.94)
+      const tint = 0.41 + 0.61 * Math.sin(Math.PI * 0.91 * u) + 0.22 * u
+      for (let a = 0; a < lanes; a++) {
+        const f = a / (lanes - 1),
+          k = 2 * f - 1
+        p.copy(center)
+          .addScaledVector(
+            across,
+            width * s * (k + 0.093 * Math.sin(u * 7 + phase)),
+          )
+          .addScaledVector(up, radius * s * (0.71 - 0.2 * k * k))
+        normal
+          .copy(up)
+          .addScaledVector(across, 0.36 * k)
+          .normalize()
+        vertices.push(p.x, p.y, p.z)
+        normals.push(normal.x, normal.y, normal.z)
+        fibres.push(axis.x, axis.y, axis.z, shade)
+        movement.push(tip, Math.sin(phase))
         colors.push(c.r * tint, c.g * tint, c.b * tint)
-        if (j) {
-          const i = base + (j - 1) * k + a,
-            l = base + (j - 1) * k + ((a + 1) % k)
-          idx.push(i, i + k, l, l, i + k, l + k)
+        uv.push((group + 0.027 + f * 0.946) / 6, 1 - u)
+        if (j && a) {
+          const q = base + j * lanes + a
+          idx.push(q - lanes - 1, q - lanes, q, q - lanes - 1, q, q - 1)
         }
       }
     }
@@ -533,80 +608,72 @@ function locks(root, fem) {
     }
   }
   if (!fem) {
-    for (let i = 0; i < 139; i++) {
-      const x = (rand() - 0.5) * 0.14,
-        w = Math.abs(x) / 0.07,
-        z = rand() * 0.096 - 0.037,
-        k = rand() - 0.5
-      const y =
-        0.132 -
-        0.044 * w * w -
-        0.021 * ((z - 0.026) / 0.07) ** 2 +
-        rand() * 0.01
-      curl(
-        [
-          [x, y - 0.017, z],
-          [x - 0.009, y + 0.001, z + 0.007],
-          [x + 0.025 * k, y + 0.008, z + 0.023],
-          [x + 0.011, y - 0.001, z + 0.037],
-          [x + 0.008, y - 0.021, z + 0.041],
-        ],
-        0.0041 + rand() * 0.0042,
-      )
+    // Successive rows overlap from the occiput to the brow. Each guide
+    // curls slightly differently, but all follow the same growth direction.
+    const crown = (x, z) => {
+      const d = Math.abs(x) / 0.07
+      return 0.148 - 0.022 * d * d - 0.02 * d ** 6 - 0.024 * (z / 0.092) ** 2
     }
-    for (const side of sides)
-      for (let i = 0; i < 26; i++) {
-        const z = 0.063 - rand() * 0.143,
-          y = 0.105 - Math.abs(z) * 0.426 + rand() * 0.014
-        const r = 0.074 - z * z * 2.9
+    for (let row = 0; row < 5; row++) {
+      for (let i = 0; i < 57; i++) {
+        const x = (i + rand() - 28.5) * 0.00236
+        const d = x / 0.071
+        const z = -0.076 + 0.031 * row + 0.014 * (rand() - 0.5) - 0.008 * d * d
+        const lift = 0.006 * rand()
+        const sweep = 0.014 - 0.008 * d - 0.007 * d * d
+        const bend = 0.008 * (rand() - 0.5)
+        const point = (dx, dz, dy) => [
+          x + dx,
+          crown(x + dx, z + dz) + lift + dy,
+          z + dz,
+        ]
         curl(
           [
-            [side * (r - 0.024), y - 0.002, z - 0.007],
-            [side * (r - 0.009), y + 0.01, z - 0.016],
-            [side * r, y, z],
-            [side * (r + 0.003), y - 0.014, z + 0.014],
-            [side * (r - 0.002), y - 0.023, z + 0.004],
+            point(-0.004, -0.012, -0.026),
+            point(-0.002, 0, -0.008),
+            point(0.005 + bend, 0.013, 0.001),
+            point(sweep + bend, 0.03, 0.003),
+            point(sweep - 0.001, 0.046, -0.003),
+            point(sweep - 0.006, 0.056, -0.016),
           ],
-          0.0026 + rand() * 0.0022,
+          0.0028 + rand() * 0.003,
         )
       }
-    // Irregular overlapping arcs carry the curls from crown to fringe.
-    for (let i = 0; i < 76; ++i) {
-      const x = (rand() - 0.5) * 0.131,
-        w = x / 0.07,
-        y = 0.124 - 0.037 * w * w + rand() * 0.012,
-        z = 0.088 - 0.036 * w * w + rand() * 0.01,
-        turn = (rand() - 0.36) * 0.033
-      curl(
-        [
-          [x, y - 0.021, z - 0.046],
-          [x - 0.008, y, z - 0.034],
-          [x - turn * 0.6, y + 0.004, z - 0.016],
-          [x + turn, y - 0.011, z + 0.006],
-          [x + turn * 0.94 - 0.004, y - 0.03, z + 0.008],
-          [x - 0.002, y - 0.034, z - 0.002],
-        ],
-        0.0045 + rand() * 0.0042,
-      )
     }
-    for (let i = 0; i < 59; i++) {
-      const x = (i / 58 - 0.5) * 0.12,
-        w = x / 0.06,
-        z = 0.101 - 0.035 * w * w,
-        y = 0.105 - 0.029 * w * w + rand() * 0.008,
-        k = rand() - 0.5
+    for (const side of sides)
+      for (let i = 0; i < 56; i++) {
+        const z = 0.067 - rand() * 0.155
+        const y = 0.115 - 0.019 * (z / 0.08) ** 2 + rand() * 0.008
+        const x = 0.079 - 0.012 * (z / 0.075) ** 2
+        curl(
+          [
+            [side * (x - 0.026), y + 0.002, z - 0.008],
+            [side * (x - 0.012), y + 0.007, z + 0.003],
+            [side * x, y - 0.008, z + 0.012],
+            [side * (x + 0.004), y - 0.028, z + 0.018],
+            [side * (x - 0.001), y - 0.041, z + 0.015],
+          ],
+          0.0016 + rand() * 0.0019,
+        )
+      }
+    for (let i = 0; i < 95; i++) {
+      const x = (i + rand() - 47.5) * 0.00136
+      const d = x / 0.065
+      const z = 0.105 - 0.03 * d * d + 0.003 * rand()
+      const y = 0.115 - 0.023 * d * d + 0.005 * rand()
+      const bend = 0.008 * Math.sin(7 * d) - 0.008 * d + 0.009 * rand()
       const end =
-        0.062 + rand() * 0.029 - 0.009 * w * w - 0.007 * Math.sin(w * 6.2)
+        0.057 + 0.019 * rand() - 0.007 * d * d - 0.016 * Math.sin(d * 6 + 0.5)
       curl(
         [
-          [x - 0.009, y - 0.006, z - 0.033],
-          [x - 0.013, y + 0.004, z - 0.02],
-          [x + 0.021 * k, y - 0.007, z - 0.003],
-          [x + 0.014 * k + 0.003, (y + end) / 2, z + 0.006],
-          [x + 0.021 * k, end, z + 0.006],
-          [x + 0.015 * k - 0.004, end - 0.001, z + 0.003],
+          [x - 0.02, y - 0.003, z - 0.048],
+          [x - 0.014, y + 0.012, z - 0.028],
+          [x - 0.002, y + 0.009, z - 0.008],
+          [x + bend, y - 0.003, z + 0.005],
+          [x + bend - 0.001, 0.5 * (y + end), z + 0.011],
+          [x + bend - 0.012, end, z + 0.007],
         ],
-        0.0026 + rand() * 0.0029,
+        0.0016 + 0.0024 * rand(),
       )
     }
   } else {
@@ -906,24 +973,251 @@ function locks(root, fem) {
       )
     }
   }
+  // Hair grows out of the temples on a slight diagonal. Blend back into
+  // the shorter cut above the ears, keeping the headband clear on Mara.
+  if (!fem)
+    for (const side of sides) {
+      for (let i = 0; i < 124; i++) {
+        const t = rand(),
+          z = 0.074 - 0.147 * t
+        const x = 0.082 - 0.014 * (z / 0.073) ** 2
+        const y = 0.118 - 0.018 * (z / 0.075) ** 2 + rand() * 0.012
+        const height = 0.018 + rand() * 0.021
+        const du = rand() * 0.006 - 0.003
+        const dz = 0.013 * Math.sin(6 * t)
+        strand(
+          [
+            [side * (x - 0.035), y - 0.006, z - 0.009],
+            [side * (x - 0.021), y + 0.006, z - 0.007],
+            [side * (x - 0.007), y - 0.007, z + 0.006],
+            [side * (x + du), y - 0.027, z + 0.006 + dz],
+            [side * (x + du + 0.002), y - 0.052, z + dz],
+            [side * (x - 0.005), height, z - 0.009 + dz],
+          ],
+          0.0013 + rand() * 0.00166,
+          0.64 + rand() * 0.92,
+        )
+      }
+      for (let i = 0; i < 92; i++) {
+        const x = side * rand() * 0.062
+        const w = x / 0.062
+        const end =
+          0.069 + 0.019 * rand() - 0.012 * w * w - 0.008 * Math.cos(8 * w)
+        const z = 0.103 - 0.029 * w * w
+        const sweep = 0.009 * Math.sin(w * 8) + 0.011 * rand() - 0.007 * w
+        const width = 0.00045 + rand() * 0.00163
+        strand(
+          [
+            [x - 0.012, 0.108 - 0.022 * w * w, z - 0.025],
+            [x - 0.008, 0.106 - 0.025 * w * w, z - 0.002],
+            [x, 0.096 - 0.019 * w * w, z + 0.004],
+            [x + sweep, 0.078 - 0.016 * w * w, z + 0.008],
+            [x + sweep - 0.012, end, z + 0.006],
+          ],
+          width,
+          0.75 + rand() * 0.76,
+        )
+      }
+    }
+  // Short new growth either side of the part and small wisps in front
+  // of the temples. Vary their direction and length independently.
+  if (fem) {
+    for (let i = 0; i < 91; i++) {
+      const j = rand() - 0.5,
+        dx = 0.013 * j
+      const h = rand() - 0.5
+      const air = rand() * 0.008
+      strand(
+        [
+          [0.02 + dx, 0.113, 0.071],
+          [0.018 + dx, 0.089 + air, 0.102],
+          [0.002 + dx, 0.065 + h * 0.029, 0.109 + air],
+          [-0.023 + dx, 0.048 + h * 0.033, 0.109],
+          [-0.043 + dx, 0.037 + h * 0.029, 0.101],
+          [-0.063 + dx, 0.008 + h * 0.022, 0.064],
+        ],
+        0.00016 + rand() * 0.0003,
+        0.78 + rand() * 1.11,
+      )
+    }
+    for (let i = 0; i < 82; i++) {
+      const x = 0.018 + rand() * 0.014
+      const p = rand()
+      const k = rand() * 0.011 - 0.005
+      strand(
+        [
+          [x, 0.115, 0.062],
+          [x - 0.003, 0.087 + p * 0.02, 0.092],
+          [x + 0.007, 0.07 + p * 0.016, 0.103 + k],
+          [x + 0.022, 0.058 + p * 0.016, 0.093],
+          [x + 0.029 + k, 0.038 + p * 0.014, 0.083],
+          [x + 0.034 + k, 0.001 + p * 0.014, 0.06],
+        ],
+        0.00018 + 0.00023 * rand(),
+        0.83 + rand() * 1.1,
+      )
+    }
+  }
+
+  if (fem) {
+    // Sweep over the crown in front of the comms band. Looser fibres
+    // cross the part in both directions and lift at the temples.
+    for (let i = 0; i < 84; i++) {
+      const p = rand(),
+        x = 0.01 * rand(),
+        z = 0.065 * p
+      const d = 0.004 * rand()
+      strand(
+        [
+          [0.014 + x, 0.118, z - 0.006],
+          [0.026 + x, 0.137 + d - 0.017 * p, z + 0.011],
+          [0.055 + x, 0.126 + d - 0.019 * p, z + 0.028],
+          [0.077 - 0.009 * p, 0.095 + d - 0.028 * p, z + 0.024],
+          [0.079 - 0.009 * p, 0.048, z + 0.009],
+          [0.07 - 0.005 * p, 0.017, z - 0.014],
+        ],
+        0.00084 + rand() * 0.00184,
+        0.58 + rand() * 0.9,
+      )
+    }
+  } else {
+    for (let i = 0; i < 87; i++) {
+      const x = 0.112 * (rand() - 0.5),
+        d = x / 0.055
+      const z = 0.105 - 0.012 * d * d + 0.005 * rand(),
+        h = 0.121 - 0.022 * d * d + 0.012 * rand()
+      const dx = rand() * 0.028 - 0.009 * d
+      strand(
+        [
+          [x - 0.009, h - 0.008, z - 0.039],
+          [x - 0.002, h + 0.008, z - 0.021],
+          [x + dx, h + 0.004, z - 0.009],
+          [x + dx + 0.002, h - 0.006, z + 0.004],
+          [x + dx - 0.009, h - 0.024, z + 0.011],
+          [x + dx - 0.017, h - 0.033 - 0.024 * rand(), z + 0.01],
+        ],
+        0.00043 + rand() * 0.00127,
+        0.99 + rand() * 0.92,
+      )
+    }
+    // Layer shorter curls into the crown where the part turns towards the back.
+    for (const side of sides)
+      for (let i = 0; i < 55; i++) {
+        const z = -0.073 + 0.119 * rand(),
+          x = 0.072 + rand() * 0.006
+        const d = 0.014 * (z / 0.072) ** 2,
+          h = 0.119 - d + 0.006 * rand()
+        strand(
+          [
+            [side * 0.031, h - 0.012, z - 0.013],
+            [side * 0.052, h + 0.008, z],
+            [side * (x - 0.011), h + 0.003, z + 0.012],
+            [side * (x - 0.003), h - 0.016, z + 0.017],
+            [side * x, h - 0.041, z + 0.01],
+            [side * (x - 0.006), h - 0.051, z + 0.005],
+          ],
+          0.0018 + rand() * 0.0018,
+          0.63 + rand() * 0.84,
+        )
+      }
+  }
+
+  if (fem) {
+    for (let i = 0; i < 45; i++) {
+      const h = rand() * 0.01,
+        x = rand() * 0.007
+      strand(
+        [
+          [0.014 + x, 0.116, 0.067],
+          [0.023 + x, 0.091, 0.093],
+          [0.021 + x, 0.077 + h, 0.102],
+          [0.013 + x, 0.062 + h, 0.107],
+          [-0.002 + x, 0.054 + h, 0.109],
+          [-0.008 + x, 0.043 + h, 0.109],
+        ],
+        0.00024 + rand() * 0.00034,
+        0.75 + rand() * 0.84,
+      )
+    }
+  } else {
+    for (const side of sides)
+      for (let i = 0; i < 36; i++) {
+        const x = 0.046 + rand() * 0.016
+        const z = 0.072 + rand() * 0.013
+        strand(
+          [
+            [side * (x - 0.014), 0.101, z - 0.013],
+            [side * x, 0.108, z - 0.004],
+            [side * (x + 0.004), 0.097, z + 0.004],
+            [side * (x + 0.006), 0.085, z + 0.008],
+            [side * (x + 0.002), 0.052 + 0.017 * rand(), z + 0.01],
+          ],
+          0.001 + rand() * 0.00168,
+          0.65 + rand() * 0.85,
+        )
+      }
+  }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setAttribute('fibre', new T.Float32BufferAttribute(fibres, 4))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.setAttribute('motion', new T.Float32BufferAttribute(movement, 2))
   g.setIndex(idx)
   const cap = new T.Mesh(
     g,
     new T.MeshStandardMaterial({
       vertexColors: true,
       side: T.DoubleSide,
-      roughness: 0.74,
+      roughness: 0.84,
+      map: fibreAtlas(),
+      alphaTest: 0.31,
+      alphaToCoverage: true,
     }),
   )
+  // A change in head direction pulls the roots along first. The ends
+  // follow the head with a few centimetres of angular lever arm. Share
+  // the same deformation with the shadow pass and reset across cuts.
+  const lag = V(),
+    prior = new T.Quaternion(),
+    rotation = new T.Quaternion()
+  let previous = -1
+  function follow(t) {
+    const dt = t - previous
+    if (dt < 0 || dt > 0.14 || previous < 0) prior.copy(root.quaternion)
+    else prior.slerp(root.quaternion, 1 - Math.exp(-dt * (fem ? 13 : 19)))
+    rotation.copy(root.quaternion).invert().multiply(prior)
+    lag
+      .set(rotation.x, rotation.y, rotation.z)
+      .multiplyScalar(Math.sign(rotation.w) * (fem ? 1.23 : 0.9))
+      .clampLength(0, fem ? 0.049 : 0.031)
+    previous = t
+  }
+  function followShader(shader) {
+    shader.uniforms.hairLag = { value: lag }
+    shader.vertexShader =
+      'attribute vec2 motion; uniform vec3 hairLag;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        transformed += cross(hairLag,position-vec3(0.,.035,0.)) * motion.x*(.85+.15*motion.y);
+      `,
+      )
+  }
+  cap.customDepthMaterial = new T.MeshDepthMaterial({
+    depthPacking: T.RGBADepthPacking,
+    map: cap.material.map,
+    alphaTest: cap.material.alphaTest,
+    side: T.DoubleSide,
+  })
+  cap.customDepthMaterial.onBeforeCompile = followShader
   // The narrow glint follows the cuticle and a softer, coloured band
   // follows the light refracted through a fibre. Use the garage lights in
   // view space so the highlights move with the actor and camera.
   cap.material.onBeforeCompile = (shader) => {
+    followShader(shader)
     shader.vertexShader =
       'attribute vec4 fibre; varying vec4 vFibre;\n' +
       shader.vertexShader.replace(
@@ -932,9 +1226,14 @@ function locks(root, fem) {
       )
     shader.fragmentShader =
       'varying vec4 vFibre;\n' +
-      shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
+      shader.fragmentShader
+        .replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n normal=normalize(vNormal);',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
         #if NUM_DIR_LIGHTS > 0
           vec3 axis=normalize(vFibre.xyz);
           vec3 viewDir=normalize(vViewPosition);
@@ -947,14 +1246,15 @@ function locks(root, fem) {
             float secondary=exp(-21.*(t-.13)*(t-.13));
             float wrap=smoothstep(-.38,.74,dot(normal,lightDir));
             outgoingLight+=wrap*directionalLights[i].color*
-              (.0046*primary+diffuseColor.rgb*.29*secondary);
+              (.0048*primary+diffuseColor.rgb*.34*secondary);
           }
         #endif
         #include <opaque_fragment>`,
-      )
+        )
   }
   cap.receiveShadow = cap.castShadow = true
   root.add(cap)
+  return follow
 }
 
 // Follow the actual lid margins through each captured expression. Reference
@@ -1115,7 +1415,7 @@ export function face(who) {
   })
   const creases = complexion(skin, fem)
   const bend = collar(skin.geometry, root)
-  locks(root, fem)
+  const settleHair = locks(root, fem)
   const teeth = make('teeth', 'teeth', {
     roughness: 0.52,
     color: 0xf4e7d6,
@@ -1168,12 +1468,34 @@ export function face(who) {
     depthWrite: false,
     side: T.DoubleSide,
   })
-  make('hair', 'hair' + name, {
+  const undercoat = make('hair', 'hair' + name, {
     roughness: 0.9,
-    color: fem ? 0x342620 : 0x775948,
+    color: fem ? 0x46342d : 0x967568,
     alphaTest: 0.36,
     side: T.DoubleSide,
   })
+  undercoat.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+      #include <color_fragment>
+      diffuseColor.rgb=diffuseColor.rgb*.72 + vec3(.006,.0038,.0028);`,
+    )
+  }
+  const scalp = undercoat.geometry.attributes.position
+  for (let i = 0; i < scalp.count; i++) {
+    const x = scalp.getX(i),
+      y = scalp.getY(i),
+      z = scalp.getZ(i)
+    const w = T.MathUtils.smoothstep(y, 0.07, 0.107) * (fem ? 0.12 : 0.17)
+    scalp.setXYZ(
+      i,
+      x * (1 - w * 0.09),
+      0.027 + (y - 0.027) * (1 - w * 0.095),
+      z * (1 - w * 0.105),
+    )
+  }
+  undercoat.geometry.computeVertexNormals()
   for (const s of sides) {
     const eye = make('eye' + s, 'eye', {
       roughness: 0.395,
@@ -1262,6 +1584,7 @@ export function face(who) {
     creases(weights)
     for (const pose of moving) pose(weights)
     if (root.parent) bend()
+    settleHair(t)
     for (const step of sockets) step()
     for (const eye of eyes)
       eye.rotation.set(

@@ -12,6 +12,7 @@ if (!process.argv[2]) {
 } else {
   globalThis.APEX_LAYOUT = +process.argv[2]
   const { road, length, V } = await import('./base.js')
+  const { station } = await import('./course-data.js')
   const { environment } = await import('./world.js')
   const context = new Proxy({}, { get: () => () => context })
   globalThis.document = { createElement: () => ({ getContext: () => context }) }
@@ -63,6 +64,46 @@ if (!process.argv[2]) {
       assert.ok(V(0, 1, 0).transformDirection(cabinTransform).y > 0.99999)
     }
   }
+  for (const [name, channel] of [
+    ['Kerbs and markings', 'finishZone'],
+    ['Armco barriers', 'panelUV'],
+    ['Barrier panels', 'panelUV'],
+  ]) {
+    const attrs = scene.getObjectByName(name).geometry.attributes
+    assert.equal(attrs[channel].count, attrs.position.count, name)
+    assert.ok(attrs[channel].array.every(Number.isFinite), name)
+    if (channel === 'finishZone') {
+      const tags = new Set()
+      for (let i = 0; i < attrs.position.count; i++)
+        tags.add(attrs[channel].getX(i))
+      assert.deepEqual(tags, new Set([0, 1, 2, 3]))
+    }
+  }
+  // Culling is per cell. Every referenced vertex must be inside both
+  // bounds, including triangles that straddle a cell boundary.
+  const groups = new Map()
+  for (const o of scene.children) {
+    if (!o.isMesh) continue
+    const p = o.geometry.attributes.position
+    if (!groups.has(p)) groups.set(p, [])
+    groups.get(p).push(o.geometry)
+  }
+  const vertex = V()
+  for (const [attr, parts] of groups) {
+    if (parts.length < 2) continue
+    const covered = new Uint8Array(attr.count)
+    for (const g of parts) {
+      assert.ok(g.boundingBox && g.boundingSphere)
+      assert.equal(g.index.count % 3, 0)
+      for (const index of g.index.array) {
+        vertex.fromBufferAttribute(attr, index)
+        assert.ok(g.boundingBox.containsPoint(vertex))
+        assert.ok(g.boundingSphere.distanceToPoint(vertex) < 1e-5)
+        covered[index] = 1
+      }
+    }
+    assert.ok(covered.every(Boolean), 'Cell lost scenery vertices')
+  }
   const meshes = [],
     geometry = new Map()
   scene.traverse((o) => {
@@ -71,6 +112,7 @@ if (!process.argv[2]) {
     if (!geometry.has(g)) geometry.set(g, new MeshBVH(g))
     if (!o.isInstancedMesh) {
       meshes.push({
+        object: o,
         bvh: geometry.get(g),
         inverse: o.matrixWorld.clone().invert(),
       })
@@ -79,11 +121,76 @@ if (!process.argv[2]) {
     for (let i = 0; i < o.count; i++) {
       o.getMatrixAt(i, cabinTransform)
       meshes.push({
+        object: o,
         bvh: geometry.get(g),
         inverse: o.matrixWorld.clone().multiply(cabinTransform).invert(),
       })
     }
   })
+  // A board can be well outside the track yet disappear behind a post.
+  // Check real sight lines at eye height to the numeral area and lenses.
+  function sight(s, object, i, x, y) {
+    const from = road(s, 0, 0.82).p
+    const corners = object.geometry.attributes.position
+    const point = (n) =>
+      V()
+        .fromBufferAttribute(corners, i * 4 + n)
+        .applyMatrix4(object.matrixWorld)
+    const target = point(0)
+      .lerp(point(1), x)
+      .lerp(point(3).lerp(point(2), x), y)
+    for (const [key, { bvh, inverse, object: mesh }] of meshes.entries()) {
+      if (mesh === object) continue
+      const origin = from.clone().applyMatrix4(inverse)
+      const diff = target.clone().applyMatrix4(inverse).sub(origin)
+      const length = diff.length()
+      const hit = bvh.raycastFirst(
+        new T.Ray(origin, diff.normalize()),
+        T.DoubleSide,
+        0,
+        length - 0.002,
+      )
+      assert(
+        !hit,
+        object.name +
+          ' ' +
+          i +
+          ' blocked from ' +
+          s +
+          ' by ' +
+          (mesh.name || key) +
+          ' at ' +
+          hit?.distance,
+      )
+    }
+  }
+  const board = scene.getObjectByName('Braking boards')
+  assert.equal(board.geometry.attributes.position.count, 24 * 4)
+  let index = 0
+  for (const ref of [619, 850, 1432, 1795, 1999, 2326, 2560, 2711]) {
+    for (const d of [50, 100, 150]) {
+      const s = station(ref) - d
+      const lower = V().fromBufferAttribute(
+        board.geometry.attributes.position,
+        index * 4,
+      )
+      const frame = road(s)
+      assert(
+        Math.abs(lower.clone().sub(frame.p).dot(frame.f.setY(0).normalize())) <
+          0.047,
+      )
+      assert(lower.y - frame.p.y > 4.3)
+      for (const x of [0.2, 0.5, 0.8]) sight(s - 28, board, index, x, 0.5)
+      index++
+    }
+  }
+  assert.equal(world.lights.length, 5)
+  for (let j = 1; j <= 5; j++) {
+    const signal = scene.getObjectByName('Start signal ' + j)
+    assert.equal(signal.geometry.attributes.position.count, 16)
+    for (let i = 0; i < 4; i++)
+      for (const y of [0.27, 0.5, 0.73]) sight(-19, signal, i, 0.5, y)
+  }
   const hits = new Map(),
     local = new T.Matrix4()
   function section(s, l, r) {
