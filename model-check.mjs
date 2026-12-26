@@ -4,6 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
+import { MeshBVH } from 'three-mesh-bvh'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { pitCorner } from './pit-upright.js'
+import { wheelTeam } from './stop-motion.js'
 import { face } from './story-faces.js'
 import * as T from 'three'
 import { actor } from './story-actors.js'
@@ -75,6 +79,74 @@ function validate(root, label) {
     assert(n > 0, label + ' empty mesh')
   })
 }
+// Sweep the actual service copies over each complete upright. Test seated
+// contact as well as clearance while pulling, rotating and refitting.
+function checkCorner(real, name, detailed) {
+  const front = name.startsWith('Front'),
+    s = name.endsWith('R') ? 1 : -1
+  const root = new T.Group()
+  const { prepare, assembly } = pitCorner(root, front, s, detailed)
+  const unit = real.clone(true)
+  prepare(unit)
+  const wheel = {
+    front,
+    s,
+    real: real.clone(),
+    old: { unit },
+    fresh: { unit: unit.clone(true) },
+    captureSpin: 1.7,
+  }
+  const barrel = unit.children.find(
+    (o) => o.geometry.name === 'Open wheel barrel',
+  )
+  assert(barrel)
+  validate(unit, 'carried wheel')
+  validate(root, 'brake')
+  const all = unit.children.map((o) => {
+    o.updateMatrix()
+    const g = o.geometry.clone().applyMatrix4(o.matrix)
+    for (const name in g.attributes)
+      if (name !== 'position') g.deleteAttribute(name)
+    return g
+  })
+  const merged = mergeGeometries(all)
+  merged.boundsTree = new MeshBVH(merged)
+  assembly.updateMatrix()
+  const drum = new MeshBVH(
+    assembly.geometry.clone().applyMatrix4(assembly.matrix),
+  )
+  const q = new T.Matrix4()
+  const rig = {
+    gun() {
+      return [new T.Vector3(), new T.Vector3()]
+    },
+    mechanic() {},
+  }
+  const x = (front ? 0.835 : 0.808) * s,
+    z = front ? -1.721 : 1.804
+  const lag = (front ? 0 : 0.067) + (s > 0 ? (front ? 0.039 : 0.018) : 0)
+  let tested = 0
+  for (let i = 35; i <= 150; i++) {
+    const time = i / 120 + lag
+    if (!wheelTeam(rig, wheel, time, 0.105)) continue
+    for (const { unit } of [wheel.old, wheel.fresh]) {
+      const pos = unit.position.clone().sub(new T.Vector3(x, 0.47, z))
+      // Permit face contact at the seat. Move 0.05 mm along the axle to
+      // distinguish coplanar mounting surfaces from a penetrating triangle.
+      pos.x += s * 0.00005
+      q.compose(pos, unit.quaternion, unit.scale)
+      assert(
+        !drum.intersectsGeometry(merged, q),
+        name + ' wheel intersects brake at ' + time,
+      )
+      tested++
+    }
+  }
+  assert.equal(tested, 230)
+  q.makeTranslation(-s * 0.0001, 0, 0)
+  assert(drum.intersectsGeometry(merged, q), name + ' missed mounting face')
+}
+
 const scene = new T.Scene()
 const flags = marshals(scene)
 flags({ sc: 1, scX: 0, scS: 64, elapsed: 1, player: { s: 58 } })
@@ -141,6 +213,8 @@ for (const name of ['mara', 'nico']) {
 validate(scene, 'race control and garage')
 const factory = garage(textures)
 const player = factory.create()
+for (const [name, wheel] of Object.entries(player.wheels))
+  checkCorner(wheel, name, true)
 let hoop
 player.root.traverse((o) => {
   if (o.geometry?.name === 'Continuous halo') hoop = o.geometry
@@ -176,11 +250,17 @@ for (const [i, color] of colors.entries()) {
   for (const distance of [6, 40]) {
     other.move(55, 0, 0.02, distance)
     validate(other.root, 'rival ' + i)
+    if (i === 0)
+      for (const [name, wheel] of Object.entries(other.wheels))
+        checkCorner(wheel, name, false)
     for (const wheel of Object.values(other.wheels)) {
       assert(wheel.children.find((o) => o.geometry.type === 'PlaneGeometry'))
     }
   }
 }
+console.log(
+  'Brake and wheel mesh clearance verified at 120 Hz for all four corners on player and both rival detail levels',
+)
 console.log(
   visited.size +
     ' unique meshes checked for finite geometry, valid indices and transforms',

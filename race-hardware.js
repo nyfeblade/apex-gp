@@ -8,7 +8,7 @@ import { V, mesh, PI, TAU } from './base.js'
 const dark = 0x11151b,
   edge = 0x393e47,
   steel = 0x9599a2
-function batch() {
+export function batch() {
   const pieces = []
   function add(g, shade, x = 0, y = 0, z = 0) {
     g.translate(x, y, z)

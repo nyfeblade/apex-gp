@@ -1,3 +1,4 @@
+import { pitCorner } from './pit-upright.js'
 import { transfer } from './wing-service.js'
 import { wheelTeam, support } from './stop-motion.js'
 import * as T from 'three'
@@ -26,20 +27,22 @@ export function service(scene, hero, factory, detailed = true) {
   scene.add(root)
   root.visible = false
   const rig = teamRig(root, factory.badges, detailed)
-  const { box, ball, rod } = rig
+  const { box } = rig
   const wheels = []
   for (const [name, real] of Object.entries(hero.wheels)) {
     const front = name.startsWith('Front'),
       s = name.endsWith('L') ? -1 : 1
+    const { assembly, prepare } = pitCorner(root, front, s, detailed)
     function copy() {
       const unit = real.clone(true)
+      prepare(unit)
       root.add(unit)
       const face = unit.children.find(
         (m) => m.geometry?.type === 'PlaneGeometry',
       )
       return { unit, face }
     }
-    wheels.push({ front, s, real, old: copy(), fresh: copy() })
+    wheels.push({ front, s, real, assembly, old: copy(), fresh: copy() })
   }
   const signals = sides.map((s, i) =>
     mesh(
@@ -176,34 +179,8 @@ export function service(scene, hero, factory, detailed = true) {
         p.team,
         p.service ? p.compound : p.nextTyre,
       )
-      if (swap) {
-        rod(V(s * 0.625, y, z), V(s * 0.821, y, z), 0.165, black)
-        rod(V(s * 0.779, y, z), V(s * 0.817, y, z), 0.163, metal)
-        rod(V(s * 0.81, y, z), V(s * 0.98, y, z), 0.049, chrome)
-        for (let j = 0; j < 24; j++) {
-          const a = (j * Math.PI) / 12
-          ball(
-            V(s * 0.822, y + Math.sin(a) * 0.133, z + Math.cos(a) * 0.133),
-            0.008,
-            0.009,
-            0.009,
-            black,
-          )
-          if (j % 4 === 0)
-            ball(
-              V(s * 0.828, y + Math.sin(a) * 0.084, z + Math.cos(a) * 0.084),
-              0.017,
-              0.014,
-              0.014,
-              chrome,
-            )
-        }
-        for (let k = 0; k < 9; k++) {
-          const at = 0.844 + k * 0.015
-          rod(V(s * at, y, z), V(s * (at + 0.006), y, z), 0.05, metal)
-        }
-        box(V(s * 0.833, y, z + 0.131), 0.064, 0.182, 0.074, 0xbf3726)
-      }
+      w.assembly.visible = swap
+      if (swap) w.assembly.position.set(s * x, y, z)
     }
     for (const s of sides) support(rig, s, time, end, lift, col)
     // Preserve the actual damaged (and potentially missing) halves until
