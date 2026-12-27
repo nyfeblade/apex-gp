@@ -6,7 +6,20 @@ import * as T from 'three'
 // every draw and the geometry of both drivers in split screen.
 let installed = false
 function mark(m) {
-  if (!m || m.transparent || m.defines?.APEX_CAR) return
+  if (!m || m.defines?.APEX_CAR) return
+  if (m.transparent) {
+    // Blend the LCD, labels and glass normally in RGB. These overlays
+    // don't write depth. Keep the coverage of the same surface as depth,
+    // otherwise the text moves with the road behind the dashboard.
+    if (!m.depthWrite && m.blending === T.NormalBlending) {
+      m.blending = T.CustomBlending
+      m.blendSrc = m.premultipliedAlpha ? T.OneFactor : T.SrcAlphaFactor
+      m.blendDst = T.OneMinusSrcAlphaFactor
+      m.blendSrcAlpha = T.ZeroFactor
+      m.blendDstAlpha = T.OneFactor
+    }
+    return
+  }
   m.defines = { ...m.defines, APEX_CAR: 1 }
 }
 export function vehicleMask(root) {

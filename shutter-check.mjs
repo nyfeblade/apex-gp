@@ -4,7 +4,10 @@ import { shutter, vehicleMask } from './shutter.js'
 
 export function checkShutter() {
   const paint = new T.MeshPhysicalMaterial()
-  const glass = new T.MeshBasicMaterial({ transparent: true })
+  const glass = new T.MeshBasicMaterial({
+    transparent: true,
+    depthWrite: false,
+  })
   const body = new T.Mesh(new T.BoxGeometry(), [paint, glass])
   vehicleMask(body)
   const once = T.ShaderChunk.opaque_fragment
@@ -12,6 +15,11 @@ export function checkShutter() {
   assert.equal(T.ShaderChunk.opaque_fragment, once)
   assert.equal(paint.defines.APEX_CAR, 1)
   assert(!glass.defines?.APEX_CAR)
+  assert.equal(glass.blending, T.CustomBlending)
+  assert.equal(glass.blendSrcAlpha, T.ZeroFactor)
+  assert.equal(glass.blendDstAlpha, T.OneFactor)
+  assert.equal(glass.blendSrc, T.SrcAlphaFactor)
+  assert.equal(glass.blendDst, T.OneMinusSrcAlphaFactor)
 
   const cam = new T.PerspectiveCamera(60, 16 / 9, 0.055, 1600)
   const car = new T.Group()

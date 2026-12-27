@@ -120,6 +120,19 @@ function checkTelemetry() {
 
 export function checkCockpit(player) {
   checkTelemetry()
+  // Transparent overlays must preserve the opaque backing's car mask,
+  // even when the telemetry is lit all the way to full opacity.
+  for (const layer of [
+    'Telemetry LCD',
+    'Display cover',
+    'Control legends and lamps',
+  ]) {
+    const material = player.root.getObjectByName(layer).material
+    assert.equal(material.depthWrite, false, layer)
+    assert.equal(material.blending, T.CustomBlending, layer)
+    assert.equal(material.blendSrcAlpha, T.ZeroFactor, layer)
+    assert.equal(material.blendDstAlpha, T.OneFactor, layer)
+  }
   const car = player.car
   const find = (name) => {
     const o = car.getObjectByName(name)
