@@ -13,7 +13,7 @@ function fabric() {
     c.fillStyle = '#191d28'
     c.fillRect(0, 0, w, h)
     for (const x of [0, 256]) {
-      c.fillStyle = '#2c3240'
+      c.fillStyle = '#232733'
       c.fillRect(x + 58, 0, 140, h)
       for (const sign of [-1, 1]) {
         c.fillStyle = '#101119'
@@ -40,7 +40,7 @@ function fabric() {
       c.beginPath()
       c.roundRect(342, y, 84, h, 16)
       c.fill()
-      c.fillStyle = '#404656'
+      c.fillStyle = '#3a414d'
       for (let j = y + 8; j < y + h - 8; j += 12) c.fillRect(354, j, 60, 5)
     }
     c.fillStyle = '#090b14'
@@ -66,12 +66,62 @@ function fabric() {
       c.fillStyle = '#bcc4d4'
       c.fillRect(j, 389, 5, 2)
     }
+
+    // External seams, silicone grip pads and the elastic wrist tab.
+    for (const side of [-1, 1]) {
+      for (const [x, y, span] of [
+        [128, 178, 157],
+        [384, 44, 311],
+      ]) {
+        c.fillStyle = '#11151b'
+        c.fillRect(x + side * 51, y, 7, span)
+        for (let j = y; j < y + span - 3; j += 9) {
+          c.fillStyle = '#a3a6a7'
+          c.fillRect(x + side * 51 + 2, j, 2, 4)
+        }
+      }
+      c.fillStyle = '#bac1bf'
+      c.fillRect(384 + side * 38, 62, 4, 60)
+      c.fillStyle = '#788384'
+      c.fillRect(384 + side * 37, 172, 4, 37)
+      c.fillStyle = '#7b808a'
+      c.fillRect(384 + side * 36, 271, 4, 39)
+    }
+    for (let j = 0; j < 4; j++) {
+      c.fillStyle = '#171a21'
+      c.beginPath()
+      c.roundRect(71 + j * 30, 107, 26, 55, 7)
+      c.fill()
+      c.fillStyle = '#747d8a'
+      c.fillRect(74 + j * 30, 113, 20, 5)
+      c.fillStyle = '#323d48'
+      c.fillRect(75 + j * 30, 126, 19, 25)
+    }
+    c.fillStyle = '#0a0d11'
+    c.fillRect(256, 4, 256, 25)
+    for (let j = 0; j < 256; j += 9) {
+      c.fillStyle = '#363a41'
+      c.fillRect(256 + j, 9, 5, 3)
+    }
+    for (let y = 31; y < 457; y += 13)
+      for (const x of [10, 211, 268, 470]) {
+        c.fillStyle = '#56595e'
+        c.fillRect(x + (y % 2 ? 4 : 0), y, 28, 3)
+      }
+    c.fillStyle = '#343849'
+    c.fillRect(49, 398, 165, 55)
+    c.fillStyle = '#0b0d15'
+    c.fillRect(52, 401, 159, 48)
+    c.fillStyle = '#d1d8d9'
+    for (let j = 0; j < 3; j++) c.fillRect(80 + j * 12, 416, 6, 20)
+    c.fillStyle = '#8a919f'
+    c.fillRect(124, 422, 59, 6)
   })
   return new T.MeshStandardMaterial({
     map,
-    roughness: 0.76,
+    roughness: 0.68,
     bumpMap: map,
-    bumpScale: 0.00024,
+    bumpScale: 0.38,
     vertexColors: true,
   })
 }
@@ -125,9 +175,17 @@ export function gloves(root) {
       Z.crossVectors(across, Y).normalize()
       X.crossVectors(Y, Z)
       const end = j < 10 ? 0 : j === 10 ? 0.12 : j === 11 ? 0.53 : 1.75
+      const joint = palm
+        ? j === 8 || j === 9
+          ? 0.09
+          : 0
+        : [
+            0, 0.03, 0.09, 0.12, -0.07, 0.12, 0.1, -0.09, 0.05, 0.07, 0.04,
+            0.01, 0,
+          ][j]
       for (const [sn, cs] of trig) {
         const x = sn * w,
-          z = cs * h
+          z = cs * h * (1 + joint * Math.max(0, -cs))
         vertex.copy(centre).addScaledVector(X, x).addScaledVector(Z, z)
         surface
           .copy(X)
@@ -136,7 +194,9 @@ export function gloves(root) {
           .addScaledVector(Y, end)
           .normalize()
         const shade =
-          (0.77 - 0.22 * cs) *
+          (0.84 - 0.29 * cs) *
+          (palm ? 1 : 0.57 + 0.43 * cs * cs) *
+          (1 + joint * 0.7) *
           (palm && j === 2 ? 1.25 : 1) *
           (j === 0 ? 0.65 : 1)
         xyz.setXYZ(k, vertex.x, vertex.y, vertex.z)
@@ -184,19 +244,27 @@ export function gloves(root) {
     }
     surfaceOf(row, across)
     for (let n = 0; n < 4; n++) {
-      const x = (1.5 - n) * thumb * 0.021,
+      const x = (1.5 - n) * thumb * 0.0215,
         length = [0.084, 0.091, 0.085, 0.071][n]
       const base = at(x, 0.016, 0.004)
       for (let j = 0; j <= rows; j++) {
         const u = j / rows
         const d = 0.018 + u * (length - 0.018)
-        const p = skin(x * (1 - 0.037 * u), d, radius ? 0.0085 : 0.0102)
+        const p = skin(
+          x * (1 + (radius ? 0.022 : 0.012) * u),
+          d,
+          radius ? 0.0084 : 0.0101,
+        )
         if (j < 5) p.lerp(base, (1 - j / 5) ** 1.26)
         const radiusAt = [
-          0.012, 0.012, 0.0118, 0.0115, 0.0106, 0.011, 0.0109, 0.0101, 0.0105,
-          0.0104, 0.0099, 0.0078, 0.0016,
+          0.012, 0.012, 0.0119, 0.0115, 0.0102, 0.0113, 0.0108, 0.0097, 0.0105,
+          0.0104, 0.0099, 0.0076, 0.0003,
         ][j]
-        row[j] = [p, radiusAt, radiusAt * (1.14 - 0.16 * u)]
+        row[j] = [
+          p,
+          radiusAt * (1 - 0.073 * u * (n === 3 ? 1 : 0.18)),
+          radiusAt * (1.15 - 0.17 * u),
+        ]
       }
       surfaceOf(row, across)
     }

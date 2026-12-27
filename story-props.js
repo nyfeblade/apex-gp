@@ -228,7 +228,63 @@ function toolCart(scene) {
   // exactly 940 mm above the ground, including its non-slip rubber mat.
   box(0, 909, 0, 1138, 29, 560, 9, 0x4c5663, metal)
   box(0, 928, 0, 1140, 19, 557, 7, dark, coat)
-  box(0, 937, 0, 1090, 6, 523, 2, 0x30333a)
+  box(0, 936.7, 0, 1090, 6, 523, 2, 0x30333a)
+  // A debossed rubber insert with a worn edge and an embossed alignment
+  // scale. The edge sits flush with the cart's steel return.
+  const pad = plastic()
+  pad.map = paint(1024, 512, (c) => {
+    c.fillStyle = '#282d33'
+    c.fillRect(0, 0, 1024, 512)
+    for (let y = 0; y < 512; y += 8)
+      for (let x = y % 16 === 0 ? 0 : 4; x < 1024; x += 8) {
+        c.fillStyle = '#1b2027'
+        c.fillRect(x, y, 5, 4)
+        c.fillStyle = '#3f4144'
+        c.fillRect(x, y, 5, 1.4)
+        c.fillStyle = '#33353a'
+        c.fillRect(x, y + 1, 5, 2)
+      }
+    let seed = 615
+    const random = () =>
+      ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+    for (let j = 0; j < 312; j++) {
+      const x = random() * 1024,
+        y = random() * 512
+      c.strokeStyle = j % 3 ? '#171d2437' : '#e9ceb720'
+      c.beginPath()
+      c.moveTo(x, y)
+      c.lineTo(x + 80 * (random() - 0.5), y + 13 * (random() - 0.5))
+      c.stroke()
+    }
+    c.strokeStyle = '#131820'
+    c.lineWidth = 6
+    c.strokeRect(5, 4, 1014, 504)
+    c.fillStyle = '#aea687'
+    c.font = '10px tall'
+    c.textAlign = 'center'
+    for (let j = 0; j <= 100; j++) {
+      const x = 42 + 9.4 * j
+      c.fillRect(x, 488, 1.1, j % 10 ? (j % 5 ? 6 : 10) : 14)
+      if (!(j % 10)) c.fillText(j * 10, x, 484)
+    }
+    c.fillStyle = '#1a1b20'
+    c.fillRect(18, 43, 267, 116)
+  })
+  add(new T.PlaneGeometry(1089, 522), 0xffffff, pad, V(0, 940, 0)).rotation.x =
+    -pi / 2
+  // A thumb ratchet and its reversing lever in the magnetic tray.
+  box(-389, 944, 38, 256, 8, 106, 4, 0x161a1f)
+  bar(V(-489, 948, 38), V(-489, 963, 38), 19, silver)
+  bar(V(-489, 963, 38), V(-489, 965, 38), 14, 0x30323a)
+  bar(V(-489, 965, 38), V(-489, 970, 38), 6, silver)
+  box(-468, 964, 38, 16, 4, 9, 2, 0x15191e)
+  box(-383, 955, 38, 192, 10, 17, 4, 0x929fa9, metal)
+  bar(V(-407, 956, 38), V(-287, 956, 38), 11, dark, matte)
+  for (let i = 0; i < 3; i++) {
+    const x = -394 + i * 42
+    bar(V(x, 956, 38), V(x + 5, 956, 38), 11.3, red, coat)
+  }
+
   for (const s of [-1, 1]) {
     box(555 * s, 945, 0, 17, 23, 538, 5, black)
     box(0, 944, 270 * s, 1123, 16, 13, 3, black)
@@ -685,6 +741,126 @@ function racingBoots(scene) {
   return pair.finish(scene, 'Old karting boots', -0.318)
 }
 
+// The wheel centre is 370 mm above the mat. Its 363 mm crown rests on
+// a pair of 26 mm rollers with axles 34 mm above the mat. The bearing
+// blocks sit clear of Nico's inspection hand and the tyre shoulder.
+function cradle(cart) {
+  const { matte, metal, coat, box, bar, finish } = assembly()
+  const center = Math.sqrt((363 + 26) ** 2 - (370 - 34) ** 2)
+  for (const s of [-1, 1]) {
+    const x = s * center
+    box(x, 3, 0, 131, 6, 406, 3, black)
+    box(x, 7, 0, 124, 2, 396, 1, 0x737b85, metal)
+    // The roller's two rubber sleeves leave the axle visible in the centre.
+    bar(V(x, 34, -188), V(x, 34, 188), 19, 0x888e95, metal, 20)
+    for (const end of [-1, 1]) {
+      bar(V(x, 34, end * 6), V(x, 34, end * 151), 26, 0x323841, matte, 24)
+      bar(V(x, 34, end * 147), V(x, 34, end * 154), 26, 0xc6c9ca, metal, 24)
+      const z = end * 180
+      box(x, 28, z, 105, 39, 18, 5, 0x303742, coat)
+      bar(V(x, 34, z - 10), V(x, 34, z + 10), 30, 0x303742, coat, 24)
+      const pin = (a, b, r, c, m, n) =>
+        bar(V(x, 34, z + a * end), V(x, 34, z + b * end), r, c, m, n)
+      pin(10, 12, 22, black, matte, 22)
+      pin(12, 14, 16, silver, metal, 22)
+      pin(14, 19, 11, 0x646a72, metal, 6)
+      pin(19, 20, 6, black, matte, 6)
+      for (const k of [-1, 1]) {
+        const u = x + k * 42
+        bar(V(u, 47, z), V(u, 50, z), 5, silver, metal, 6)
+        box(u, 29, z + 10 * end, 7, 19, 3, 1, k === s ? red : 0xa9b0b7, coat)
+      }
+    }
+    box(x + 56 * s, 18, 0, 8, 16, 338, 3, 0x8d969b, metal)
+    for (let k = 0; k < 4; k++)
+      box(
+        x + 56 * s,
+        26,
+        114 - k * 78,
+        9,
+        2,
+        51,
+        0,
+        k % 2 ? 0xc74a38 : 0x151a20,
+        matte,
+      )
+  }
+  for (const s of [-1, 1]) {
+    box(0, 5.5, s * 179, 263, 11, 31, 3, 0x363b42, metal)
+    box(0, 12, s * 179, 160, 2, 22, 1, black)
+    box(0, 13, s * 179, 94, 2, 6, 1, 0x991524, coat)
+  }
+  const rig = finish(cart, 'Inspection cradle')
+  rig.position.set(0.035, 0.94, 0)
+  return rig
+}
+
+// Each soft shadow stands in for the ambient occlusion lost at this
+// scale in the stage shadow map, including when shadows are disabled.
+function grounding(cart, boots) {
+  const shade = paint(512, 256, (c) => {
+    function contact(x, y, sx, sy, opacity) {
+      c.save()
+      c.translate(x, y)
+      c.scale(sx, sy)
+      const fade = c.createRadialGradient(0, 0, 0, 0, 0, 1)
+      fade.addColorStop(0, 'rgba(3,5,9,' + opacity + ')')
+      fade.addColorStop(1, 'rgba(3,5,9,0)')
+      c.fillStyle = fade
+      c.fillRect(-1, -1, 2, 2)
+      c.restore()
+    }
+    contact(256, 128, 255, 127, 0.72)
+    for (const x of [97, 415])
+      for (const y of [62, 194]) contact(x, y, 36, 35, 1)
+  })
+  const mat = new T.MeshBasicMaterial({
+    map: shade,
+    transparent: true,
+    depthWrite: false,
+  })
+  const ground = new T.Mesh(new T.PlaneGeometry(1.5, 0.75), mat)
+  ground.rotation.x = -pi / 2
+  ground.position.y = 0.0002
+  cart.add(ground)
+  const foot = new T.Mesh(
+    new T.PlaneGeometry(0.358, 0.367),
+    new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      map: paint(256, 256, (c) => {
+        for (const side of [-1, 1]) {
+          c.save()
+          c.translate(128 + 48 * side, 132)
+          c.scale(63, 120)
+          const fade = c.createRadialGradient(0, 0, 0, 0.04, 0, 1)
+          fade.addColorStop(0.21, '#030409ef')
+          fade.addColorStop(0.62, '#03050bbb')
+          fade.addColorStop(1, '#02040d00')
+          c.fillStyle = fade
+          c.fillRect(-1, -1, 2, 2)
+          c.restore()
+        }
+      }),
+    }),
+  )
+  foot.rotation.set(-pi / 2, -0.47, 0, 'YXZ')
+  foot.position.set(0.11, 0.9404, -0.07)
+  cart.add(foot)
+  return () => {
+    const p = boots.position
+    const gap = Math.hypot(
+      p.x - cart.position.x - foot.position.x,
+      p.y - 1.258,
+      p.z - cart.position.z - foot.position.z,
+    )
+    foot.visible = boots.visible && gap < 0.061
+    foot.material.opacity = 1 - T.MathUtils.smoothstep(gap, 0, 0.061)
+  }
+}
+
 export function storyProps(scene) {
-  return { cart: toolCart(scene), boots: racingBoots(scene) }
+  const cart = toolCart(scene),
+    boots = racingBoots(scene)
+  return { cart, boots, station: cradle(cart), update: grounding(cart, boots) }
 }

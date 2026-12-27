@@ -109,8 +109,8 @@ function gloveTexture(team, badges) {
       )
     }
     c.save()
-    c.translate(405, 204)
-    c.scale(1.54, 1.8)
+    c.translate(425, 240)
+    c.scale(1.25, 1.49)
     if (team === 2) {
       c.fillStyle = '#15181e'
       c.beginPath()
@@ -158,6 +158,49 @@ function gloveTexture(team, badges) {
       'barlow',
       163,
     )
+    // An inset of textured suede runs around the palm. Double-stitched
+    // tucks under the knuckles and a welt keep the cuff from reading flat.
+    for (const side of [-1, 1]) {
+      const x = (a) => 512 + side * a
+      const panel = [
+        [172, 5],
+        [265, 98],
+        [298, 218],
+        [273, 293],
+        [154, 408],
+        [109, 427],
+      ]
+      const bound = panel.map(([a, b]) => [x(a), b])
+      line(bound, '#07090e', 8)
+      line(
+        bound.map(([a, b]) => [a + side * 6, b]),
+        '#9c9fa3b3',
+        2.3,
+        true,
+      )
+      for (let k = 0; k < 3; k++) {
+        const path = [
+          [x(32), 368 + k * 17],
+          [x(71), 364 + k * 17],
+          [x(121), 331 + k * 18],
+        ]
+        line(path, '#00000038', 6)
+        line(
+          path.map(([a, b]) => [a, b + 3]),
+          '#ffffff40',
+          2,
+        )
+      }
+    }
+    for (const y of [439, 548, 690, 708]) {
+      const shade = c.createLinearGradient(0, y - 9, 0, y + 10)
+      shade.addColorStop(0, '#07090e00')
+      shade.addColorStop(0.43, '#07090e77')
+      shade.addColorStop(0.64, '#ffffff33')
+      shade.addColorStop(1, '#ffffff00')
+      c.fillStyle = shade
+      c.fillRect(0, y - 9, w, 19)
+    }
     // A fine piqué grain. No use of the shared track random stream.
     const pix = c.getImageData(0, 0, w, h),
       data = pix.data
@@ -238,6 +281,7 @@ const profile = [
   [212, -110, 497, 59, 60, 0, 1024],
 ]
 function forearm(mount, s, mat) {
+  const ease = T.MathUtils.smoothstep
   const geometry = new T.BufferGeometry()
   const p = new T.Float32BufferAttribute(
     new Float32Array((N + 1) * profile.length * 3),
@@ -246,7 +290,8 @@ function forearm(mount, s, mat) {
   p.setUsage(T.DynamicDrawUsage)
   const uv = [],
     idx = [],
-    cross = []
+    cross = [],
+    ambient = []
   for (let j = 0; j < profile.length; j++) {
     const [x, y, z, rx, ry, tilt, row] = profile[j]
     const ring = []
@@ -258,15 +303,53 @@ function forearm(mount, s, mat) {
             0.043 * Math.sin(0.18 * z + 4 * a) +
             0.032 * Math.cos(a * 7 - z * 0.089)
           : 1 + 0.016 * Math.sin(z * 0.49 + a * 2)
+      // Moulded knuckles. Short transverse creases radiate into the
+      // thumb socket. Thin folds run obliquely across the fireproof sleeve.
+      const across = Math.sin(a) * s
+      const back = Math.max(0, Math.cos(a))
+      const scallop = Math.sin(13 * Math.cos(a) + 0.47)
+      const folds =
+        z < 82
+          ? (1.2 * Math.sin(0.52 * z + Math.sin(3 * a)) +
+              0.52 * Math.sin(z * 0.84 - 4 * a)) *
+            ease(z, 33, 70) *
+            back
+          : z < 145
+            ? 0.4 * Math.cos(z * 0.65 + 3 * a)
+            : (2.3 * Math.sin(z * 0.29 + across * 4) +
+                1.4 * Math.cos(z * 0.48 - 3 * across) +
+                0.65 * Math.cos(z * 0.8 + 2 * a)) *
+              ease(z, 141, 171)
+      const knuckle = ease(across, 0.21, 0.92) * (1 - ease(z, 7, 38))
+      const socket =
+        Math.max(0, -across) * ease(z, 16, 44) * (1 - ease(z, 50, 84))
+      const cushion = 1 - 0.1 * knuckle * scallop + 0.08 * socket
+      const cuff =
+        Math.exp(-((z - 88) ** 2) * 0.16) +
+        Math.exp(-((z - 111) ** 2) * 0.21) +
+        Math.exp(-((z - 145) ** 2) * 0.088)
+      const tone =
+        (0.7 + 0.32 * back) *
+        (1 -
+          0.25 * cuff -
+          0.22 * socket +
+          0.024 * folds -
+          0.25 * knuckle * (1 + scallop) * 0.5)
+      ambient.push(tone, tone, tone)
       // Slightly square knuckle section with raised padded ridges.
       const yN = Math.cos(a)
       const t = clamp((36 - z) / 35, 0, 1)
       const fx = 1 + t * (0.17 * yN * yN - 0.045 * Math.cos(yN * 12.57))
-      ring.push([
-        Math.sin(a) * rx * fx * f,
-        yN * ry * f,
-        z > 144 ? 4 * Math.sin(a * 2 + j * 0.42) : 0,
-      ])
+      // Compress the inside of the palm against the elliptical grip,
+      // in wheel space. The exterior knuckle silhouette stays intact.
+      const dy = yN * (ry * f + folds)
+      let dx = Math.sin(a) * (rx * fx * cushion * f + folds)
+      if (z < 27) {
+        const outside =
+          145 + Math.sqrt(Math.max(0, 18.1 ** 2 - ((z - 3) / 1.28) ** 2))
+        dx = s * Math.max(dx * s, outside - x)
+      }
+      ring.push([dx, dy, z > 144 ? 4 * Math.sin(a * 2 + j * 0.42) : 0])
       uv.push(i / N, 1 - row / 1024)
       if (i < N && j > 0) {
         const k = j * (N + 1) + i,
@@ -277,9 +360,11 @@ function forearm(mount, s, mat) {
     cross.push(ring)
   }
   geometry.setIndex(idx)
+  geometry.setAttribute('color', new T.Float32BufferAttribute(ambient, 3))
   geometry.setAttribute('position', p)
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   const suit = mesh(mount, geometry, mat)
+  suit.name = s < 0 ? 'Left sleeve' : 'Right sleeve'
   suit.frustumCulled = false
   suit.castShadow = suit.receiveShadow = true
   const mid = profile.map(() => V())
@@ -323,7 +408,13 @@ function forearm(mount, s, mat) {
     const tuck = T.MathUtils.smoothstep(lift, 0.22, 0.96)
     elbow.y = Math.min(elbow.y, -158)
     elbow.z = Math.min(elbow.z, 272 - 116 * tuck)
-    elbow.x = s * Math.min(155, Math.abs(elbow.x) + tuck * over * 24)
+    elbow.x = s * Math.min(144, Math.abs(elbow.x) + tuck * over * 24)
+    // Bring the lower elbow rearwards beside the ribs as the wheel crosses
+    // the knees. The column is inclined, so constrain height in car space.
+    const lower = Math.max(0, -s * sine)
+    elbow.z += lower * 34
+    const low = (473 - 619 - Math.sin(0.275) * elbow.z) / Math.cos(0.275)
+    elbow.y = Math.max(low, elbow.y)
     const armAxis = elbow.clone().sub(wrist).normalize()
     const upper = shoulder.clone().sub(elbow).normalize()
     const palmAxis = V(
@@ -407,41 +498,92 @@ function digit(points, s, thumb = false) {
   const center = new T.CatmullRomCurve3(
     points.map(([x, y, z]) => V(s * x, y, z)),
   )
-  const n = thumb ? 32 : 16,
-    k = 24,
-    geo = new T.TubeGeometry(center, n, 1, k, false)
-  const p = geo.attributes.position
+  // Sample in joint space. Using fractional length for width as well as
+  // position stretched the last 2 mm into a spike on each fingertip.
+  const n = (points.length - 1) * 4,
+    k = 24
+  const pos = [],
+    uv = [],
+    ix = [],
+    tint = []
+  const ease = T.MathUtils.smoothstep
   for (let i = 0; i <= n; i++) {
-    const o = center.getPointAt(i / n)
-    const a =
-        (thumb ? center.getUtoTmapping(i / n) : i / n) * (points.length - 1),
-      j = Math.min(points.length - 2, Math.floor(a))
-    const r = T.MathUtils.lerp(points[j][3], points[j + 1][3], a - j)
-    // Keep both mirrored thumb seams on the back of the digit. The
-    // dorsal face follows the knuckle around the rim into the thumb rest.
-    const axis = center.getTangentAt(i / n)
-    const dorsal = V(0, 1, 0).cross(axis).normalize().multiplyScalar(s)
+    const t = i / n,
+      u = t * (points.length - 1)
+    const j = Math.min(points.length - 2, Math.floor(u))
+    const r = T.MathUtils.lerp(points[j][3], points[j + 1][3], u - j)
+    const o = center.getPoint(t)
+    const axis = center.getTangent(t)
+    const dorsal = V(0, 1, 0)
+      .cross(axis)
+      .normalize()
+      .multiplyScalar(thumb ? s : -s)
     const side = axis.clone().cross(dorsal)
     for (let q = 0; q <= k; q++) {
-      const index = i * (k + 1) + q
-      if (thumb) {
-        const theta = TAU * (q / k - 0.5)
-        const v = o
-          .clone()
-          .addScaledVector(dorsal, 0.94 * r * Math.cos(theta))
-          .addScaledVector(side, -r * Math.sin(theta))
-        p.setXYZ(index, v.x, v.y, v.z)
-        continue
+      const a = TAU * (q / k - 0.5)
+      const v = Math.cos(a),
+        b = Math.sin(a)
+      const edge = Math.exp(-(((Math.abs(a) - 1.25) / 0.13) ** 2))
+      const seam = 0.55 * edge * ease(r, 1, 7)
+      const flat = 1 + 0.086 * b * b * v * v
+      const root = 1 - ease(t, 0.05, 0.39)
+      const shape =
+        (thumb ? 0.94 : 0.99) * flat * (1 + (thumb ? 0.14 * root : 0))
+      const w = o
+        .clone()
+        .addScaledVector(dorsal, (shape * r + seam) * v)
+        .addScaledVector(side, -(r * flat + seam) * b)
+      if (!thumb) {
+        // Preserve soft contact as the index and paddle hinge together.
+        const x = w.x * s,
+          pull = points[1][1] > 25
+        if (w.z < 0 && x < 164) {
+          const dz =
+            1.28 *
+            Math.sqrt(
+              Math.max(
+                0,
+                (pull ? 18.25 : 17.9) ** 2 - (x - (pull ? 143.4 : 144.5)) ** 2,
+              ),
+            )
+          w.z = Math.min(w.z, 3 - dz - (pull ? 3.25 : 0))
+          if (pull && x < 139) w.z = Math.max(w.z, -31.29)
+        }
       }
-      const v = V()
-        .fromBufferAttribute(p, index)
-        .sub(o)
-        .multiplyScalar(r)
-        .add(o)
-      p.setXYZ(index, v.x, v.y, v.z)
+      pos.push(...w)
+      const shade =
+        (1 - 0.18 * edge - 0.3 * root) *
+        (0.66 + 0.34 * Math.max(0, v)) *
+        (0.9 + 0.1 * ease(r, 1, 6))
+      tint.push(shade, shade, shade)
+      uv.push(t, q / k)
+      if (i < n && q < k) {
+        const a = i * (k + 1) + q,
+          b = a + k + 1
+        ix.push(a, b, a + 1, a + 1, b, b + 1)
+      }
     }
   }
+  const geo = new T.BufferGeometry()
+  for (const [key, data, size] of [
+    ['position', pos, 3],
+    ['uv', uv, 2],
+    ['color', tint, 3],
+  ])
+    geo.setAttribute(key, new T.Float32BufferAttribute(data, size))
+  geo.setIndex(ix)
   geo.computeVertexNormals()
+  const normals = geo.attributes.normal
+  for (let i = 0; i <= n; i++) {
+    const start = i * (k + 1)
+    const norm = V()
+      .fromBufferAttribute(normals, start)
+      .add(V().fromBufferAttribute(normals, start + k))
+      .normalize()
+    if (i === n) norm.copy(center.getTangent(1))
+    for (let q = 0; q <= k; q++)
+      if (!q || q === k || i === n) normals.setXYZ(start + q, ...norm)
+  }
   return geo
 }
 export function driversArms(mount, pivot, badges, getTeam) {
@@ -466,20 +608,22 @@ export function driversArms(mount, pivot, badges, getTeam) {
     10,
   )
   const cloth = new T.MeshStandardMaterial({
+    vertexColors: true,
     bumpMap: knit,
     bumpScale: 0.09,
     roughness: 0.84,
     envMapIntensity: 0.61,
   })
-  const trim = new T.MeshStandardMaterial({ color: 0x353641, roughness: 0.74 })
+
   const thumb = new T.MeshStandardMaterial({
+    vertexColors: true,
     roughness: 0.72,
     map: paint(256, 128, (c, w, h) => {
-      c.fillStyle = '#272b32'
+      c.fillStyle = '#313640'
       c.fillRect(0, 0, w, h)
       c.fillStyle = '#3c4047'
-      c.fillRect(154, 0, 62, h)
-      for (let x of [161, 172, 183]) {
+      c.fillRect(81, 0, 59, h)
+      for (let x of [88, 100, 112]) {
         c.fillStyle = '#14171b'
         c.fillRect(x, 0, 7, h)
         c.fillStyle = '#555a62'
@@ -490,6 +634,17 @@ export function driversArms(mount, pivot, badges, getTeam) {
           c.fillStyle = '#17191c77'
           c.fillRect(x, y, 2, 2)
         }
+      }
+      // A curved double seam connects the suedette thumb to the palm.
+      for (let i = 0; i < 4; i++) {
+        c.strokeStyle = ['#080b11', '#575e68', '#101218', '#d3d7e2'][i]
+        c.lineWidth = [9, 5, 3, 1.8][i]
+        if (i === 3) c.setLineDash([5, 4])
+        c.beginPath()
+        const x = [60, 60, 56, 66][i]
+        c.moveTo(x, 34)
+        c.quadraticCurveTo(x - 14, 64, x, 94)
+        c.stroke()
       }
       // Surface-locked piping and a rubberised grip panel. A separate
       // raised strip can float clear of the knuckle when seen edge-on.
@@ -505,7 +660,12 @@ export function driversArms(mount, pivot, badges, getTeam) {
       }
     }),
   })
-  const dark = new T.MeshStandardMaterial({ color: 0x0b0d13, roughness: 0.7 })
+
+  const dark = new T.MeshStandardMaterial({
+    color: 0x0b0d13,
+    roughness: 0.48,
+    metalness: 0.22,
+  })
   const paddles = []
   const fingers = [],
     panels = [],
@@ -514,42 +674,57 @@ export function driversArms(mount, pivot, badges, getTeam) {
     arm.push(forearm(mount, s, cloth))
     const hand = new T.Group()
     hand.position.set(142 * s, 18, -22)
+    hand.name = s < 0 ? 'Downshift' : 'Upshift'
     pivot.add(hand)
     for (let j = 0; j < 4; j++) {
-      const y = 32 - j * 21
+      const y = [32, 10.7, -10.5, -30.3][j]
+      const end = [121, 119, 122, 128][j]
+      const slim = j === 3 ? 0.88 : 1
       const d = digit(
         [
-          [169, y, 25, 6],
-          [173, y, 9, 11],
-          [171, y, -4, 11.4],
-          [165, y, -15, 11.3],
-          [151, y, -23, 10.6],
-          [136, y, -23, 10],
-          [125, y, -18, 8],
-          [121, y, -15, 0.4],
-        ],
+          [169, y * 0.92, 24, 5],
+          [174, y, 12, 10.8],
+          [174.6, y, 3, 11.1],
+          [173, y, -6, 10.85],
+          [166, y, -16, 10.9],
+          [157, y, -23, 10.5],
+          [146, y, -24, 10.25],
+          [end + 10, y, -21, 9.5],
+          [end + 6, y, -18.8, 8.4],
+          [end + 2.6, y, -16.8, 6.3],
+          [end + 0.7, y, -16.1, 3.7],
+          [end, y, -15.9, 0],
+        ].map(([x, y, z, r]) => [x, y, z, r * slim]),
         s,
       )
       if (j === 0) {
         d.translate(-142 * s, -18, 22)
-        mesh(hand, d, trim)
+        mesh(hand, d, thumb).name = 'Index glove'
       } else fingers.push(d)
     }
     paddles.push({ s, hand })
-    mesh(hand, new RoundedBoxGeometry(40, 40, 7, 2, 3), dark, V(-s * 26, 7, -9))
+    mesh(
+      hand,
+      new RoundedBoxGeometry(42, 23, 7, 2, 2.4),
+      dark,
+      V(-s * 26, 13, -12.8),
+    ).name = 'Shift blade'
     // The heel is nested in the palm, then the thumb bends inward and
     // relaxes onto the inner lip beside the wheel controls.
     panels.push(
       digit(
         [
-          [161, -11, 42, 12],
-          [147, 0, 53, 20],
-          [135, 12, 53, 18],
+          [159, -11, 51, 10],
+          [149, -2, 52, 17],
+          [137, 10, 51, 17.3],
           [124, 21, 47, 15],
           [117, 26, 39, 13],
           [114, 28, 32, 12],
-          [114, 28, 26, 9],
-          [114, 28, 22, 0.3],
+          [114, 28, 26, 10],
+          [114, 28, 23, 8.1],
+          [114, 28, 21, 5.7],
+          [114, 28, 20, 3.2],
+          [114, 28, 19.7, 0],
         ],
         s,
         true,
@@ -557,10 +732,13 @@ export function driversArms(mount, pivot, badges, getTeam) {
     )
   }
   for (const [parts, mat] of [
-    [fingers, trim],
+    [fingers, thumb],
     [panels, thumb],
-  ])
-    mesh(pivot, mergeGeometries(parts), mat).receiveShadow = true
+  ]) {
+    const hand = mesh(pivot, mergeGeometries(parts), mat)
+    hand.name = parts === fingers ? 'Grip fingers' : 'Thumb panels'
+    hand.receiveShadow = true
+  }
   let team = -1,
     gear = 0,
     pulse = 0
@@ -578,8 +756,8 @@ export function driversArms(mount, pivot, badges, getTeam) {
       const press = Math.max(0, s * pulse)
       hand.rotation.y = mix(
         hand.rotation.y,
-        s * 0.21 * press,
-        dt ? dt * 49 : 10,
+        s * 0.108 * press,
+        dt ? dt * 49 : Infinity,
       )
     }
     pulse *= Math.exp(-dt * 13)
@@ -615,7 +793,7 @@ export function lining(car, woven) {
     const g = new RoundedBoxGeometry(w, h, d, 3, r).translate(x, y, z)
     bin.push(g)
   }
-  slab(cover, 0, 0.361, -0.259, 0.475, 0.142, 0.622, 0.045)
+  slab(cover, 0, 0.313, -0.259, 0.475, 0.116, 0.622, 0.038)
   slab(cover, 0, 0.489, -0.507, 0.481, 0.21, 0.081, 0.034)
   slab(lip, 0, 0.585, -0.496, 0.473, 0.024, 0.045, 0.011)
   // Flexible gaiter at the end of the steering column.
@@ -629,12 +807,57 @@ export function lining(car, woven) {
       .toNonIndexed()
     ;(i === 5 || i === 7 ? hard : lip).push(stem)
   }
-  slab(lip, 0, 0.529, -0.453, 0.36, 0.099, 0.039, 0.016)
+  // Recessed side panels on the forward bulkhead. A braided lead
+  // follows the inset flange under each side of the column.
+  slab(lip, 0, 0.521, -0.463, 0.389, 0.127, 0.029, 0.014)
+  for (const s of [-1, 1]) {
+    slab(cover, s * 0.122, 0.526, -0.447, 0.117, 0.072, 0.008, 0.0039)
+    for (let i = 0; i < 6; i++)
+      slab(
+        lip,
+        s * 0.129,
+        0.527 + i * 0.005,
+        -0.442,
+        0.067,
+        0.0026,
+        0.003,
+        0.001,
+      )
+    const path = new T.CatmullRomCurve3([
+      V(s * 0.036, 0.565, -0.457),
+      V(s * 0.057, 0.479, -0.439),
+      V(s * 0.084, 0.457, -0.441),
+      V(s * 0.169, 0.45, -0.431),
+      V(s * 0.196, 0.443, -0.394),
+      V(s * 0.22, 0.441, -0.31),
+    ])
+    for (let i = 0; i < 2; i++)
+      lip.push(
+        new T.TubeGeometry(path, 30, 0.0032, 9)
+          .translate(0, i * 0.007, 0)
+          .toNonIndexed(),
+      )
+    for (const t of [0.19, 0.46, 0.74]) {
+      const target = path.getPointAt(t),
+        axis = path.getTangentAt(t)
+      const strap = new T.CylinderGeometry(0.0078, 0.0078, 0.004, 12).scale(
+        1,
+        1,
+        0.69,
+      )
+      strap.applyQuaternion(
+        new T.Quaternion().setFromUnitVectors(V(0, 1, 0), axis),
+      )
+      hard.push(
+        strap.translate(target.x, target.y + 0.0035, target.z).toNonIndexed(),
+      )
+    }
+  }
   for (let x of [-0.156, -0.118, 0.118, 0.156]) {
     hard.push(
       new T.CylinderGeometry(0.004, 0.0048, 0.006, 8)
         .rotateX(Math.PI / 2)
-        .translate(x, 0.53, -0.434)
+        .translate(x, 0.505, -0.444)
         .toNonIndexed(),
     )
   }
@@ -651,17 +874,52 @@ export function lining(car, woven) {
       )
       slab(lip, 0.203 * s, 0.56, z, 0.004, 0.004, 0.004, 0.0008)
     }
-    knees.push(
-      new T.SphereGeometry(1, 26, 20)
-        .scale(0.091, 0.075, 0.24)
-        .translate(0.095 * s, 0.39, -0.157),
+    // Knees run up beneath the steering column. The lower thighs
+    // sink into the seat insert so the forearms can cross above them.
+    const leg = new T.SphereGeometry(1, 40, 36).rotateX(Math.PI / 2)
+    const pos = leg.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i),
+        x = pos.getX(i),
+        y = pos.getY(i)
+      const f =
+        1 + 0.034 * Math.sin(26 * z + 3 * x) + 0.022 * Math.sin(47 * z - 4 * x)
+      pos.setXYZ(
+        i,
+        s * (0.08 + 0.01 * z) + x * 0.073 * f,
+        0.336 + y * 0.064 * f - 0.018 * z,
+        -0.223 + z * 0.369,
+      )
+    }
+    knees.push(leg)
+  }
+  mesh(bed, mergeGeometries(lip), pad).name = 'Cockpit padding'
+  const inner = mergeGeometries(cover)
+  const { position: points, uv } = inner.attributes
+  for (let i = 0; i < points.count; i++) {
+    const x = points.getX(i),
+      y = points.getY(i),
+      z = points.getZ(i)
+    uv.setXY(
+      i,
+      4.3 * (x + 0.64 * y - 0.45 * z),
+      4.3 * (z + 0.55 * y + 0.32 * x),
     )
   }
-  mesh(bed, mergeGeometries(lip), pad)
-  mesh(bed, mergeGeometries(cover), lining)
+  mesh(bed, inner, lining).name = 'Seat insert'
   mesh(bed, mergeGeometries(hard), fasteners)
   const legs = new T.MeshStandardMaterial({
-    color: 0x181921,
+    map: paint(256, 256, (c, w, h) => {
+      c.fillStyle = '#242730'
+      c.fillRect(0, 0, w, h)
+      for (const x of [41, 131, 215]) {
+        c.fillStyle = '#10121a'
+        c.fillRect(x - 2, 0, 5, h)
+        c.fillStyle = '#4b505c'
+        c.fillRect(x - 1, 0, 1, h)
+        for (let y = 10; y < h; y += 6) c.fillRect(x + 4, y, 1, 4)
+      }
+    }),
     roughness: 0.95,
     envMapIntensity: 0.2,
   })
@@ -674,5 +932,7 @@ export function lining(car, woven) {
     p.setY(i, y + 0.0018 * Math.sin(z * 136 + x * 26) * Math.cos(x * 83))
   }
   g.computeVertexNormals()
-  mesh(bed, g, legs).receiveShadow = true
+  const lap = mesh(bed, g, legs)
+  lap.name = 'Knees'
+  lap.receiveShadow = true
 }

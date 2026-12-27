@@ -1,3 +1,11 @@
+import {
+  finishHelmet,
+  helmetTrim,
+  grain,
+  clothFinish,
+  badge,
+  briefing,
+} from './cabin-trim.js'
 import * as T from 'three'
 import { V, TAU, bend, clamp } from './base.js'
 
@@ -19,7 +27,7 @@ const red = 0xe91c27,
 const smooth = T.MathUtils.smoothstep
 
 // Reuse the trackside coloured geometry batch. Each pivot costs one
-// draw, including trim, on both sides of its mesh.
+// draw, including trim, on both sides of its mesh. Shells and displays use separate finishes.
 function builder(batch, root) {
   const colours = new Map()
   function mat(color) {
@@ -137,40 +145,151 @@ function seats({ loft, box, rod, path, orb }) {
         0.082,
         0.248,
       ).rotation.x = 0.08
-      const belts = [
-        [0.116, 0.773, 0.03],
-        [0.121, 0.904, 0.114],
-        [0.104, 0.928, 0.025],
-        [0.103, 0.917, -0.06],
-        [0.098, 0.878, -0.111],
-        [0.093, 0.83, -0.143],
-        [0.083, 0.783, -0.158],
-        [0.067, 0.716, -0.158],
-        [0.036, 0.629, -0.183],
-      ]
-      const loop = (offset) =>
-        belts.map(([u, y, d]) => [x + hand * (u + offset), y, z + d])
-      loft(
-        red,
-        belts.map(([u, y, d]) =>
-          [-0.025, -0.021, 0.021, 0.025].map((edge) => [
-            x + hand * (u + edge),
-            y,
-            z + d + 0.011 * Math.abs(edge / 0.025) ** 3,
-          ]),
-        ),
+      // A padded strap rounded over the shoulder. Derive piping, selvedge
+      // and adjuster from the same spline so the trim follows the webbing.
+      const belt = new T.CatmullRomCurve3(
+        [
+          [0.116, 0.773, 0.03],
+          [0.121, 0.904, 0.114],
+          [0.104, 0.933, 0.025],
+          [0.103, 0.922, -0.06],
+          [0.098, 0.884, -0.111],
+          [0.093, 0.83, -0.143],
+          [0.083, 0.783, -0.158],
+          [0.067, 0.716, -0.158],
+          [0.036, 0.629, -0.183],
+        ].map(([u, y, d]) => V(x + hand * u, y, z + d)),
       )
-      for (const edge of [-0.02, 0.02]) path(0x97111d, loop(edge), 0.0019, 10)
-      box(
-        silver,
-        [x + hand * 0.088, 0.806, z - 0.153],
-        0.054,
-        0.029,
-        0.013,
-        0.005,
-      ).rotation.z = 0.1 * hand
-      box(ink, [x + hand * 0.088, 0.806, z - 0.16], 0.04, 0.012, 0.006)
+      const strap = (t, edge, lift = 0) => {
+        const p = belt.getPoint(t),
+          normal = belt
+            .getTangent(t)
+            .cross(V(-1, 0, 0))
+            .normalize()
+        p.x += edge * hand
+        return p.addScaledVector(normal, lift).toArray()
+      }
+      const web = (c, profile, from = 0, to = 1, n = 23) =>
+        loft(
+          c,
+          Array.from({ length: n + 1 }, (_, i) =>
+            profile.map(([u, h]) => strap(from + (i * (to - from)) / n, u, h)),
+          ),
+        )
+      web(
+        0x350b12,
+        [
+          [-0.029, -0.015],
+          [-0.029, 0.001],
+          [-0.02, 0.003],
+          [0.02, 0.003],
+          [0.029, 0.001],
+          [0.029, -0.015],
+        ],
+        0.1,
+        0.76,
+        17,
+      )
+      web(red, [
+        [-0.025, -0.003],
+        [-0.025, 0.004],
+        [-0.021, 0.006],
+        [0, 0.007],
+        [0.021, 0.006],
+        [0.025, 0.004],
+        [0.025, -0.003],
+      ])
+      for (const edge of sides) {
+        web(0x961423, [
+          [edge * 0.02, 0.0063],
+          [edge * 0.022, 0.0069],
+        ])
+        web(0xfb8376, [
+          [edge * 0.018, 0.0074],
+          [edge * 0.0188, 0.0074],
+        ])
+      }
+      web(
+        ink,
+        [
+          [-0.017, 0.0075],
+          [0.017, 0.0075],
+        ],
+        0.31,
+        0.567,
+        8,
+      )
+      web(
+        0xd5d9df,
+        [
+          [-0.016, 0.008],
+          [0.016, 0.008],
+        ],
+        0.49,
+        0.502,
+        1,
+      )
+      web(
+        red,
+        [
+          [-0.016, 0.008],
+          [0.016, 0.008],
+        ],
+        0.506,
+        0.518,
+        1,
+      )
+      for (let j = 0; j < 3; j++)
+        web(
+          j === 2 ? ivory : red,
+          [
+            [-0.009 + j * 0.007, 0.008],
+            [-0.004 + j * 0.007, 0.008],
+          ],
+          0.396,
+          0.462,
+          4,
+        )
+      const adjust = (c, t, lift, w, h, d, r = 0) => {
+        const o = box(c, strap(t, 0, lift), w, h, d, r)
+        o.rotation.set(0.3, 0, -0.18 * hand)
+      }
+      adjust(0x939ca8, 0.686, 0.008, 0.059, 0.035, 0.015, 0.005)
+      adjust(ink, 0.686, 0.015, 0.05, 0.027, 0.003)
+      adjust(0x8f0a1d, 0.686, 0.017, 0.044, 0.017, 0.003)
+      adjust(silver, 0.686, 0.019, 0.047, 0.005, 0.004)
+      web(
+        0xc11926,
+        [
+          [-0.021, 0.018],
+          [0.021, 0.018],
+        ],
+        0.699,
+        0.794,
+        4,
+      )
+      web(
+        ink,
+        [
+          [-0.021, 0.019],
+          [0.021, 0.019],
+        ],
+        0.761,
+        0.777,
+        1,
+      )
     }
+    const seam = rows
+      .slice(1, -1)
+      .map(([y, rx, rz, d]) => [x, y, z + d - rz - 0.002])
+    path(ink, seam, 0.007, 14)
+    path(
+      0x727b82,
+      seam.map(([u, y, w]) => [u, y, w - 0.006]),
+      0.0016,
+      14,
+    )
+    box(silver, [x, 0.865, z - 0.143], 0.01, 0.024, 0.004).rotation.x = 0.48
     rod(ink, [x, 0.636, z - 0.165], [x, 0.636, z - 0.191], 0.057, 0.057, 14)
     rod(silver, [x, 0.636, z - 0.19], [x, 0.636, z - 0.194], 0.039, 0.037, 12)
     rod(red, [x, 0.636, z - 0.194], [x, 0.636, z - 0.198], 0.026, 0.024, 12)
@@ -179,159 +298,46 @@ function seats({ loft, box, rod, path, orb }) {
   }
 }
 
-// Separate visor opening, gasket, chin vent, mica brow and ear fasteners.
-// The pivot is low in the helmet so the chin follows the neck in pitch.
-function helmet({ loft, rod, box }, driver) {
-  const white = driver ? 0xe6e6ea : 0x8d9bac,
-    stripe = driver ? red : accent
-  const rings = (levels, n = 20, span = Math.PI) =>
-    levels.map(([dy, rx, rz, offset = 0]) =>
-      Array.from({ length: n + 1 }, (_, i) => {
-        const a = ((2 * i) / n - 1) * span
-        return [rx * Math.sin(a), 0.082 + dy, offset - rz * Math.cos(a)]
-      }),
-    )
-  loft(
-    white,
-    rings([
-      [-0.127, 0.081, 0.106, -0.021],
-      [-0.112, 0.11, 0.141, -0.017],
-      [-0.071, 0.119, 0.146, -0.013],
-      [-0.042, 0.122, 0.15, -0.004],
-      [0.03, 0.123, 0.143],
-      [0.069, 0.115, 0.135],
-      [0.107, 0.088, 0.113],
-      [0.133, 0.044, 0.063],
-      [0.14, 0, 0],
-    ]),
-  )
-  loft(
-    ink,
-    rings([
-      [-0.126, 0.092, 0.116, -0.023],
-      [-0.114, 0.111, 0.145, -0.019],
-    ]),
-  )
-  loft(
-    rubber,
-    rings(
-      [
-        [-0.055, 0.124, 0.155, -0.012],
-        [-0.043, 0.128, 0.158, -0.01],
-        [0.04, 0.126, 0.153, -0.003],
-      ],
-      20,
-      1.73,
-    ),
-  )
-  loft(
-    0x101b2c,
-    rings(
-      [
-        [-0.044, 0.13, 0.161, -0.009],
-        [-0.028, 0.131, 0.163, -0.008],
-        [0.018, 0.132, 0.16, -0.004],
-        [0.029, 0.129, 0.157, -0.005],
-      ],
-      20,
-      1.67,
-    ),
-  )
-  loft(
-    stripe,
-    rings(
-      [
-        [0.027, 0.131, 0.16, -0.005],
-        [0.039, 0.128, 0.156, -0.004],
-        [0.048, 0.126, 0.151, -0.001],
-      ],
-      20,
-      1.8,
-    ),
-  )
-  loft(
-    white,
-    rings(
-      [
-        [0.048, 0.126, 0.151, -0.001],
-        [0.052, 0.123, 0.149, -0.001],
-        [0.056, 0.11, 0.12],
-      ],
-      20,
-      1.8,
-    ),
-  )
-  loft(
-    ink,
-    rings(
-      [
-        [-0.055, 0.124, 0.155, -0.012],
-        [-0.058, 0.118, 0.151, -0.008],
-        [-0.059, 0.11, 0.134, -0.004],
-      ],
-      20,
-      1.73,
-    ),
-  )
-  loft(
-    ink,
-    rings(
-      [
-        [-0.099, 0.111, 0.153, -0.016],
-        [-0.077, 0.121, 0.155, -0.014],
-      ],
-      10,
-      0.68,
-    ),
-  )
-  for (const s of sides) {
-    rod(ink, [s * 0.122, 0.078, 0], [s * 0.139, 0.078, 0], 0.027, 0.023, 12)
-    rod(silver, [s * 0.139, 0.078, 0], [s * 0.141, 0.078, 0], 0.014, 0.013, 10)
-    rod(rubber, [s * 0.141, 0.078, 0], [s * 0.143, 0.078, 0], 0.007, 0.006, 6)
-    for (let i = 0; i < 3; i++) {
-      const x = s * (0.042 + 0.012 * i)
-      const a = Math.asin(x / 0.118)
-      box(
-        0x525b67,
-        [x, -0.006, -0.016 - 0.154 * Math.cos(a)],
-        0.006,
-        0.012,
-        0.005,
-      ).rotation.set(0, -s * a, s * 0.27)
-    }
-    // Crown stripes follow the arc instead of being planar stickers.
-    const crown = [
-      [0.056, -0.143],
-      [0.077, -0.133],
-      [0.108, -0.111],
-      [0.131, -0.064],
-      [0.141, 0],
-      [0.13, 0.061],
-      [0.108, 0.107],
-      [0.079, 0.128],
-    ]
-    loft(
-      stripe,
-      crown.map(([y, z]) => [
-        [s * 0.011, 0.085 + y, z],
-        [s * 0.026, 0.082 + y, z],
-      ]),
-    )
+function wheel({ add, box, rod, loft, path }) {
+  const rim = new T.TorusGeometry(rimRadius, gripRadius, 14, 84)
+  const p = rim.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i)
+    if (y < -0.112) p.setY(i, -0.112 + (y + 0.112) * 0.66)
   }
-  box(ink, [0, 0.001, -0.168], 0.062, 0.028, 0.013, 0.006)
-  for (let i = 0; i < 3; i++)
-    box(0x858a90, [0, -0.007 + 0.007 * i, -0.175], 0.046, 0.002, 0.002)
-}
-function wheel({ add, box, rod, loft }) {
-  add(ink, new T.TorusGeometry(rimRadius, gripRadius, 10, 52))
-  add(accent, new T.TorusGeometry(rimRadius, 0.0167, 10, 4, 0.144)).rotation.z =
-    Math.PI * 0.5 - 0.072
+  rim.computeVertexNormals()
+  add(0x1a1b1e, rim)
+  for (const [a, span, col] of [
+    [-0.066, 0.132, accent],
+    [-0.097, 0.015, ivory],
+    [0.082, 0.015, ivory],
+  ])
+    add(col, new T.TorusGeometry(rimRadius, 0.0167, 14, 4, span)).rotation.z =
+      Math.PI * 0.5 + a
+  const stud = (col, x, y, z, r, h, n = 12) =>
+    rod(col, [x, y, z], [x, y, z + h], r, r * 0.96, n)
   for (const s of sides) {
-    for (const a of [1.08, 2.053])
-      add(
-        silver,
-        new T.TorusGeometry(rimRadius, 0.01645, 8, 2, 0.032),
-      ).rotation.z = s * a
+    // Top-stitched seam on the inner face of the wheel.
+    const edge = (a, r) => [s * r * Math.cos(a), r * Math.sin(a), 0.0116]
+    path(
+      0x862c32,
+      Array.from({ length: 21 }, (_, i) => edge(0.292 + 0.059 * i, 0.1406)),
+      0.00092,
+      24,
+    )
+    for (let j = 0; j < 18; j++) {
+      const a = 0.353 + 0.061 * j
+      rod(
+        0xe36160,
+        edge(a, 0.1404),
+        edge(a + 0.024, 0.1408),
+        0.00075,
+        0.0007,
+        4,
+      )
+    }
+    // A dished three-spoke wheel. The grip side of the spoke is recessed
+    // to leave room for the lower finger joints.
     loft(
       ink,
       [
@@ -347,177 +353,377 @@ function wheel({ add, box, rod, loft }) {
         [s * x, -y + d, z],
       ]),
     )
-    box(0x272e34, [s * 0.078, -0.021, 0.004], 0.053, 0.042, 0.012, 0.006)
+    box(0x444c57, [s * 0.076, -0.021, 0.003], 0.057, 0.045, 0.012, 0.005)
+    box(ink, [s * 0.076, -0.021, 0.007], 0.054, 0.042, 0.008, 0.003)
     for (let j = 0; j < 2; j++) {
-      const x = s * (0.068 + j * 0.019)
-      rod(
-        j ? silver : s < 0 ? red : accent,
-        [x, -0.021, 0.009],
-        [x, -0.021, 0.016],
-        0.007,
+      const x = s * (0.065 + j * 0.022),
+        y = -0.02
+      stud(0x73808c, x, y, 0.011, 0.0094, 0.002)
+      stud(ink, x, y, 0.013, 0.0082, 0.002)
+      stud(
+        j ? (s > 0 ? 0x2089d5 : ivory) : s > 0 ? accent : red,
+        x,
+        y,
+        0.015,
         0.006,
-        10,
+        0.0035,
+      )
+      box(j && s < 0 ? ink : ivory, [x, y, 0.0185], 0.005, 0.001, 0.0007)
+      if (j) box(s < 0 ? ink : ivory, [x, y, 0.0185], 0.001, 0.005, 0.0007)
+      stud(silver, x, -0.036, 0.011, 0.0016, 0.0007, 6)
+      box(
+        j ? silver : s < 0 ? red : accent,
+        [x, -0.006, 0.0113],
+        0.011,
+        0.0011,
+        0.001,
       )
     }
-    box(
-      silver,
-      [s * 0.094, 0.014, -0.038],
-      0.028,
-      0.103,
+    // Bent paddle arms attach to the steering boss on the dash side.
+    rod(
+      0x4c5158,
+      [s * 0.026, 0, -0.029],
+      [s * 0.091, 0.002, -0.042],
+      0.006,
       0.008,
-      0.004,
-    ).rotation.z = -s * 0.13
+      8,
+    )
+    const paddle = (c, z, w, h, d) => {
+      box(c, [s * 0.094, 0.014, z], w, h, d, 0.002).rotation.z = -s * 0.13
+    }
+    paddle(0x808c9c, -0.038, 0.028, 0.103, 0.008)
+    paddle(ink, -0.034, 0.025, 0.097, 0.003)
+    paddle(0x31343f, -0.042, 0.025, 0.097, 0.003)
+    for (const z of [-0.044, -0.032]) {
+      box(ivory, [s * 0.098, 0.047, z], 0.013, 0.002, 0.001)
+      if (s > 0) box(ivory, [s * 0.098, 0.047, z], 0.002, 0.013, 0.001)
+      stud(0x747e85, s * 0.093, 0.003, z, 0.004, 0.001, 8)
+    }
+    for (let i = 0; i < 3; i++)
+      box(
+        0x666d73,
+        [s * (0.09 + i * 0.0006), -0.023 + i * 0.005, -0.032],
+        0.014,
+        0.0017,
+        0.001,
+      )
   }
-  box(ink, [0, -0.093, -0.008], 0.043, 0.115, 0.02, 0.009)
-  box(silver, [0, -0.095, 0.002], 0.007, 0.068, 0.003)
-  rod(cloth, [0, 0, -0.03], [0, 0, 0.014], 0.051, 0.046, 20)
-  rod(ink, [0, 0, 0.014], [0, 0, 0.021], 0.032, 0.029, 20)
+  box(ink, [0, -0.083, -0.008], 0.041, 0.101, 0.02, 0.006)
+  box(0x49535c, [0, -0.09, 0.002], 0.03, 0.075, 0.003)
+  box(ink, [0, -0.089, 0.004], 0.026, 0.068, 0.002)
+  for (const y of [-0.07, -0.105]) {
+    stud(0x636e7a, 0, y, 0.005, 0.011, 0.002, 20)
+    stud(ink, 0, y, 0.007, 0.008, 0.006, 16)
+    box(
+      y === -0.07 ? red : accent,
+      [0, y, 0.014],
+      0.004,
+      0.016,
+      0.004,
+      0.001,
+    ).rotation.z = y === -0.07 ? 0.42 : -0.9
+    for (let i = 0; i < 7; i++) {
+      const a = (i - 3) * 0.63
+      box(
+        ivory,
+        [0.012 * Math.sin(a), y + 0.012 * Math.cos(a), 0.006],
+        0.001,
+        0.003,
+        0.001,
+      ).rotation.z = -a
+    }
+  }
+  stud(ink, 0, 0, -0.035, 0.05, 0.043, 36)
+  stud(0x373e46, 0, 0, 0.008, 0.047, 0.006, 36)
+  stud(ink, 0, 0, 0.014, 0.031, 0.005, 36)
+  stud(silver, 0, 0, 0.019, 0.027, 0.002, 32)
+  stud(ink, 0, 0, 0.021, 0.026, 0.0015, 32)
   for (let i = 0; i < 6; i++) {
     const a = (i * TAU) / 6,
       x = 0.038 * Math.cos(a),
       y = 0.038 * Math.sin(a)
-    rod(silver, [x, y, 0.014], [x, y, 0.018], 0.0038, 0.0032, 6)
+    stud(ink, x, y, 0.014, 0.005, 0.001)
+    stud(silver, x, y, 0.015, 0.004, 0.0016)
+    stud(ink, x, y, 0.0166, 0.002, 0.0002, 6)
   }
 }
 
-// Grip coordinates follow the wheel centreline. Fingers sweep round its
-// actual cross-section, including the far side visible through the glass.
-function drivingGloves({ loft, path, orb }) {
+// Local u is distance around the rim, r across it and z toward the driver.
+// Each finger follows the same cross-section the rim is built around.
+function drivingGloves({ loft, path }) {
   for (const side of sides) {
     const point = (u, r, z) => [
       side * (rimRadius + r) * Math.cos(u / rimRadius),
       (rimRadius + r) * Math.sin(u / rimRadius),
       z,
     ]
-    const palm = [
-      [-0.05, 0.011, 0, 0.022],
-      [-0.047, 0.011, 0.013, 0.023],
-      [-0.038, 0.022, 0.029, 0.038],
-      [-0.023, 0.024, 0.034, 0.042],
-      [0.006, 0.023, 0.035, 0.045],
-      [0.031, 0.021, 0.031, 0.041],
-      [0.042, 0.018, 0.022, 0.034],
-      [0.048, 0.016, 0.008, 0.026],
-      [0.05, 0.016, 0, 0.022],
+    // Wrist, thenar pad and knuckles form one tapered shell.
+    const rows = [
+      [0.095, 0.016, 0, 0, 0],
+      [0.091, 0.016, 0.021, 0.021, -0.001],
+      [0.084, 0.016, 0.029, 0.029, -0.001],
+      [0.072, 0.016, 0.032, 0.032, 0],
+      [0.057, 0.018, 0.033, 0.038, 0.002],
+      [0.042, 0.022, 0.032, 0.042, 0.002],
+      [0.031, 0.023, 0.029, 0.043, 0.001],
+      [0.022, 0.023, 0.023, 0.043, 0],
+      [0.017, 0.021, 0.016, 0.039, -0.002],
+      [0.0167, 0.022, 0, 0, 0],
     ]
+    const pad = ([z, r, w, h, u], a, f = 0) =>
+      point(u + (h + f) * Math.sin(a), r + (w + f) * Math.cos(a), z)
     loft(
-      0x404c59,
-      palm.map(([u, r, w, z]) =>
-        Array.from({ length: 13 }, (_, i) => {
-          const a = (i * TAU) / 12
-          return point(
-            u,
-            r + w * Math.cos(a),
-            0.0165 + z * (1 + (w ? Math.sin(a) : 0)) * 0.5,
-          )
-        }),
+      0x353e4b,
+      rows.map((row) =>
+        Array.from({ length: 17 }, (_, k) => pad(row, (TAU * k) / 16)),
       ),
     )
-    // Elliptic knuckles, four curled fingers, contrasting padded inserts.
+    const back = rows.slice(3, 8)
+    loft(
+      ink,
+      back.map((row) =>
+        Array.from({ length: 9 }, (_, i) => pad(row, -1.15 + i * 0.288, 0.001)),
+      ),
+    )
+    for (const s of sides) {
+      path(
+        red,
+        back.map((row) => pad(row, s * 1.11, 0.00053)),
+        0.0017,
+        7,
+      )
+      path(
+        silver,
+        back.map((row) => pad(row, s * 1.27, 0.00018)),
+        0.00062,
+        7,
+      )
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = (k - 1.5) * 0.495
+      loft(
+        k === 3 ? red : ivory,
+        back
+          .slice(1)
+          .map((row, j) =>
+            [-1, 0, 1].map((s) =>
+              pad(row, a + s * (j === 0 ? 0.058 : 0.16), s ? 0.0012 : 0.0037),
+            ),
+          ),
+      )
+    }
+    // Curled fingers with grippy palms and contrasting outer knuckle pads.
     for (let finger = 0; finger < 4; finger++) {
       const u = 0.0325 - finger * 0.0215
-      const loops = Array.from({ length: 16 }, (_, i) => {
-        const a = 0.94 - i * 0.286
-        const thickness =
-          i === 15 ? 0.001 : i === 14 ? 0.008 : i === 0 ? 0.009 : 0.0106
-        return Array.from({ length: 9 }, (_, k) => {
-          const phi = (TAU * k) / 8
-          const radius = 0.02715 + Math.sin(phi) * thickness
+      const loops = Array.from({ length: 17 }, (_, i) => {
+        const a = 1.014 - i * (finger === 3 ? 0.253 : 0.271)
+        const size =
+          (finger === 3 ? 0.00965 : 0.0106) *
+          (i === 16
+            ? 0.08
+            : i === 15
+              ? 0.68
+              : i === 14
+                ? 0.9
+                : i === 0
+                  ? 0.86
+                  : 1)
+        return Array.from({ length: 11 }, (_, k) => {
+          const phi = (TAU * k) / 10
+          const r =
+            0.01655 +
+            size * (1 + Math.sin(phi)) +
+            0.0005 * Math.max(0, 1 - Math.abs(i - 5) / 2)
           return point(
-            u + Math.cos(phi) * thickness,
-            radius * Math.cos(a),
-            radius * Math.sin(a),
+            u + Math.cos(phi) * size,
+            r * Math.cos(a),
+            r * Math.sin(a),
           )
         })
       })
       for (const [from, to, col] of [
-        [0, 4, 0x444954],
-        [4, 7, ivory],
-        [7, 8, red],
-        [8, 12, 0xb9bec4],
-        [12, 15, cloth],
+        [0, 4, cloth],
+        [4, 6, 0x747982],
+        [6, 7, red],
+        [7, 10, 0xd9dee2],
+        [10, 11, rubber],
+        [11, 13, 0x68707b],
+        [13, 16, cloth],
       ])
         loft(col, loops.slice(from, to + 1))
+      loft(
+        ink,
+        loops
+          .slice(3, 12)
+          .map((r) =>
+            r
+              .slice(2, 5)
+              .map(([x, y, z]) => [x + side * 0.0005, y, z - 0.0006]),
+          ),
+      )
     }
-    // Thumb crosses the inside of the handle above the lateral spoke.
-    path(
-      0x424c58,
-      [
-        point(-0.021, 0.014, 0.051),
-        point(0.001, -0.006, 0.042),
-        point(0.023, -0.027, 0.032),
-        point(0.034, -0.046, 0.018),
-      ],
-      0.015,
-      9,
-    )
-    path(
-      ivory,
-      [
-        point(0.034, -0.046, 0.018),
-        point(0.037, -0.05, 0.011),
-        point(0.037, -0.051, 0.004),
-      ],
-      0.012,
-      5,
-    )
-    orb(0x404c59, point(0, 0.016, 0.055), 0.032, 0.035, 0.025)
-    orb(ivory, point(0.037, -0.051, 0.004), 0.011, 0.012, 0.012)
-    orb(0x424c58, point(0.034, -0.046, 0.018), 0.015, 0.015, 0.015)
+    // Continuous thumb web and distal pad, bending over the inner spoke.
+    const thumb = [
+      [-0.018, 0.012, 0.059, 0.018],
+      [-0.004, 0.002, 0.053, 0.021],
+      [0.01, -0.013, 0.044, 0.019],
+      [0.021, -0.026, 0.034, 0.015],
+      [0.03, -0.038, 0.027, 0.015],
+      [0.034, -0.045, 0.021, 0.014],
+      [0.036, -0.049, 0.014, 0.0125],
+      [0.037, -0.051, 0.004, 0.011],
+      [0.037, -0.051, -0.002, 0.009],
+      [0.037, -0.051, -0.006, 0.004],
+      [0.037, -0.051, -0.007, 0],
+    ]
+    const centres = thumb.map(([u, r, z]) => V(...point(u, r, z)))
+    const shape = thumb.map(([, , , r], i) => {
+      const dir = centres[Math.min(i + 1, thumb.length - 1)]
+        .clone()
+        .sub(centres[Math.max(i - 1, 0)])
+        .normalize()
+      const a = V(0, side, 0).cross(dir).normalize(),
+        b = dir.clone().cross(a).multiplyScalar(side)
+      return Array.from({ length: 13 }, (_, k) => {
+        const phi = (k * TAU) / 12
+        return centres[i]
+          .clone()
+          .addScaledVector(a, Math.cos(phi) * r)
+          .addScaledVector(b, Math.sin(phi) * r)
+          .toArray()
+      })
+    })
+    for (const [from, to, col] of [
+      [0, 3, 0x353e4b],
+      [3, 4, cloth],
+      [4, 5, red],
+      [5, 7, ivory],
+      [7, 11, 0x747982],
+    ])
+      loft(col, shape.slice(from, to + 1))
+    for (const j of [2, 7])
+      path(
+        ink,
+        shape.slice(1, 9).map((r) => r[j]),
+        0.00073,
+        9,
+      )
+    // Ribbed insert on the side facing the driver's thumb.
+    const insert = rows.slice(3, 7)
     loft(
-      red,
-      palm
-        .slice(2, -2)
-        .map(([u, r, w, z]) => [
-          point(u, r + 0.72 * w, 0.019 + z * 0.86),
-          point(u, r + 0.96 * w, 0.019 + z * 0.64),
-        ]),
+      0x1c2430,
+      insert.map((row, i) =>
+        Array.from({ length: 6 }, (_, k) => pad(row, 1.26 + k * 0.15, 0.00095)),
+      ),
     )
+    for (let k = 0; k < 3; k++)
+      loft(
+        k === 2 ? ivory : 0xc22330,
+        insert
+          .slice(0, 3)
+          .map((row, j) =>
+            [0, 1].map((q) =>
+              pad(row, 1.36 + k * 0.205 + j * 0.05 + 0.091 * q, 0.00148),
+            ),
+          ),
+      )
   }
 }
 
 // Both hands stay on the tablet as the observer lifts it to check race
 // control, then lowers it into their lap.
-function tablet({ box, rod, path, orb }) {
+function tablet({ box, loft }) {
   box(ink, [0, 0, 0], 0.268, 0.177, 0.025, 0.012)
-  box(0x304456, [0, 0, 0.013], 0.232, 0.146, 0.005, 0.002)
-  box(0x78e2cf, [-0.054, 0.052, 0.017], 0.087, 0.008, 0.002)
-  for (let i = 0; i < 5; i++) {
-    const w = 0.078 + i * 0.019
-    box(
-      i === 1 ? accent : silver,
-      [w * 0.5 - 0.098, 0.025 - i * 0.017, 0.017],
-      w,
-      0.005,
-      0.002,
-    )
-    box(0x78e2cf, [0.081, 0.025 - i * 0.017, 0.017], 0.028, 0.005, 0.002)
-  }
   for (const s of sides) {
-    box(cloth, [s * 0.146, -0.034, -0.004], 0.05, 0.088, 0.067, 0.024)
-    for (let i = 0; i < 4; i++) {
-      const y = -0.001 - i * 0.021
-      rod(
-        i === 0 ? silver : 0x657182,
-        [s * 0.145, y, -0.0225],
-        [s * 0.091, y, -0.0225],
-        0.011,
-        0.009,
-        8,
+    // Fingers curl around the edge of the 25 mm rugged tablet, staying
+    // against its back while the thumb braces the other side of the bezel.
+    const palm = [
+      [0.145, -0.053, 0.065, 0, 0],
+      [0.145, -0.053, 0.054, 0.027, 0.031],
+      [0.147, -0.047, 0.037, 0.029, 0.034],
+      [0.152, -0.039, 0.026, 0.021, 0.041],
+      [0.157, -0.034, 0.013, 0.02, 0.043],
+      [0.158, -0.034, 0, 0.02, 0.042],
+      [0.156, -0.034, -0.015, 0.018, 0.042],
+      [0.149, -0.034, -0.023, 0.014, 0.038],
+      [0.144, -0.034, -0.027, 0, 0],
+    ]
+    const hand = ([x, y, z, w, h], a, lift = 0) => [
+      s * (x + (w + lift) * Math.cos(a)),
+      y + (h + lift) * Math.sin(a),
+      z,
+    ]
+    loft(
+      cloth,
+      palm.map((r) =>
+        Array.from({ length: 13 }, (_, i) => hand(r, (TAU * i) / 12)),
+      ),
+    )
+    for (const j of [-1, 1]) {
+      loft(
+        j > 0 ? red : ivory,
+        palm
+          .slice(2, -1)
+          .map((r) =>
+            [-1, 0, 1].map((k) =>
+              hand(r, 0.51 * j + 0.16 * k, k ? 0.0009 : 0.0018),
+            ),
+          ),
       )
     }
-    path(
-      0x77808a,
-      [
-        [s * 0.148, -0.042, 0.014],
-        [s * 0.123, -0.03, 0.029],
-        [s * 0.093, 0.005, 0.028],
-      ],
-      0.013,
-      6,
+    for (let i = 0; i < 4; i++) {
+      const y = -0.002 - i * 0.021,
+        reach = [0.058, 0.063, 0.057, 0.047][i]
+      const loops = [0, 0.18, 0.36, 0.42, 0.59, 0.78, 0.89, 0.964, 1].map(
+        (u, k) => {
+          const r = k === 8 ? 0 : k === 7 ? 0.006 : k === 6 ? 0.009 : 0.0102
+          const x = 0.156 - reach * u
+          return Array.from({ length: 9 }, (_, j) => {
+            const a = (TAU * j) / 8
+            return [
+              s * x,
+              y + Math.cos(a) * r + 0.006 * (1 - i * 0.48) * u,
+              -0.013 -
+                r * (1 + Math.sin(a)) +
+                0.012 * (1 - Math.min(1, u * 2.9)) ** 2,
+            ]
+          })
+        },
+      )
+      for (const [from, to, col] of [
+        [0, 1, cloth],
+        [1, 2, 0x848d99],
+        [2, 3, red],
+        [3, 5, 0xc3ccce],
+        [5, 6, rubber],
+        [6, 8, cloth],
+      ])
+        loft(col, loops.slice(from, to + 1))
+    }
+    const web = [
+      [0.15, -0.047, 0.037, 0.018],
+      [0.139, -0.041, 0.034, 0.019],
+      [0.121, -0.024, 0.033, 0.015],
+      [0.11, -0.012, 0.031, 0.014],
+      [0.103, -0.005, 0.031, 0.013],
+      [0.095, 0.003, 0.031, 0.012],
+      [0.089, 0.008, 0.031, 0.01],
+      [0.085, 0.012, 0.031, 0.005],
+      [0.084, 0.013, 0.031, 0],
+    ].map(([x, y, z, r]) =>
+      Array.from({ length: 11 }, (_, k) => {
+        const a = (TAU * k) / 10,
+          v = Math.cos(a) * r * 0.707
+        return [s * (x + v), y + v, z + Math.sin(a) * r]
+      }),
     )
-    orb(0x77808a, [s * 0.093, 0.005, 0.028], 0.013, 0.013, 0.013)
-    box(ink, [s * 0.145, -0.053, 0.039], 0.068, 0.067, 0.055, 0.018)
+    for (const [from, to, col] of [
+      [0, 3, 0x353e4b],
+      [3, 4, red],
+      [4, 5, ivory],
+      [5, 8, 0x859098],
+    ])
+      loft(col, web.slice(from, to + 1))
   }
 }
 
@@ -542,24 +748,35 @@ function solve(arm, anchor) {
 
 // One closed ring per section, with a soft turn over each elbow. Adjacent
 // rows share normals so the cuff, fabric folds and shoulder deform together.
-function sleeves(root, arms) {
+function sleeves(root, arms, tex) {
   const count = 12,
     points = [],
     rgb = [],
+    uv = [],
     idx = []
   const rings = [
     // signed distance along the two straight portions, or the fraction
     // around the elbow arc (joint == 1). All radii are in metres.
-    [0, 0, 0.026, ink],
-    [0, 0.035, 0.038, rubber],
+    [0, 0, 0.013, ink],
+    [0, 0.009, 0.028, ink],
+    [0, 0.025, 0.036, rubber],
+    [0, 0.042, 0.038, 0x343a45],
+    [0, 0.05, 0.039, ink],
+    [0, 0.066, 0.037, rubber],
     [0, 0.086, 0.04, rubber],
     [0, 0.094, 0.041, ivory],
     [0, 0.125, 0.041, ivory],
     [0, 0.134, 0.044, red],
+    [0, 0.15, 0.044, red],
+    [0, 0.157, 0.044, 0x7c1726],
+    [0, 0.169, 0.044, red],
     [0, 0.202, 0.044, red],
     [0, 0.213, 0.046, ink],
     [0, 0.229, 0.049, cloth],
     [0, 0.297, 0.047, cloth],
+    [0, 0.371, 0.052, cloth],
+    [0, 0.391, 0.05, 0x1e2633],
+    [0, 0.41, 0.051, cloth],
     [0, 0.49, 0.054, cloth],
     [0, 0.594, 0.053, cloth],
     [0, 0.693, 0.059, cloth],
@@ -586,7 +803,15 @@ function sleeves(root, arms) {
       const color = new T.Color(ring[3])
       for (let i = 0; i < count; i++) {
         const n = points.length / 3
-        const shade = j >= 8 && (i === 3 || i === 4) ? 0.55 : 1
+        const shade =
+          ring[3] === cloth
+            ? i === 3 || i === 4
+              ? 0.57
+              : i === 9
+                ? 1.34
+                : 1
+            : 1
+        uv.push(i * 0.5, j * 0.33)
         rgb.push(color.r * shade, color.g * shade, color.b * shade)
         points.push(0, 0, 0)
         const next = i === count - 1 ? n - count + 1 : n + 1
@@ -598,12 +823,16 @@ function sleeves(root, arms) {
   const p = new T.Float32BufferAttribute(points, 3).setUsage(T.DynamicDrawUsage)
   g.setAttribute('position', p)
   g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.setIndex(idx)
   g.boundingSphere = new T.Sphere(V(0, 0.838, 0), 0.96)
   const mesh = new T.Mesh(
     g,
     new T.MeshStandardMaterial({
       vertexColors: true,
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.00023,
       roughness: 0.81,
       side: T.DoubleSide,
     }),
@@ -626,7 +855,11 @@ function sleeves(root, arms) {
   }
   for (const [j, ring] of rings.entries())
     for (let i = 0; i < count; i++)
-      radii.push(ring[2] * (1 + 0.024 * Math.sin(j * 2.2 + i * 1.57)))
+      radii.push(
+        ring[2] *
+          (1 +
+            (ring[3] === cloth ? 0.052 : 0.014) * Math.sin(j * 2.2 + i * 1.57)),
+      )
   return () => {
     for (const { base, wrist, elbow, shoulder, side } of arms) {
       start.lerpVectors(elbow, wrist, 0.236)
@@ -685,23 +918,24 @@ export function safetyCabin(car, batch) {
   root.name = 'Safety cabin'
   car.add(root)
   const part = builder(batch, root)
-  part('Safety seats', seats)
+  const tex = grain()
+  clothFinish(part('Safety seats', seats), tex)
   const wheelPivot = part('Safety steering', wheel, 0.49, 0.21)
   wheelPivot.position.copy(column)
-  part('Safety driver gloves', drivingGloves, 0.7, 0.02, wheelPivot)
-  const pilot = part(
-    'Safety driver helmet',
-    (ops) => helmet(ops, true),
-    0.29,
-    0.35,
+  clothFinish(wheelPivot, tex, 0.034)
+  badge(wheelPivot)
+  clothFinish(
+    part('Safety driver gloves', drivingGloves, 0.7, 0.02, wheelPivot),
+    tex,
+    0.038,
   )
-  const spotter = part(
-    'Safety observer helmet',
-    (ops) => helmet(ops, false),
-    0.32,
-    0.3,
-  )
+  const pilot = part('Safety driver helmet', helmetTrim, 0.29, 0.35)
+  const spotter = part('Safety observer helmet', helmetTrim, 0.32, 0.3)
+  finishHelmet(pilot, true)
+  finishHelmet(spotter, false)
   const display = part('Safety timing tablet', tablet, 0.6, 0.2)
+  clothFinish(display, tex, 0.04)
+  briefing(display)
   const arms = []
   for (const driver of [true, false])
     for (const side of sides)
@@ -723,7 +957,7 @@ export function safetyCabin(car, batch) {
           ? V(side * 0.168, 0, 0.065)
           : V(side * 0.145, -0.053, 0.044),
       })
-  const deform = sleeves(root, arms)
+  const deform = sleeves(root, arms, tex)
   return (steer, r) => {
     const t = r.elapsed || 0
     const angle = clamp(steer * 14.5, -1.265, 1.265)

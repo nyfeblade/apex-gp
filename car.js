@@ -1,3 +1,4 @@
+import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
 import { suspension, bindUprights } from './suspension.js'
 import { slicks, unwrapTyre } from './tyre-surface.js'
@@ -338,39 +339,6 @@ export function garage(tex, roadY) {
         for (let i = 0; i < pos.length; i += 3)
           if (Math.abs(pos[i]) <= 333) pos[i] = 0
       }
-      // Shape the mirror fences around the housing. The old horizontal
-      // splitter and vertical plate formed a rectangular frame around the glass.
-      if (k === 'Body_Aero' || k === 'Body_Carbon') {
-        for (let i = 0; i < pos.length; i += 3) {
-          const x = Math.abs(pos[i]),
-            y = pos[i + 1],
-            z = pos[i + 2]
-          if (z < -5100 || z > -3450) continue
-          if (
-            k === 'Body_Aero' &&
-            x > 6990 &&
-            x < 7360 &&
-            y > 6610 &&
-            y < 7600
-          ) {
-            const u = T.MathUtils.clamp((z + 4950) / 1140, 0, 1)
-            pos[i] = Math.sign(pos[i]) * (6990 + (x - 7180) * 0.71)
-            pos[i + 1] = Math.round(6735 + (y - 6635) * (0.46 + 0.25 * u))
-            pos[i + 2] = Math.round(-4340 + (z + 4370) * 0.76)
-          }
-          if (
-            k === 'Body_Carbon' &&
-            x > 4640 &&
-            x < 7370 &&
-            y > 6600 &&
-            y < 6740
-          ) {
-            pos[i] = Math.sign(pos[i]) * (5980 + (x - 6020) * 0.87)
-            pos[i + 1] = Math.round(6730 + (y - 6670) * 0.55)
-            pos[i + 2] = Math.round(-4350 + (z + 4200) * 0.75)
-          }
-        }
-      }
       g.setAttribute(
         'position',
         new T.Float32BufferAttribute(
@@ -524,6 +492,7 @@ export function garage(tex, roadY) {
         }
       }
       g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      fitMirrorParts(g, k)
       if (type === 'Rubber')
         unwrapTyre(g, k.startsWith('Front') ? 0.154 : 0.197)
       if (k === 'Body_Aero')
@@ -774,7 +743,7 @@ export function garage(tex, roadY) {
         // low-detail opponents, for which this pocket is never visible.
         if (
           name === 'Body' &&
-          ['Pits', 'Scarlet', 'Nose', 'Side'].includes(t)
+          ['Pits', 'Scarlet', 'Nose', 'Side', 'Ink'].includes(t)
         ) {
           g = g.clone()
           const p = g.attributes.position
@@ -790,6 +759,12 @@ export function garage(tex, roadY) {
               Math.abs(x) > 0.344
             )
               continue
+            if (t === 'Ink') {
+              // The spine has no intermediate station between the forward
+              // bulkhead and engine. Drop its internal crown below the seat.
+              if (Math.abs(z + 0.62) < 0.0001) p.setY(i, Math.min(y, 0.305))
+              continue
+            }
             if (t === 'Side') {
               p.setX(
                 i,
@@ -806,7 +781,7 @@ export function garage(tex, roadY) {
               (1 - T.MathUtils.smoothstep(z, 0.18, 0.47))
             p.setY(
               i,
-              y - Math.max(0, y - (t === 'Pits' ? 0.408 : 0.391)) * taper,
+              y - Math.max(0, y - (t === 'Pits' ? 0.353 : 0.344)) * taper,
             )
           }
           p.needsUpdate = true
@@ -874,22 +849,7 @@ export function garage(tex, roadY) {
         }
       }
     }
-    if (!paintCode)
-      for (let s of [-1, 1]) {
-        const g = new T.PlaneGeometry(0.173, 0.048)
-        let uv = g.attributes.uv
-        for (let i = 0; i < 4; i++)
-          uv.setX(i, (s > 0 ? 0.485 : 1) - uv.getX(i) * 0.485)
-        const panel = mesh(
-          car,
-          g,
-          new T.MeshBasicMaterial({ color: 0xdce9f7 }),
-          V(s * 0.595, 0.71, -0.391),
-        )
-        panel.rotation.y = -s * 0.14
-        panel.visible = false
-        mirrors.push(panel)
-      }
+    if (!paintCode) for (const s of [-1, 1]) mirrors.push(wingMirror(car, s))
     const shade = footprint(root, patches)
     // Keep the packaged wing components separate from the displayed LOD
     // and any temporary damage geometry. A detached piece belongs to this car.

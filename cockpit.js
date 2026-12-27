@@ -248,7 +248,19 @@ function hardware(pivot, woven) {
     )
     // Paddles pivot on these shanks. The moving tabs themselves live in
     // the fingertip rig so that a shift travels with the curled index.
-    part(new T.BoxGeometry(47, 12, 9), s * 86, 24, -23, 0x252832)
+    box(s * 86, 24, -23, 47, 12, 9, 1.5, 0x252832)
+    box(s * 102, 25, -29, 8, 9, 11, 1.6, gunmetal)
+    turn(
+      s * 102,
+      25,
+      -39,
+      [
+        [0, 0, steel],
+        [2.7, 0, edge],
+        [2.7, 12, gunmetal],
+      ],
+      12,
+    )
     part(new T.BoxGeometry(33, 14, 5), s * 108, -35, -25, 0x1b1d21)
     turn(
       84 * s,
@@ -380,8 +392,9 @@ function hardware(pivot, woven) {
       envMapIntensity: 0.71,
     }),
   )
+  model.name = 'Wheel hardware'
   model.receiveShadow = true
-  mesh(
+  const shellMesh = mesh(
     pivot,
     mergeGeometries(carbon),
     new T.MeshStandardMaterial({
@@ -391,7 +404,9 @@ function hardware(pivot, woven) {
       metalness: 0.26,
       envMapIntensity: 0.58,
     }),
-  ).receiveShadow = true
+  )
+  shellMesh.name = 'Wheel shell'
+  shellMesh.receiveShadow = true
   return face.finish()
 }
 

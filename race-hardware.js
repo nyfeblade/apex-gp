@@ -1,3 +1,4 @@
+import { mirrorFittings } from './mirrors.js'
 // Small assemblies on the close-detail cars. All dimensions are in metres.
 // Keep each set of fasteners in its owner's coordinate frame for replays,
 // suspension damage and the tyre hand-off in the box.
@@ -136,12 +137,7 @@ function chassis() {
         0.4485 + j * 0.022,
         -0.5605,
       )
-    // Mirror-to-stalk joints, camera pod cable glands, and retaining screws.
-    for (const offset of [-1, 1]) {
-      const x = s * (0.596 + offset * 0.083)
-      bolt(x, 0.71, -0.392 + 0.0117 * offset, 0.0033, edge, -0.14 * s)
-    }
-    bolt(s * 0.615, 0.675, -0.435, 0.011, edge, -0.14 * s)
+    mirrorFittings(kit, s)
     for (const z of [0.303, 0.376])
       bolt(s * 0.066, 1.125, z, 0.0045, steel, z > 0.34 ? 0 : PI)
     // Thin strengthening rim at the top of the side impact structure.

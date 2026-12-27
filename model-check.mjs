@@ -1,3 +1,4 @@
+import { checkCockpit } from './cockpit-check.mjs'
 // Validate actual mesh data with the same rigs as the browser. Canvas calls
 // are stubbed here because this pass checks geometry, not the painted pixels.
 import assert from 'node:assert/strict'
@@ -358,6 +359,7 @@ validate(scene, 'race control and garage')
 const factory = garage(textures)
 checkTyres(factory, colors)
 const player = factory.create()
+checkCockpit(player)
 for (const [name, wheel] of Object.entries(player.wheels))
   checkCorner(wheel, name, true)
 let hoop

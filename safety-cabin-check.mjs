@@ -47,6 +47,38 @@ export function checkSafetyCabin(safety, flags) {
       'Loose grip',
     )
   }
+  // Probe the thumb-side and far-side wraps independently. One touching
+  // finger is not sufficient to establish contact for the whole hand.
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 4; j++) {
+      const a = (0.0325 - j * 0.0215) / 0.152
+      for (const turn of [0.58, -1.37]) {
+        const r = 0.152 + 0.016 * Math.cos(turn)
+        v.set(side * r * Math.cos(a), r * Math.sin(a), 0.016 * Math.sin(turn))
+        const gap = hold.closestPointToPoint(v).distance
+        assert(
+          gap < 0.0016,
+          'Loose finger ' + j + ' on side ' + side + ' at ' + turn + ': ' + gap,
+        )
+      }
+    }
+  }
+  const identity = new T.Matrix4()
+  for (const pilot of [driver, observer]) {
+    const shell = new MeshBVH(
+      pilot.getObjectByName('Painted helmet shell').geometry.clone(),
+    )
+    const lens = new MeshBVH(
+      pilot.getObjectByName('Laminated visor').geometry.clone(),
+    )
+    assert(
+      !shell.bvhcast(lens, identity, {
+        intersectsTriangles: (a, b) => a.intersectsTriangle(b),
+      }),
+      'Helmet showing through visor',
+    )
+  }
+  const sleeves = new MeshBVH(sleeve.clone())
   const snapshot = () => [
     ...[wheel, tablet, driver, observer].flatMap((o) => o.matrix.elements),
     ...sleeve.attributes.position.array,
@@ -67,6 +99,16 @@ export function checkSafetyCabin(safety, flags) {
     steering.push(actual)
     pilotYaw.push(driver.rotation.y)
     const positions = sleeve.attributes.position
+    if (i % 5 === 0) {
+      sleeves.geometry.attributes.position.copy(positions)
+      sleeves.refit()
+      assert(
+        !rim.bvhcast(sleeves, wheel.matrix.clone().invert(), {
+          intersectsTriangles: (a, b) => a.intersectsTriangle(b),
+        }),
+        'Cuff through wheel',
+      )
+    }
     // First ring of each sleeve is centred on the wrist. Compare in
     // actual car space, including the steering column's fixed rake.
     for (let j = 0; j < 4; j++) {

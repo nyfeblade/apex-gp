@@ -953,7 +953,7 @@ async function init() {
     key.shadow.autoUpdate = !staticPose
     if (staticPose && staticPose !== shadowScene) key.shadow.needsUpdate = true
     shadowScene = staticPose
-    if (!reversing) mirror(false, r?.player, onboard)
+    mirror(false, r?.player, onboard, reversing)
     // Clip only the inside of the helmet, including during pit entry.
     const near =
       playing &&

@@ -59,7 +59,7 @@ function buildStage(renderer, factory, options, post) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(30, 1, 0.03, 2500)
   const light = rigLights(scene, options.quality)
-  const set = filmSet(scene)
+  const set = filmSet(scene, factory)
   const actors = { mara: actor(scene, 'mara'), nico: actor(scene, 'nico') }
   const display = factory.create(colors[0], 27, true)
   display.root.rotation.y = Math.PI / 2
@@ -67,21 +67,12 @@ function buildStage(renderer, factory, options, post) {
   display.move(0, 0, 0)
   display.helmet.visible = false
   const props = storyProps(scene)
-  const station = new T.Group()
-  props.cart.add(station)
+  const { station } = props
   const spare = display.wheels.FrontR.clone()
   spare.rotation.y =
     spare.children[0].position.x > 0 ? -Math.PI / 2 : Math.PI / 2
-  spare.position.set(0.035, 1.31, 0)
+  spare.position.set(0, 0.37, 0)
   station.add(spare)
-  const chock = new T.MeshStandardMaterial({ color: 0x292a33, metalness: 0.42 })
-  for (const side of [-1, 1]) {
-    const stop = new T.Mesh(new T.BoxGeometry(0.11, 0.066, 0.34), chock)
-    stop.position.set(0.035 + side * 0.232, 0.976, 0)
-    stop.rotation.z = side * 0.42
-    stop.castShadow = true
-    station.add(stop)
-  }
   const probe = new T.WebGLCubeRenderTarget(128, {
     type: T.HalfFloatType,
     generateMipmaps: true,
@@ -191,6 +182,7 @@ function buildStage(renderer, factory, options, post) {
         dt,
       )
     }
+    props.update()
     camera.aspect = innerWidth / innerHeight
     const depth = frameCamera(camera, plan, t, actors, chapter, options.motion)
     post(depth, 0, options.quality, true, false, 0, false, 1, { scene, camera })

@@ -1,3 +1,4 @@
+import { shell, vents, collarRing, finishKit } from './pit-finish.js'
 import { gloves } from './pit-gloves.js'
 import {
   helmet,
@@ -89,7 +90,7 @@ function soleHeight(angle) {
 }
 const digit = new T.CapsuleGeometry(1, 1, 3, 6)
 const cube = new RoundedBoxGeometry(1, 1, 1, 1, 0.105),
-  unit = new T.SphereGeometry(1, 22, 15),
+  unit = new T.SphereGeometry(1, 16, 11),
   tube = new T.CylinderGeometry(1, 1, 1, 18)
 export function teamRig(root, badges, detailed) {
   const tailoring = wardrobe(root, detailed)
@@ -129,7 +130,8 @@ export function teamRig(root, badges, detailed) {
     }),
   })
   const hard = new T.MeshStandardMaterial({ roughness: 0.23, metalness: 0.51 })
-  const lens = opticalCoating()
+  const finish = detailed ? finishKit() : null
+  const lens = finish?.lens || opticalCoating()
   const machined = alloy(),
     enclosure = toolFinish()
   const led = new T.MeshBasicMaterial({ toneMapped: false })
@@ -264,17 +266,40 @@ export function teamRig(root, badges, detailed) {
     // The heel of the glove bridges the rotated palm and the actual sleeve.
     const wrist = vec(hand, out, -0.041)
     ball(wrist, 0.039, 0.044, 0.033, 0x12151c, clothMat, axes(out))
-    if (hand.contact > 0.85)
+    if (hand.contact > 0.85 || radius)
       put(
         floor,
         shadow,
         0xffffff,
-        at(0, 0.004, -0.022),
-        0.144,
+        at(0, 0.004, radius ? -0.024 : -0.023),
+        0.163,
         1,
-        0.139,
-        axes(normal),
+        radius ? 0.079 : 0.152,
+        basis(across, normal, palm),
       )
+    if (radius && detailed) {
+      // A second, small shadow follows the fingertips around the crown
+      // of the wheel gun or jack. It stays tangential to the handle.
+      const a = 0.057 / (radius + 0.009)
+      const nz = normal
+        .clone()
+        .multiplyScalar(Math.cos(a))
+        .addScaledVector(palm, Math.sin(a))
+      put(
+        floor,
+        shadow,
+        0xffffff,
+        at(
+          0,
+          Math.sin(a) * (radius + 0.002),
+          Math.cos(a) * (radius + 0.002) - radius - 0.026,
+        ),
+        0.143,
+        1,
+        0.054,
+        basis(across, nz, across.clone().cross(nz)),
+      )
+    }
     // All dimensions below are in metres. Roll the finger pads around
     // cylindrical tools or the rounded shoulder of the carried tyre.
     const skin = (x, d, w = 0.011) => {
@@ -356,7 +381,7 @@ export function teamRig(root, badges, detailed) {
     const back = chest.clone().sub(hip).normalize(),
       front = across.clone().cross(back).normalize()
     const suit = basis(back.clone().cross(front).normalize(), back, front)
-    put(floor, shadow, 0xffffff, V(x, 0.029, z), 0.95, 1, 1.12, yaw)
+    put(floor, shadow, 0xffffff, V(x, 0.022, z), 1.13, 1, 1.25, yaw)
     const base = vec(hip, back, -0.104)
     const collar = vec(chest, back, 0.085)
     tailoring.dress(
@@ -369,7 +394,9 @@ export function teamRig(root, badges, detailed) {
       phase,
     )
     ball(hip, 0.172 * bulk, 0.118, 0.117, team, clothMat, suit)
-    ball(collar, 0.112, 0.055, 0.112, ink, clothMat, suit)
+    if (finish)
+      put(collarRing, finish.wrap, 0xffffff, collar, bulk, 1, bulk, suit)
+    else ball(collar, 0.112, 0.055, 0.112, ink, clothMat, suit)
     const head = vec(vec(collar, back, 0.077), f, 0.051).addScaledVector(
       up,
       0.063,
@@ -390,7 +417,7 @@ export function teamRig(root, badges, detailed) {
       ),
     )
     const hp = (a, b, c) => head.clone().add(V(a, b, c).applyQuaternion(face))
-    put(helmet, kit.shell, 0xffffff, head, 1, 1, 1, face)
+    put(finish ? shell : helmet, kit.shell, 0xffffff, head, 1, 1, 1, face)
     // Zip guard and padded collar. Keep all fasteners in the torso frame
     // so that the belt sits below the ribs when the crew leans forward.
     const worn = (x, y, z) => hip.clone().add(V(x, y, z).applyQuaternion(suit))
@@ -498,44 +525,25 @@ export function teamRig(root, badges, detailed) {
     put(
       shield,
       lens,
-      [0xffffff, 0xfff3e2, 0xe6fbff][index % 3],
+      [0xf3f8ff, 0xffe1bb, 0xb7efff, 0xc3d2ff, 0xd8fff9][index % 5],
       head,
       1,
       1,
       1,
       face,
     )
-    // Recessed chin intake, central bridge and crown extractor.
-    box(
-      hp(0, -0.098, 0.189),
-      0.076,
-      0.039,
-      0.012,
-      0x070810,
-      contactMaterial,
-      face,
-    )
-    box(hp(0, -0.099, 0.196), 0.006, 0.036, 0.002, grey, hard, face)
-    if (detailed) {
+    if (finish) put(vents, finish.trim, 0x434d5b, head, 1, 1, 1, face)
+    else {
       box(
-        hp(0, -0.121, 0.188),
-        0.061,
-        0.005,
-        0.008,
-        grey,
+        hp(0, -0.098, 0.189),
+        0.076,
+        0.039,
+        0.012,
+        0x070810,
         contactMaterial,
         face,
       )
-      box(hp(0, 0.147, 0.036), 0.041, 0.009, 0.031, ink, contactMaterial, face)
-      box(
-        hp(0, 0.145, 0.051),
-        0.028,
-        0.004,
-        0.006,
-        0x02030b,
-        contactMaterial,
-        face,
-      )
+      box(hp(0, -0.099, 0.196), 0.006, 0.036, 0.002, grey, hard, face)
     }
     for (const i of [-1, 1]) {
       const pivot = hp(0.137 * i, 0.002, 0.027)
@@ -563,40 +571,6 @@ export function teamRig(root, badges, detailed) {
       )
       if (detailed) {
         box(hp(0.156 * i, 0.002, 0.027), 0.002, 0.009, 0.002, steel, hard, face)
-        const fin = face
-          .clone()
-          .multiply(
-            new T.Quaternion().setFromEuler(new T.Euler(-0.71, 0, -i * 0.29)),
-          )
-        box(
-          hp(0.049 * i, 0.122, 0.054),
-          0.034,
-          0.013,
-          0.043,
-          0x181e27,
-          contactMaterial,
-          fin,
-        )
-        box(
-          hp(0.049 * i, 0.111, 0.071),
-          0.022,
-          0.009,
-          0.006,
-          0x04060a,
-          contactMaterial,
-          fin,
-        )
-        for (let j = 0; j < 3; j++) {
-          box(
-            hp(0.02 * i, -0.086 - 0.011 * j, 0.195),
-            0.027,
-            0.003,
-            0.003,
-            0x48505c,
-            contactMaterial,
-            face,
-          )
-        }
         // Split visor tear-off post and two snap rivets by the jaw line.
         const post = face.clone().multiply(axes(V(i * 0.74, 0.03, 0.67)))
         put(
@@ -668,12 +642,25 @@ export function teamRig(root, badges, detailed) {
         floor,
         shadow,
         0xffffff,
-        vec(V(heel.x, 0.024, heel.z), toeDir, 0.054),
-        0.254,
+        vec(V(heel.x, 0.018, heel.z), toeDir, planted ? 0.127 : 0.054),
+        0.293,
         1,
-        0.409,
+        planted ? 0.28 : 0.451,
         look(toeDir),
       )
+      if (detailed && !planted && heel.y < 0.06) {
+        const contactSize = 1 - T.MathUtils.smoothstep(heel.y, 0, 0.06)
+        put(
+          floor,
+          shadow,
+          0xffffff,
+          vec(V(heel.x, 0.005, heel.z), toeDir, 0.042),
+          0.226 * contactSize,
+          1,
+          0.399 * contactSize,
+          look(toeDir),
+        )
+      }
       const local = (a, b, c) =>
         ankle.clone().add(V(a, b, c).applyQuaternion(shoe))
       put(sole, surface, 0x08090e, ankle, 1, 1, 1, shoe)
@@ -873,6 +860,7 @@ export function teamRig(root, badges, detailed) {
   }
   function begin(col, detail, t, id) {
     kit = livery(id, detail, badges)
+    if (finish) kit = finish.coat(kit)
     tailoring.start(kit)
     fingers?.begin()
     index = 0

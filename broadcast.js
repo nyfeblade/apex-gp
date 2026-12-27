@@ -22,12 +22,36 @@ export function rearView(renderer, scene, hero) {
   )
   quad.scale.x = -1
   pass.add(quad)
+  const sides = hero.mirrors.map((glass) => {
+    const texture = new T.WebGLRenderTarget(480, 146, { type: T.HalfFloatType })
+    glass.material.map = texture.texture
+    return { glass, view: glass.getObjectByName('Reflection'), texture }
+  })
   let tick = 0
-  for (let glass of hero.mirrors) glass.material.map = rt.texture
-  return function draw(active, c, onboard = false) {
-    node.hidden = !active
-    for (let glass of hero.mirrors) glass.visible = onboard
-    if (!active && (!onboard || (tick++ % 3 !== 0 && tick > 1))) return
+  return function draw(active, c, onboard = false, reversing = active) {
+    node.hidden = !reversing
+    // Both cameras belong to the chassis. Refresh both on entry, then
+    // stagger the passes. Hide both surfaces during every reflection.
+    if (!active) {
+      for (const { glass } of sides) glass.visible = false
+      if (!onboard) {
+        tick = 0
+        return
+      }
+      const old = renderer.shadowMap.autoUpdate
+      renderer.shadowMap.autoUpdate = false
+      for (const [i, { view, texture }] of sides.entries()) {
+        if (tick && tick % 3 !== i) continue
+        view.updateWorldMatrix(true, false)
+        renderer.setRenderTarget(texture)
+        renderer.render(scene, view)
+      }
+      renderer.setRenderTarget(null)
+      renderer.shadowMap.autoUpdate = old
+      for (const { glass } of sides) glass.visible = true
+      tick++
+      return
+    }
     const t = road(c.s, c.x, 1.01)
     const dir = t.f
       .clone()
@@ -45,7 +69,6 @@ export function rearView(renderer, scene, hero) {
     renderer.setRenderTarget(null)
     hero.root.visible = true
     renderer.shadowMap.autoUpdate = old
-    if (!active) return
     const { left, bottom, width, height } = node.getBoundingClientRect()
     renderer.setViewport(left, innerHeight - bottom, width, height)
     renderer.setScissor(left, innerHeight - bottom, width, height)

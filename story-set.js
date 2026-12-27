@@ -230,6 +230,13 @@ function instruments() {
           }
         }
       }
+      const sheen = c.createLinearGradient(24, 0, 225, 427)
+      sheen.addColorStop(0, '#b1d7f01e')
+      sheen.addColorStop(0.32, '#c5d8ea0e')
+      sheen.addColorStop(0.323, '#c5d8ea06')
+      sheen.addColorStop(1, '#07132a00')
+      c.fillStyle = sheen
+      c.fillRect(0, 0, 512, 288)
       text(
         done ? 'SESSION CLOSED' : 'PIT LINK   /   ONLINE',
         14,
@@ -249,7 +256,7 @@ function instruments() {
 // contact under the cabinets also works when real-time shadows are off.
 function floorMap() {
   const { map, c } = surface(1536, 1536)
-  c.fillStyle = '#818794'
+  c.fillStyle = '#717580'
   c.fillRect(0, 0, 1536, 1536)
   let seed = 37
   const rnd = () =>
@@ -258,8 +265,31 @@ function floorMap() {
     c.fillStyle = n % 2 ? '#d9e1ef20' : '#12193018'
     c.fillRect(1536 * rnd(), 1536 * rnd(), 1 + 2 * rnd(), 1.1)
   }
+  // Rubber dragged diagonally over the floor as the wheel trolley
+  // turns into the bay. Light abrasion is interrupted at panel seams.
+  for (const dx of [0, 131]) {
+    for (let j = 0; j < 29; j++) {
+      c.strokeStyle = j % 4 ? '#191c2408' : '#191c2410'
+      c.lineWidth = 0.56 + rnd()
+      c.beginPath()
+      const z = 520 + dx + rnd() * 17
+      c.moveTo(1503, z)
+      c.bezierCurveTo(1312, z + 18, 1238, z + 57, 1194, z + 161)
+      c.stroke()
+    }
+  }
+  for (let j = 0; j < 262; j++) {
+    const x = rnd() * 1536,
+      y = 392 + 520 * rnd()
+    c.strokeStyle = j % 4 ? '#22252e28' : '#d3d9e034'
+    c.lineWidth = 0.59 + rnd() * 0.64
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(x + 23 * (rnd() - 0.5), y + 15 * (rnd() - 0.5))
+    c.stroke()
+  }
   for (let i = 0; i < 16; i++) {
-    c.fillStyle = '#293242b0'
+    c.fillStyle = '#2d354188'
     c.fillRect(i * 96, 0, 1.3, 1536)
     c.fillRect(0, i * 96, 1536, 1.3)
   }
@@ -296,8 +326,29 @@ function floorMap() {
     contact(mid, -1.13, 0.79, 0.71, '#08090ddb')
     for (const ax of [-0.24, 0.24])
       for (const az of [-0.24, 0.24])
-        contact(mid + ax, -1.13 + az, 0.102, 0.086, '#080910fa')
+        contact(mid + ax, -1.13 + az, 0.171, 0.149, '#080910fa')
   }
+  // Worn safety stripe around the caster parking area.
+  c.fillStyle = '#c9a45eaf'
+  for (let z = 166; z < 518; z += 23) c.fillRect(1318, z, 7, 15)
+  for (let x = 1318; x < 1483; x += 23) c.fillRect(x, 515, 15, 7)
+  // Feather out contact around the axle lines, caster feet and along
+  // the run of closed cabinet doors. This detail survives shadow LOD.
+  contact(0, -1.66, 3.39, 1.46, '#04060ade')
+  for (const x of [-1.856, 1.758])
+    for (const z of [-2.48, -0.86]) contact(x, z, 0.44, 0.31, '#080910c6')
+  contact(4.33, -1.54, 1.42, 2.56, '#020510fd')
+  for (const x of [3.86, 4.72])
+    for (const z of [-2.643, -0.437]) {
+      contact(x, z, 0.38, 0.46, '#040811bf')
+      contact(x, z, 0.138, 0.131, '#01030afa')
+    }
+  for (const z of [-3.28, 3.58]) contact(-4.83, z, 0.49, 0.53, '#070a0dc0')
+  const side = c.createLinearGradient(1320, 0, 1498, 0)
+  side.addColorStop(0, '#070a0f00')
+  side.addColorStop(1, '#070910d1')
+  c.fillStyle = side
+  c.fillRect(1320, 0, 216, 1536)
   const edge = c.createLinearGradient(0, 0, 0, 172)
   edge.addColorStop(0, '#00040ce6')
   edge.addColorStop(1, '#05070d00')
@@ -306,7 +357,7 @@ function floorMap() {
   return map
 }
 
-export function filmSet(scene) {
+export function filmSet(scene, factory) {
   const group = new T.Group()
   group.name = 'Veloce garage'
   scene.add(group)
@@ -322,9 +373,28 @@ export function filmSet(scene) {
   const electronics = instruments()
   const glass = new T.MeshBasicMaterial({ map: electronics.map })
   const unit = new T.BoxGeometry()
-  const round = new T.CylinderGeometry(1, 1, 1, 12)
+  const round = new T.CylinderGeometry(1, 1, 1, 10)
+  const drum = new T.CylinderGeometry(1, 1, 1, 40)
   const ring = new T.TorusGeometry(0.311, 0.006, 5, 48)
-  const slick = new T.CylinderGeometry(0.356, 0.356, 0.342, 48)
+  const slick = new T.LatheGeometry(
+    [
+      [0.225, 0.152],
+      [0.251, 0.169],
+      [0.305, 0.169],
+      [0.332, 0.16],
+      [0.351, 0.144],
+      [0.358, 0.117],
+      [0.358, -0.117],
+      [0.351, -0.144],
+      [0.332, -0.16],
+      [0.305, -0.169],
+      [0.225, -0.154],
+    ]
+      .reverse()
+      .map((p) => new T.Vector2(...p)),
+    40,
+  )
+  const band = new T.CylinderGeometry(0.361, 0.361, 0.036, 40, 1, true)
   const batches = new Map()
   const up = vec(0, 1, 0)
   function put(g, m, color, pos, scale, rotation) {
@@ -354,7 +424,7 @@ export function filmSet(scene) {
       delta = end.clone().sub(start)
     const len = delta.length()
     put(
-      round,
+      r > 0.108 ? drum : round,
       m,
       color,
       start.lerp(end, 0.5),
@@ -384,12 +454,23 @@ export function filmSet(scene) {
     10,
     new T.MeshStandardMaterial({
       map: floorMap(),
-      roughness: 0.41,
-      metalness: 0.12,
+      roughness: 0.575,
+      metalness: 0.043,
     }),
     0,
     -pi / 2,
   )
+  // These contact patches represent occlusion of the softbox reflection
+  // as well as diffuse light. Keep bright rim reflections off the corners.
+  floor.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      outgoingLight *= mix(.11,1.,smoothstep(.001,.118,diffuseColor.g));
+      #include <opaque_fragment>
+    `,
+    )
+  }
   floor.receiveShadow = true
   // Service wall and a ceiling of removable rafts with filtered fixtures.
   box(0, 1.85, -3.54, 10, 3.72, 0.12, ink)
@@ -419,12 +500,40 @@ export function filmSet(scene) {
       box(x, y, -2.87, 0.865, 0.121, 0.045, i === 5 ? ink : red, enamel)
       box(x, y + 0.04, -2.836, 0.775, 0.016, 0.04, 0x232733, steel)
       box(x, y + 0.05, -2.83, 0.776, 0.004, 0.034, metal, steel)
-      box(x + 0.31, y - 0.012, -2.845, 0.105, 0.03, 0.012, 0xdee1dd)
+      box(x + 0.298, y - 0.012, -2.845, 0.145, 0.036, 0.012, 0x191e29)
+      box(x + 0.305, y - 0.012, -2.837, 0.093, 0.023, 0.005, 0xbab9b1)
+      box(
+        x + 0.242,
+        y - 0.012,
+        -2.837,
+        0.017,
+        0.024,
+        0.005,
+        i < 5 ? 0xe2b251 : 0xa8d2f8,
+      )
     }
     box(x, 0.888, -3.12, 0.892, 0.047, 0.605, 0x202734, steel)
     box(x, 0.918, -3.12, 0.89, 0.012, 0.608, 0xaeb7c4, steel)
     box(x, 0.056, -3.182, 0.867, 0.11, 0.405, rubber)
-    box(x, 2.67, -3.237, 0.88, 0.42, 0.342, red, enamel)
+    // Overhead flight cases with a recessed opening, staggered catches
+    // and a dark trim shadow under the lip of the roller door.
+    box(
+      x,
+      2.67,
+      -3.237,
+      0.88,
+      0.42,
+      0.342,
+      i < 1 || i > 9 ? 0x3b4455 : red,
+      enamel,
+    )
+    box(x, 2.588, -3.063, 0.29, 0.077, 0.022, 0x701821)
+    box(x, 2.594, -3.049, 0.247, 0.044, 0.02, ink)
+    box(x, 2.61, -3.039, 0.23, 0.012, 0.024, metal, steel)
+    for (const side of [-1, 1]) {
+      box(x + side * 0.399, 2.65, -3.061, 0.034, 0.09, 0.015, 0x4b2e37, steel)
+      box(x + side * 0.399, 2.66, -3.051, 0.019, 0.045, 0.012, 0x93979d, steel)
+    }
     box(x, 2.51, -3.062, 0.83, 0.023, 0.014, 0x7a121d, steel)
     box(x, 2.955, -3.272, 0.88, 0.125, 0.245, ink, steel)
     for (let n = 0; n < 14; n++)
@@ -486,6 +595,28 @@ export function filmSet(scene) {
   const edge = wash.clone()
   edge.color.set(0xff122a)
   plane(0, 2.378, -2.991, 9.848, 0.59, wash)
+  // Two light baffles between the half-height screens and the cases.
+  // The inset utility rail prevents the background becoming one large
+  // luminous grid when the rack falls out of focus.
+  for (const s of [-1, 1]) {
+    for (let j = 0; j < 2; j++) {
+      const x = (1.997 + j * 0.985) * s
+      box(x, 2.277, -3.146, 0.939, 0.105, 0.072, ink, steel)
+      box(x, 2.27, -3.107, 0.859, 0.051, 0.023, 0x303a49)
+      for (let i = 0; i < 6; i++)
+        box(
+          x - 0.363 + i * 0.055,
+          2.27,
+          -3.092,
+          0.034,
+          0.019,
+          0.01,
+          i === j + 1 ? 0x82e4ba : 0x495669,
+          i === j + 1 ? glow : matte,
+        )
+      box(x + 0.282, 2.27, -3.092, 0.219, 0.026, 0.009, 0x111720)
+    }
+  }
   const panels = []
   function screen(x, y, w, id) {
     const h = w * 0.5625
@@ -625,6 +756,17 @@ export function filmSet(scene) {
       box(x - s * 0.23, y, -1.13, 0.62, 0.187, 0.64, red, enamel)
       box(x - s * 0.23, y + 0.065, -0.805, 0.56, 0.047, 0.027, ink)
       box(x - s * 0.23, y + 0.078, -0.785, 0.535, 0.012, 0.022, metal, steel)
+      box(s * 3.562, y - 0.012, -0.805, 0.152, 0.047, 0.011, ink)
+      box(s * 3.553, y - 0.012, -0.798, 0.093, 0.023, 0.006, 0xe0d3bb)
+      box(
+        s * 3.618,
+        y - 0.012,
+        -0.798,
+        0.021,
+        0.032,
+        0.006,
+        j ? 0xaccbe4 : 0xf0b156,
+      )
     }
     box(x - s * 0.23, 0.887, -1.13, 0.651, 0.086, 0.68, ink, steel)
     for (const ax of [-0.24, 0.24])
@@ -650,6 +792,31 @@ export function filmSet(scene) {
         }
         rod([u, 0.102, v - 0.04], [u, 0.102, v + 0.04], 0.1, rubber, matte)
       }
+    // Tool rest and edge protection on the mobile cabinets.
+    box(s * 3.309, 0.934, -1.185, 0.233, 0.023, 0.324, rubber)
+    box(s * 3.309, 0.956, -1.185, 0.134, 0.037, 0.152, 0x5d6473, steel)
+    for (const side of [-1, 1]) {
+      box(
+        s * 3.39 + side * 0.316,
+        0.568,
+        -0.814,
+        0.026,
+        0.64,
+        0.038,
+        0x282f3e,
+        steel,
+      )
+      box(
+        s * 3.39 + side * 0.316,
+        0.617,
+        -0.792,
+        0.006,
+        0.485,
+        0.008,
+        0x969dae,
+        steel,
+      )
+    }
     // Stencilled station panels at the ends of the electronics wall.
     const station = surface(384, 512),
       ctx = station.c
@@ -677,50 +844,139 @@ export function filmSet(scene) {
 
   // A rolling tyre frame on the return wall. Tread faces the garage;
   // the exposed end tyre shows a painted compound ring and centre bore.
-  for (let side of [-1, 1]) {
+  for (const side of [-1, 1]) {
     const z = -1.54 + side * 1.103
     for (const x of [3.86, 4.72])
-      box(x, 1.07, z, 0.05, 2.06, 0.055, metal, steel)
-    for (let y of [0.18, 1.046, 2.077])
+      box(x, 1.112, z, 0.05, 1.96, 0.055, metal, steel)
+    for (const y of [0.18, 1.046, 2.077])
       box(4.294, y, z, 0.93, 0.065, 0.056, 0xb6bec5, steel)
-    for (let y of [0.342, 0.97, 1.81])
+    for (const y of [0.342, 0.97, 1.81])
       box(4.293, y, z, 0.852, 0.026, 0.041, red, enamel)
   }
+  // Two rows of slicks sit on the two bearing rails. Match the front
+  // mould to the car and ease the shoulders so adjacent tyres read separately.
   const axle = new T.Quaternion().setFromAxisAngle(vec(1, 0, 0), pi * 0.5)
   for (let row = 0; row < 2; row++) {
     const y = 0.604 + row * 0.86
-    for (let x of [3.992, 4.65])
-      rod([x, y - 0.223, -2.64], [x, y - 0.223, -0.436], 0.03, metal)
+    const tint = row ? 0xeab733 : 0xe02b44
+    for (const s of [-1, 1]) {
+      const x = 4.29 + s * 0.319
+      rod([x, y - 0.218, -2.64], [x, y - 0.218, -0.436], 0.03, metal)
+    }
     for (let j = 0; j < 6; j++) {
       const z = -2.446 + j * 0.362
-      put(slick, matte, 0x1f232a, vec(4.29, y, z), vec(1, 1, 1), axle)
-      for (const off of [-0.167, 0.167])
-        rod(
-          [4.29, y, z + off - 0.009],
-          [4.29, y, z + off + 0.009],
-          0.347,
-          rubber,
-          matte,
-        )
-      if (j === 5) {
-        put(
-          ring,
-          enamel,
-          row ? 0xefa929 : 0xf92838,
-          vec(4.29, y, z + 0.18),
-          vec(1, 1, 1),
-        )
-        rod([4.29, y, z + 0.174], [4.29, y, z + 0.182], 0.232, 0x070911)
-        put(
-          ring,
-          steel,
-          metal,
-          vec(4.29, y, z + 0.183),
-          vec(0.756, 0.756, 0.756),
-        )
+      put(
+        slick,
+        matte,
+        j % 2 ? 0x1a1b20 : 0x1e2027,
+        vec(4.29, y, z),
+        vec(1, 1, 1),
+        axle,
+      )
+      // Warming blanket retention bands and quick releases.
+      if (j === 0 || j === 4) {
+        for (const offset of [-0.077, 0.077])
+          put(
+            band,
+            matte,
+            0x2d3540,
+            vec(4.29, y, z + offset),
+            vec(1, 1, 1),
+            axle,
+          )
+        box(3.919, y, z, 0.035, 0.061, 0.219, ink)
+        box(3.898, y + 0.014, z, 0.009, 0.023, 0.146, tint)
+        for (const offset of [-0.077, 0.077])
+          box(3.9, y - 0.01, z + offset, 0.014, 0.029, 0.048, metal, steel)
+      } else {
+        box(3.928, y, z, 0.011, 0.044, 0.098, 0xbaba9f)
+        box(3.921, y, z - 0.024, 0.005, 0.044, 0.037, tint)
       }
     }
+    const z = -0.636
+    const front = (offset, r, depth, color, finish = steel) =>
+      rod(
+        [4.29, y, z + offset - depth],
+        [4.29, y, z + offset],
+        r,
+        color,
+        finish,
+      )
+    front(0.157, 0.242, 0.021, 0x141720, matte)
+    front(0.164, 0.226, 0.009, 0x871327, enamel)
+    front(0.17, 0.119, 0.009, 0x242933)
+    front(0.175, 0.061, 0.009, metal)
+    front(0.181, 0.052, 0.012, 0xe7ba52)
+    front(0.184, 0.036, 0.009, rubber)
+    for (let k = 0; k < 12; k++) {
+      const a = ((k + 0.5) * pi) / 6
+      box(
+        4.29 + 0.087 * Math.cos(a),
+        y + 0.087 * Math.sin(a),
+        z + 0.171,
+        0.064,
+        0.007,
+        0.006,
+        0x525865,
+        steel,
+        a,
+      )
+    }
+    // Same printed film as the wheel held during the inspection scene.
+    if (factory)
+      plane(4.29, y, z + 0.173, 0.744, 0.744, factory.tyre(0, row)).rotation.z =
+        row ? 0.47 : -0.81
+    else put(ring, enamel, tint, vec(4.29, y, z + 0.174), vec(1, 1, 1))
+    put(ring, steel, metal, vec(4.29, y, z + 0.172), vec(0.756, 0.756, 0.756))
+    for (const x of [3.86, 4.72]) {
+      box(x, y - 0.263, -0.404, 0.05, 0.104, 0.018, metal, steel)
+      for (const dy of [-0.03, 0.03])
+        rod(
+          [x, y - 0.263 + dy, -0.403],
+          [x, y - 0.263 + dy, -0.387],
+          0.011,
+          0xb7c2d2,
+        )
+    }
   }
+  for (const x of [3.86, 4.72]) {
+    box(x, 1.046, -0.401, 0.071, 0.085, 0.014, ink)
+    box(x, 2.077, -1.54, 0.049, 0.065, 2.208, metal, steel)
+    for (const z of [-2.643, -0.437]) {
+      box(x, 0.135, z, 0.081, 0.127, 0.076, 0x414a56, steel)
+      box(x, 0.159, z, 0.085, 0.038, 0.079, 0x262933)
+      rod([x, 0.064, z - 0.034], [x, 0.064, z + 0.034], 0.065, rubber, matte)
+      rod([x, 0.064, z + 0.034], [x, 0.064, z + 0.039], 0.039, metal)
+      rod([x, 0.064, z + 0.039], [x, 0.064, z + 0.042], 0.019, ink)
+    }
+  }
+  for (const s of [-1, 1]) {
+    const x = 4.29 + s * 0.306
+    rod([x, 1.999, -0.436], [x, 1.999, -0.34], 0.017, metal)
+    box(x, 2.135, -0.436, 0.042, 0.089, 0.034, 0x323843, steel)
+  }
+  rod([3.984, 1.999, -0.34], [4.596, 1.999, -0.34], 0.018, metal)
+  rod([4.061, 1.999, -0.34], [4.519, 1.999, -0.34], 0.021, ink, matte)
+  const bay = surface(768, 96)
+  bay.c.fillStyle = '#20232c'
+  bay.c.fillRect(0, 0, 768, 96)
+  bay.c.fillStyle = '#be1d33'
+  bay.c.fillRect(0, 0, 225, 96)
+  bay.c.fillStyle = 'white'
+  bay.c.font = '62px barlow'
+  bay.c.fillText('27', 25, 71)
+  bay.c.fillText('92', 126, 71)
+  bay.c.font = '52px tall'
+  bay.c.fillText('TYRE  SERVICE', 303, 68)
+  box(4.29, 2.178, -0.433, 0.854, 0.128, 0.034, ink)
+  plane(
+    4.29,
+    2.178,
+    -0.412,
+    0.825,
+    0.103,
+    new T.MeshBasicMaterial({ map: bay.map }),
+  )
   for (let i = 0; i < 6; i++) {
     const z = 0.133 + i * 0.907
     box(
@@ -735,28 +991,35 @@ export function filmSet(scene) {
     )
     box(4.711, 1.295, z, 0.03, 0.018, 0.877, 0xca9b36, steel)
     box(4.71, 2.51, z, 0.035, 0.037, 0.888, ice, glow)
+    if (!i) continue
+    box(4.699, 2.556, z, 0.055, 0.043, 0.893, ink, steel)
+    box(4.696, 1.932, z, 0.083, 0.912, 0.808, ink, steel)
+    box(
+      4.652,
+      1.932,
+      z,
+      0.017,
+      0.87,
+      0.761,
+      i % 2 ? 0x333745 : 0x242937,
+      enamel,
+    )
+    box(4.634, 1.56, z, 0.032, 0.037, 0.37, metal, steel)
+    box(4.636, 2.205, z - 0.193, 0.029, 0.086, 0.224, 0xc1c0ae)
+    box(4.619, 2.205, z - 0.269, 0.007, 0.086, 0.054, red)
+    box(4.642, 2.294, z, 0.03, 0.008, 0.73, 0x5f6672, steel)
+    for (let k = 0; k < 6; k++)
+      box(4.644, 1.906 + k * 0.023, z, 0.032, 0.009, 0.582, rubber)
+    box(4.679, 0.085, z, 0.088, 0.166, 0.895, rubber)
+    box(4.708, 0.931, z, 0.037, 0.039, 0.856, ink, steel)
+    box(4.704, 0.909, z, 0.044, 0.012, 0.837, metal, steel)
+    box(4.678, 1.259, z + 0.338, 0.082, 0.291, 0.059, metal, steel)
     box(4.706, 1.46, z + 0.343, 0.05, 0.46, 0.037, 0x6c747b, steel)
     for (let j = 0; j < 6; j++)
       box(4.715, 0.232 + j * 0.05, z, 0.024, 0.02, 0.726, ink)
   }
   // Engraved tyre dividers, pressure gauges and a hose reel hang on
   // the side wall visible over the engineer's shoulder.
-  for (let j = 0; j < 6; j++) {
-    for (let row = 0; row < 2; row++) {
-      const y = 0.6 + row * 0.86,
-        z = -2.446 + j * 0.362
-      box(3.927, y, z, 0.015, 0.031, 0.218, 0xd0d5da)
-      box(
-        3.923,
-        y - 0.009,
-        z,
-        0.018,
-        0.017,
-        0.212,
-        row === 0 ? 0xcc2932 : 0xfac243,
-      )
-    }
-  }
   for (const y of [0.184, 1.046, 2.067]) {
     box(3.854, y, -1.551, 0.053, 0.046, 2.21, 0x728294, steel)
     box(3.825, y - 0.025, -1.551, 0.009, 0.012, 2.18, y > 2 ? ice : red, glow)
@@ -792,6 +1055,16 @@ export function filmSet(scene) {
     0.025,
     0xe22c21,
   )
+  // A parked hose terminates at a brass quick-release on a wall clip.
+  for (const [y, r, colour] of [
+    [1.121, 0.038, metal],
+    [1.191, 0.044, 0xbb8741],
+    [1.236, 0.026, metal],
+  ]) {
+    rod([4.54, y - 0.043, 0.17], [4.54, y + 0.043, 0.17], r, colour)
+  }
+  box(4.592, 1.194, 0.17, 0.115, 0.072, 0.137, ink)
+  box(4.514, 1.194, 0.17, 0.041, 0.047, 0.134, metal, steel)
   for (let i = 0; i < 2; i++) {
     const z = 0.236 + 0.474 * i
     rod([4.44, 2.039, z], [4.609, 2.039, z], 0.134, 0x7e848a)
@@ -844,6 +1117,13 @@ export function filmSet(scene) {
       ctx.fillRect(107 + j * 212 + i * 2.37, 0, 7, 512)
     }
   }
+  // Hairline expansion joints and brushed repair seams in the concrete.
+  ctx.fillStyle = '#22283463'
+  ctx.fillRect(0, 0, 512, 2.4)
+  ctx.fillRect(0, 0, 2.4, 512)
+  ctx.fillStyle = '#bac2d36f'
+  ctx.fillRect(0, 3, 512, 1.5)
+  ctx.fillRect(3, 0, 1.7, 512)
   surfaceNoise.map.wrapS = surfaceNoise.map.wrapT = T.RepeatWrapping
   surfaceNoise.map.repeat.set(3.8, 8)
   const apron = new T.MeshStandardMaterial({
@@ -857,17 +1137,6 @@ export function filmSet(scene) {
     [-11.13, 0.13, 0xededed],
   ])
     box(x, 0.002, 0, w, 0.006, 39, color)
-  box(-13.6, 0.61, 0, 0.65, 1.22, 38, 0x8e98a1)
-  box(-13.23, 0.81, 0, 0.108, 0.615, 38, red, enamel)
-  box(-13.24, 1.245, 0, 0.17, 0.057, 38, 0xc0ced9, steel)
-  for (let j = -7; j <= 7; j++) {
-    const z = j * 2.78
-    box(-13.7, 1.938, z, 0.062, 1.559, 0.067, 0x59636d, steel)
-    box(-13.54, 2.646, z, 0.44, 0.097, 2.75, ink, steel)
-    box(-13.29, 2.632, z, 0.067, 0.04, 2.2, ice, glow)
-    box(-13.377, 1.529, z - 0.86, 0.13, 0.43, 0.77, ink)
-  }
-  box(-28, 7, 0, 0.32, 21, 54, 0xffffff, sky)
   box(-23, 6.026, 0, 4.46, 0.296, 44, 0x404754, daylight)
   const crowd = surface(2048, 288),
     c = crowd.c
@@ -916,37 +1185,154 @@ export function filmSet(scene) {
     plane(-22.6, 3.3, j * 16, 16, 4.94, spectators, pi / 2)
   for (let j = -5; j <= 5; j++)
     box(-22.444, 2.84, j * 4.1, 0.17, 5.8, 0.206, 0x40434d, daylight)
-  const wall = surface(1024, 128),
-    brand = wall.c
-  brand.fillStyle = '#b61524'
-  brand.fillRect(0, 0, 1024, 128)
-  brand.fillStyle = '#f8faff'
-  brand.font = '104px barlow'
-  brand.fillText('APEX GP', 70, 100)
-  brand.fillText('APEX GP', 568, 100)
-  wall.map.wrapS = T.RepeatWrapping
-  wall.map.repeat.set(8, 1)
-  const wallAd = new T.MeshBasicMaterial({ map: wall.map })
-  plane(-13.17, 0.812, 0, 38, 0.596, wallAd, pi / 2)
-  for (let i = -7; i < 8; i++) {
-    const z = i * 2.78
-    box(-13.667, 1.95, z + 1.39, 0.034, 0.043, 2.75, metal, steel)
-    box(-13.667, 2.31, z + 1.39, 0.034, 0.043, 2.75, metal, steel)
-    box(-13.352, 1.44, z - 0.86, 0.041, 0.38, 0.08, metal, steel)
-    rod([-13.71, 1.87, z], [-13.3, 2.625, z], 0.036, ink)
-    box(-13.283, 1.532, z - 0.859, 0.02, 0.311, 0.715, 0x174070, glow)
-    for (let k = 0; k < 5; k++)
-      box(
-        -13.27,
-        1.42 + 0.048 * k,
-        z - 0.85,
-        0.008,
-        0.018,
-        0.57 - 0.058 * k,
-        0x96a7bf,
-        glow,
-      )
+  // The concrete pit wall supports the timing booths. Leave room for pit
+  // boards between them. Reuse the monitor atlas on the consoles.
+  const backs = new T.PlaneGeometry(0.668, 0.375)
+  const dashboard = new T.MeshBasicMaterial({ map: electronics.map })
+  const print = surface(1536, 168)
+  const paint = print.c
+  paint.fillStyle = '#202634'
+  paint.fillRect(0, 0, 1536, 168)
+  for (let i = 0; i < 3; i++) {
+    paint.fillStyle = ['#233b51', '#bb1e31', '#18202e'][i]
+    paint.fillRect(i * 512, 0, 512, 168)
+    paint.fillStyle = '#e0eaf0'
+    paint.font = '95px barlow'
+    paint.fillText(['AZUR', 'APEX GP', 'VECTOR'][i], i * 512 + 126, 116, 333)
+    for (let j = 0; j < 3; j++) {
+      const x = 24 + j * 26 + i * 512
+      paint.fillStyle = i === 1 ? '#ffddad' : i === 0 ? '#73e1dc' : '#ffa95e'
+      paint.beginPath()
+      paint.moveTo(x, 117)
+      paint.lineTo(x + 20, 117)
+      paint.lineTo(x + 48, 48)
+      paint.lineTo(x + 28, 48)
+      paint.fill()
+    }
   }
+  const sideboards = new T.MeshBasicMaterial({ map: print.map })
+  const facing = new T.Quaternion().setFromAxisAngle(up, pi / 2)
+  function tile(map, geometry, i, n, m = 1) {
+    const g = geometry.clone(),
+      uv = g.attributes.uv
+    for (let j = 0; j < 4; j++)
+      uv.setXY(
+        j,
+        ((i % n) + 0.009 + uv.getX(j) * 0.982) / n,
+        (m - 1 - Math.floor(i / n) + 0.009 + uv.getY(j) * 0.982) / m,
+      )
+    return (x, y, z) =>
+      put(g, map, 0xffffff, vec(x, y, z), vec(1, 1, 1), facing)
+  }
+  const logos = [0, 1, 2].map((i) =>
+    tile(sideboards, new T.PlaneGeometry(1.61, 0.46), i, 3),
+  )
+  const panelsForBox = [1, 2, 5].map((i) => tile(dashboard, backs, i, 4, 2))
+  box(-13.6, 0.548, 0, 0.65, 1.096, 40, 0x9aa3a9)
+  box(-13.256, 1.076, 0, 0.1, 0.087, 40, 0x383d49, steel)
+  box(-13.23, 1.128, 0, 0.17, 0.04, 40, 0xb0b8be, steel)
+  box(-13.22, 0.14, 0, 0.146, 0.271, 40, 0x444e5a)
+  box(-13.143, 0.223, 0, 0.016, 0.034, 40, 0xb29247)
+  for (let j = -11; j <= 11; j++) {
+    const z = 1.8 * j + 0.39
+    logos[(j + 13) % 3](-13.249, 0.692, z)
+    box(-13.263, 0.692, z, 0.021, 0.492, 1.65, ink)
+    box(-13.268, 0.648, z + 0.88, 0.027, 0.857, 0.025, 0x393e48)
+  }
+  for (let j = -3; j <= 3; j++) {
+    const z = 5.4 * j - 1.46
+    // Separate cantilevered canopies keep the consoles in shade.
+    box(-13.89, 2.622, z, 1.25, 0.106, 4.8, 0x2d3542, steel)
+    box(-13.244, 2.588, z, 0.073, 0.165, 4.88, ink)
+    box(-13.208, 2.623, z, 0.024, 0.039, 4.77, j % 2 ? 0x17b0ae : red, enamel)
+    box(-13.292, 2.492, z, 0.056, 0.019, 4.38, ice, glow)
+    box(-13.624, 1.434, z, 0.44, 0.58, 4.63, 0x252b38, steel)
+    box(-13.345, 1.152, z, 0.745, 0.044, 4.776, ink, steel)
+    box(-12.982, 1.142, z, 0.047, 0.038, 4.738, 0x667484, steel)
+    for (const end of [-1, 1]) {
+      const at = z + end * 2.279
+      box(-13.55, 1.855, at, 0.084, 1.46, 0.083, metal, steel)
+      rod([-13.54, 1.876, at], [-13.284, 2.57, at], 0.033, metal)
+      rod([-13.54, 1.876, at], [-14.4, 2.587, at], 0.033, metal)
+      box(-13.445, 1.455, at, 0.45, 0.623, 0.096, ink)
+      box(-13.206, 1.455, at, 0.034, 0.611, 0.022, 0x697783, steel)
+      for (let y = 0; y < 3; y++)
+        box(
+          -13.194,
+          1.48 + 0.065 * y,
+          at,
+          0.034,
+          0.03,
+          0.06,
+          y === 2 ? 0xcaff88 : 0x667467,
+          y === 2 ? glow : matte,
+        )
+    }
+    for (let i = 0; i < 5; i++) {
+      const at = z + (i - 2) * 0.783
+      box(-13.366, 1.446, at, 0.136, 0.428, 0.72, rubber)
+      panelsForBox[(i + j + 3) % 3](-13.294, 1.446, at)
+      box(-13.288, 1.254, at + 0.289, 0.01, 0.013, 0.04, 0x64f5d9, glow)
+      box(-13.174, 1.182, at, 0.196, 0.025, 0.423, 0x232936)
+      box(-13.466, 1.798, at, 0.059, 0.2, 0.137, ink)
+    }
+    box(-13.47, 1.963, z, 0.102, 0.169, 4.19, ink, steel)
+    box(-13.416, 1.965, z, 0.012, 0.083, 4.02, 0x1f2a38)
+    for (let i = -5; i <= 5; i++)
+      box(
+        -13.4,
+        1.965,
+        z + i * 0.342,
+        0.016,
+        0.053,
+        0.235,
+        i === -2 || i === 3 ? 0xe65c27 : 0x38515f,
+        i === -2 || i === 3 ? glow : matte,
+      )
+    rod([-13.71, 2.67, z - 1.81], [-13.71, 3.301, z - 1.81], 0.016, ink)
+    rod([-13.71, 2.67, z - 1.63], [-13.71, 3.05, z - 1.63], 0.011, ink)
+  }
+  // The apron is a service road. Add the box edges and push-back marks
+  // on the same grid as the neighbouring bays, plus the fast lane.
+  for (let j = -2; j <= 2; j++) {
+    const z = 6.41 * j - 0.48
+    for (const end of [-1, 1]) {
+      box(-8.219, 0.002, z + end * 2.72, 2.23, 0.003, 0.078, 0xe3e5dd)
+      box(-9.334, 0.002, z + end * 2.374, 0.079, 0.003, 0.75, 0xe3e5dd)
+      box(-8.197, 0.002, z + end * 2.401, 1.87, 0.003, 0.064, 0x9c843a)
+      box(-9.891, 0.002, z + end * 1.58, 0.087, 0.003, 1.91, 0xe8e7db)
+    }
+    box(-8.951, 0.002, z, 0.86, 0.003, 0.084, 0xe5e2dc)
+    box(-9.364, 0.002, z, 0.069, 0.003, 0.72, 0xe5e2dc)
+  }
+  box(-12.481, 0.002, 0, 0.56, 0.005, 39, 0x186367)
+  box(-12.137, 0.002, 0, 0.068, 0.006, 39, 0xe3e6de)
+  box(-12.834, 0.002, 0, 0.065, 0.006, 39, 0xf3ebdf)
+  // Roof trusses and fascia extend beyond the view through the shutter.
+  for (let j = -5; j <= 5; j++) {
+    const z = j * 4.1
+    rod([-22.423, 3.17, z], [-20.849, 5.89, z], 0.072, 0x7190ab, daylight)
+    rod([-22.423, 5.747, z], [-20.851, 5.89, z], 0.047, 0x8a9bad, daylight)
+    box(-20.76, 6.022, z, 0.18, 0.324, 4.1, 0x9ea5af, daylight)
+    box(-20.7, 5.819, z, 0.11, 0.063, 3.716, ice, glow)
+    box(-22.289, 2.99, z, 0.233, 0.177, 4.1, 0x263348, daylight)
+    box(-22.389, 3.15, z, 0.022, 0.021, 4.1, 0x929495, daylight)
+  }
+  const horizon = surface(1024, 256)
+  const clouds = horizon.c
+  const gradient = clouds.createLinearGradient(0, 0, 0, 256)
+  gradient.addColorStop(0, '#6b91c5')
+  gradient.addColorStop(0.63, '#c2c5c9')
+  gradient.addColorStop(0.88, '#eae1ce')
+  gradient.addColorStop(1, '#ffedd8')
+  clouds.fillStyle = gradient
+  clouds.fillRect(0, 0, 1024, 256)
+  // Silhouettes well clear of the team signage, behind the grandstand.
+  clouds.fillStyle = '#7686a0'
+  for (let i = 0; i < 82; i++)
+    clouds.fillRect(i * 13, 203 + Math.sin(i * 47.85) * 11, 14, 70)
+  sky.map = horizon.map
+  plane(-27.5, 10, 0, 58, 14, sky, pi / 2)
   // Tile the same rain sheet twice vertically to avoid a visible reset
   // when the leading section drops below the threshold.
   const drops = []
@@ -992,8 +1378,8 @@ export function filmSet(scene) {
         electronics.redraw(index, phase, weather)
         sky.color
           .set(evening ? 0xffc286 : wet ? 0x98aeca : 0xc2e1ff)
-          .multiplyScalar(wet ? 1.35 : 2.6)
-        for (const m of [daylight, spectators, wallAd])
+          .multiplyScalar(wet ? 1.29 : 2.17)
+        for (const m of [daylight, spectators, sideboards, dashboard])
           m.color.set(evening ? 0xffc190 : wet ? 0xa8b7d0 : 0xf6f6ff)
         glass.color.setScalar(
           phase === 'ending'
@@ -1009,7 +1395,8 @@ export function filmSet(scene) {
           .multiplyScalar(wet ? 2.9 : 2.3)
         wash.color.set(evening ? 0xffc27f : wet ? 0x7eb5ff : 0xa9cbff)
         rain.visible = wet
-        apron.roughness = wet ? 0.218 : 0.82
+        apron.roughness = wet ? 0.246 : 0.82
+        apron.color.set(wet ? 0x9aaabf : 0xebe6dc)
       }
       if (rain.visible) rain.position.y = -((t * 8.7) % 4)
       for (const { cursor, x, w } of panels)
