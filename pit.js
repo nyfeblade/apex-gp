@@ -14,6 +14,48 @@ export function ease(x, a, b) {
   return t * t * (3 - 2 * t)
 }
 export const namesOfTyres = ['Soft', 'Medium', 'Hard']
+// Compare two arrival times, measured along the racing surface. Include
+// acceleration from a queue and the speed change at the end of the limiter.
+const acceleration = 10.8
+function travelTime(d, v, cap) {
+  const exit = Math.min(cap, Math.sqrt(v * v + 2 * acceleration * d))
+  const rise = (exit - v) / acceleration
+  return rise + (d - 0.5 * (exit + v) * rise) / cap
+}
+function yieldAtExit(c, loc, cars) {
+  const limited = Math.max(0, 148 - loc)
+  const limiter = 80 / 3.6
+  const limitedTime = travelTime(limited, c.v, limited ? limiter : 36)
+  const v = limited
+    ? Math.min(limiter, Math.sqrt(c.v * c.v + 2 * acceleration * limited))
+    : c.v
+  const start = loc + limited
+  const endTime = limitedTime + travelTime(211 - start, v, 36)
+  const exitV = Math.min(36, v + acceleration * (endTime - limitedTime))
+  for (const a of cars) {
+    if (a === c || a.pit || a.retired || a.finish || a.reverse || a.v < 1)
+      continue
+    // The release path ends at x=3.43. Cover a full car width plus
+    // clearance, including a runner moving across towards the blend line.
+    const x = a.x + clamp(a.dx * 0.55, 0, 2)
+    if (x < 1.1) continue
+    const d = mod(a.s - c.s + length * 0.5, length) - length * 0.5
+    if (d < -340 || d > 100) continue
+    // Estimate first lateral overlap along the eased exit from 13.39 to
+    // 3.43. Leave a braking margin for a fast car approaching from behind.
+    const entry = clamp(208 - 4.75 * x, 169, 203)
+    const first = limitedTime + travelTime(entry - start, v, 36)
+    const speed = a.v + clamp(a.a * 0.55, -2, 3)
+    const ahead = d + speed * first - (entry - loc)
+    const clear = d + speed * endTime - (211 - loc)
+    if (
+      Math.min(ahead, clear) < 9 &&
+      Math.max(ahead, clear) > -8 - 0.62 * Math.max(0, speed - exitV)
+    )
+      return true
+  }
+  return false
+}
 export function pitLane(state, options, event) {
   const { player, player2, cars } = state
   const human = (c) => c === player || c === player2
@@ -34,10 +76,11 @@ export function pitLane(state, options, event) {
       oldTyre: c.compound,
     })
   // Split each pair of team-mates across different windows, including
-  // optional-stop races. Only wear or damage brings a stop forward.
+  // optional-stop races. Wear and damage can bring a stop forward.
   const seed = options.seed ?? 1
   const plan = new Map()
   const seen = new Set()
+  const extend = new Set()
   for (const c of cars) {
     const later = Number(seen.has(c.team)) ^ ((seed + c.team) & 1)
     seen.add(c.team)
@@ -52,6 +95,9 @@ export function pitLane(state, options, event) {
       plan.set(c, m.pick === 0 ? 0 : state.laps - 2)
       continue
     }
+    // Give one teammate the option to extend a healthy set to the finish.
+    // Vary which car gets the long stint independently of its box window.
+    if (later ^ (Math.floor(seed / 4 + c.team * 0.37) & 1)) extend.add(c)
     const long = state.laps >= 5
     plan.set(
       c,
@@ -60,9 +106,34 @@ export function pitLane(state, options, event) {
         : later,
     )
   }
+  function windowOpen(c) {
+    if (c.stops || c.laps < plan.get(c)) return false
+    if (options.strategy || m) return true
+    const projectedWear = (c.wear * state.laps) / Math.max(0.5, c.s / length)
+    if (projectedWear > 0.78) return true
+    if (extend.has(c)) return false
+    // A fresh set is worth less when it costs the lead or a podium.
+    return !(
+      c.rank <= 3 &&
+      projectedWear < 0.55 &&
+      cars.some(
+        (a) =>
+          a !== c &&
+          !a.retired &&
+          !a.pit &&
+          !a.requested &&
+          c.s > a.s &&
+          c.s - a.s < 510,
+      )
+    )
+  }
   function enter(c, line) {
     Object.assign(c, {
       pit: 1,
+      attack: 0,
+      opponent: -1,
+      brakeMiss: 0,
+      lossRisk: 0,
       line,
       startX: c.x,
       oldTyre: c.compound,
@@ -146,7 +217,7 @@ export function pitLane(state, options, event) {
           c.flat > 0.14 ||
           c.front > 0.31 ||
           c.wear > 0.6 ||
-          (!c.stops && c.laps >= plan.get(c))
+          windowOpen(c)
         ) {
           const remaining = state.laps - c.laps - 1
           c.nextTyre = remaining >= 3 ? 2 : c.compound === 0 ? 1 : 0
@@ -262,19 +333,11 @@ export function pitLane(state, options, event) {
             Math.max(0, gap - 7.5) + (a.v * a.v) / 31,
           )
       }
-      const merging =
-        loc > 125 &&
-        loc < 171 &&
-        cars.some(
-          (a) =>
-            a !== c &&
-            !a.pit &&
-            !a.retired &&
-            !a.finish &&
-            a.x > 4.2 &&
-            mod(a.s - c.s + 48, length) < 61,
-        )
-      if (merging) remaining = Math.min(remaining, Math.max(0, 159 - loc))
+      // Stop before the blend line. A late hazard must leave enough
+      // distance to brake normally instead of snapping velocity to zero.
+      const stopping = (c.v * c.v) / (2 * 29.5) // below the 31 m/s² brake limit
+      if (loc > 125 && loc + stopping < 169 && yieldAtExit(c, loc, cars))
+        remaining = Math.min(remaining, Math.max(stopping, 159 - loc))
       const speed =
         loc < -143
           ? Math.sqrt((80 / 3.6) ** 2 + Math.max(0, -143 - loc) * 40)
@@ -288,7 +351,11 @@ export function pitLane(state, options, event) {
       )
       c.v = clamp(
         old +
-          clamp(aim - old, -dt * (mergeSpeed < Infinity ? 51 : 31), dt * 10.8),
+          clamp(
+            aim - old,
+            -dt * (mergeSpeed < Infinity ? 51 : 31),
+            dt * acceleration,
+          ),
         0,
         Math.min(remaining / dt, 100, progress),
       )

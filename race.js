@@ -1,5 +1,6 @@
 import { cast, nico } from './campaign.js'
 import { startingOrder } from './grid.js'
+import { follow } from './traffic.js'
 import { duels } from './duels.js'
 import { pitLane } from './pit.js'
 import { steward } from './steward.js'
@@ -274,20 +275,35 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
   }
 
   const drivers = []
-  for (const c of cars)
+  // Vary light reaction within the same launch window on each race seed.
+  const starts = []
+  for (const c of cars) {
     drivers[c.id] = pilot(c.id, options.difficulty ?? 1, options.seed ?? 1)
+    starts[c.id] = mod(c.id * 4 + (options.seed ?? 1) * (c.id + 3) * 0.7183, 7)
+  }
   function robot(c, dt) {
     // Each rival retains its pace strategy and independently plans its line.
     const level = options.difficulty ?? 1
     const margin = 0.013 * Math.sin(c.id * 1.33) - c.id * 0.0036
     const skill = [0.728, 0.871, 0.97][level] + margin
     const v = c.v
-    const look = c.s + v * (0.29 + (0.92 - skill) * 0.36) + 2.5
+    // Keep the same apex and straight targets. On clean tyres, take
+    // some of the coasting margin out of the braking approach. Retain
+    // it in rain or when front grip is lost.
+    const confidence =
+      level > 0 && options.weather !== 2 && !c.flag
+        ? clamp(1 - 1.4 * c.wear - c.dirty - c.front - c.flat - c.lock, 0, 1)
+        : 0
+    const look =
+      c.s + v * (0.29 + (0.92 - skill) * 0.36 - 0.113 * confidence) + 2.5
+    // The tow helps on a straight. Reserve more grip for the
+    // aerodynamic loss as lateral load builds on turn-in.
+    const load = clamp((Math.abs(corner(look + v * 0.2)) * v * v) / 20, 0, 1)
     const gripFactor = clamp(
       1 -
         0.2 * c.front -
         0.15 * c.rear -
-        0.16 * c.dirty -
+        0.16 * c.dirty * (0.28 + 0.72 * load) -
         0.14 * c.floor -
         0.12 * c.wear -
         0.42 * c.flat -
@@ -296,7 +312,9 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       1,
     )
     let target =
-      Math.min(advice(look), advice(c.s + v * 0.065)) * skill * gripFactor
+      Math.min(advice(look), advice(c.s + v * (0.065 + 0.071 * confidence))) *
+      skill *
+      gripFactor
     if (options.weather === 2) {
       const capacity = clamp(
         0.87 - 0.000018 * v * v - 0.073 * c.kerb,
@@ -305,35 +323,28 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       )
       target *= Math.sqrt(capacity)
     }
-    let near = []
+    const near = []
     for (let a of cars) {
       if (a === c || a.finish || a.cleared || (a.pit && a.x > 10)) continue
       let d = gap(a, c)
       if (a.retired && d > -4 && d < 100)
         target = Math.min(target, Math.sqrt(24 * 24 + Math.max(0, d - 20) * 39))
-      if (d > -21 && d < (a.retired ? 94 : 42)) {
+      if (
+        d > -27 &&
+        d < Math.max(44, 18 + 1.67 * (c.v - (a.reverse ? -a.v : a.v)))
+      ) {
         near.push([a, d])
       }
     }
     fight(c, near, dt)
     const steer = drivers[c.id](c, dt, near, corner)
-    for (let [a, d] of near)
-      if (
-        d > 0 &&
-        Math.abs(a.x - c.x + (a.dx - c.dx) * 0.16) < 2.39 &&
-        d < 12 + Math.max(0, c.v - a.v) * 1.32
-      )
-        target = Math.min(
-          target,
-          Math.max(0, a.v + (d - 8) * 1.19),
-          Math.sqrt(Math.max(0, a.v ** 2 + 2 * 18 * (d - 7.35))),
-        )
     if (c.brakeMiss > 0 && target < v + 2 && c.brakeMiss > 0.15) {
       c.brakeMiss = Math.max(0.15, c.brakeMiss - dt)
       target += Math.min(12, (c.lossRisk ? 33 : 15) * c.brakeMiss)
     }
+    target = Math.min(target, follow(c, near))
     const launch =
-      state.elapsed > 0.13 + mod(c.id * 4, 7) * 0.029 + 0.15 * (1 - skill)
+      state.elapsed > 0.13 + starts[c.id] * 0.029 + 0.15 * (1 - skill)
     const throttle = launch
       ? clamp(
           (target - v + 0.54) * 0.54,
@@ -342,17 +353,38 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
         )
       : 0
     const brake = c.brakeMiss < 0 ? 1 : clamp((v - target) * 0.192, 0, 0.92)
+    // Spend harvested energy to attack or cover a run, with a reserve
+    // for later laps. The drivetrain accounts for charge, heat and grip.
+    const deploy =
+      level > 0 &&
+      throttle > 0.84 &&
+      !brake &&
+      v > 30 &&
+      load < 0.69 &&
+      target > v + 3.4 &&
+      c.boost > (c.laps === state.laps - 1 ? 3 : 19) &&
+      (c.attack ||
+        (c.boost > 68 && advice(c.s + v * 1.12) > 77) ||
+        near.some(
+          ([a, d]) =>
+            !a.retired &&
+            !a.pit &&
+            !a.spin &&
+            Math.abs(a.s - c.s) < length / 2 &&
+            (d > 0 ? d < 34 && a.v > v - 6 : d > -18 && a.v > v - 0.3),
+        ))
     drive(c, dt, {
       steer,
       analog: true,
       brake,
       throttle,
       boost:
-        level === 2 &&
-        throttle > 0.94 &&
-        v > 48 &&
-        target > v + 7 &&
-        c.boost > 14,
+        deploy ||
+        (level === 2 &&
+          throttle > 0.94 &&
+          v > 48 &&
+          target > v + 7 &&
+          c.boost > 14),
     })
   }
   function step(dt, input, input2) {
@@ -379,6 +411,10 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       }
       if (c.cleared) continue
       degrade(c, dt)
+      if (c.retired || c.spin) {
+        c.attack = c.lossRisk = c.brakeMiss = 0
+        c.opponent = -1
+      }
       if (pit(c, dt)) continue
       if (c.retired) {
         c.disabled += dt

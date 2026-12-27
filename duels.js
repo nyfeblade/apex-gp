@@ -1,3 +1,4 @@
+import { contender, opening } from './traffic.js'
 import { clamp, mod, length } from './math.js'
 // Slipstream, side selection, commitment under braking and driver errors.
 // Faults modify control inputs. Car-to-car contact is resolved by collisions.js.
@@ -8,6 +9,8 @@ export function duels(r, options, turns, corner, event) {
       Math.sin(seed * 51.73 + (c.id + 1) * 723.61 + key * 17.979) * 23542.4
     return v - Math.floor(v)
   }
+  const skill = options.difficulty ?? 1
+  const decisions = new Map(r.cars.map((c) => [c, { next: 0 }]))
   for (const c of r.cars)
     Object.assign(c, {
       flag: 0,
@@ -31,62 +34,84 @@ export function duels(r, options, turns, corner, event) {
       c.opponent = -1
       return
     }
-    const rivals = near.filter(
-      ([a, d]) =>
-        !a.retired &&
-        !a.spin &&
-        !a.pit &&
-        a !== r.player &&
-        a !== r.player2 &&
-        a.laps === c.laps,
-    )
-    const battle = rivals.find(([a]) => a.id === c.opponent)
-    if (
-      c.attack &&
-      (!battle || c.until < t || battle[1] < -6 || battle[1] > 27)
-    ) {
-      if (battle && battle[1] < -4) {
-        c.passes++
-        event('pass', [c.id, c.opponent])
-      }
-      c.attack = 0
-      c.opponent = -1
-      c.until = t + 0.7
-    }
     const q = mod(c.s, length)
     const i = turns.findIndex((s) => s >= q)
     const turn = i < 0 ? turns[0] + length : turns[i]
     const key = c.laps * turns.length + (i < 0 ? turns.length : i)
-    if (!c.attack && c.s > 25 && t >= c.until && c.v > 18 && c.front < 0.5) {
-      const target = rivals
-        .filter(([a, d]) => d > 1 && d < 20 && a.v < c.v + 2.7)
-        .sort((a, b) => a[1] - b[1])[0]
-      if (target) {
-        const [a, d] = target
-        const side =
-          Math.abs(c.x - a.x) > 1.15
-            ? Math.sign(c.x - a.x)
-            : -Math.sign(corner(turn))
-        const lane = Math.abs(a.x + side * 2.72) < 6.96 ? side : -side
-        if (
-          !rivals.some(
-            ([b, g]) =>
-              b !== a &&
-              g < d &&
-              g > -6 &&
-              Math.abs(b.x - a.x - lane * 2.7) < 2.25,
-          )
-        ) {
-          c.opponent = a.id
-          c.attack = lane
-          c.until = t + 2.35 + roll(c, key) * 1.85
-          c.battles++
+    const plan = decisions.get(c)
+    if (c.attack) {
+      const pair = near.find(([a]) => a.id === c.opponent && contender(c, a))
+      // Hold alongside through the corner, even if the first run ran
+      // out of time. Only count a pass once the rear wing is clear.
+      const d = pair?.[1]
+      const clear = d < -5.95
+      if (
+        !pair ||
+        clear ||
+        d > 31 ||
+        (d > 6.1 && (c.until < t || (d > 10 && pair[0].v > c.v + 2.5)))
+      ) {
+        if (clear) {
+          c.passes++
+          event('pass', [c.id, c.opponent])
         }
+        c.attack = 0
+        c.opponent = -1
+        c.until = t + (clear ? 0.4 : 1.7)
       }
     }
-    const contested = rivals.some(([a, d]) => Math.abs(d) < 22 && a.v > 12)
+    if (
+      !c.attack &&
+      t >= plan.next &&
+      c.s > 25 &&
+      t >= c.until &&
+      c.v > 18 &&
+      c.front < 0.5
+    ) {
+      plan.next = t + 0.078 + 0.022 * (2 - skill) + 0.044 * roll(c, 501)
+      const inside = -Math.sign(corner(turn))
+      const braking = turn - q < Math.max(50, c.v * 1.9)
+      let best = -Infinity,
+        move,
+        sign
+      for (const [a, d] of near) {
+        if (!contender(c, a) || a.v < 6 || a.flag || d < 0.3) continue
+        const closing = c.v - a.v
+        const diff = Math.abs(c.x - a.x)
+        if (a.attack && a.opponent === c.id) continue
+        if (
+          d > Math.min(31, 14 + Math.max(0, closing) * 1.65) ||
+          (diff > 4.6 && d > 6)
+        )
+          continue
+        // Avoid chasing the bumper for an entire straight. Build the
+        // tow until there is a run or a real braking opportunity.
+        const run =
+          closing > 1.32 ||
+          (braking && closing > 0.36) ||
+          (d < 8.5 && closing > 0)
+        if (!run) continue
+        const score = Math.min(5, closing) * 1.7 - d - 0.64 * diff
+        if (score <= best) continue
+        const lane = opening(c, a, d, near, inside, 2.8 + 0.08 * (2 - skill))
+        if (lane) {
+          best = score
+          move = a
+          sign = lane
+        }
+      }
+      if (move) {
+        c.opponent = move.id
+        c.attack = sign
+        c.until = t + 2.14 + roll(c, key) * 1.76
+        c.battles++
+      }
+    }
     if (c.attempt !== key && turn - q < Math.max(48, c.v * 1.6) && c.v > 24) {
       c.attempt = key
+      const contested = near.some(
+        ([a, d]) => Math.abs(d) < 22 && a.v > 12 && contender(c, a),
+      )
       const strain =
         1 +
         c.dirty * 0.6 +
@@ -122,6 +147,7 @@ export function duels(r, options, turns, corner, event) {
         c.spin = Math.sign(c.turn) * (6.4 + 2.1 * roll(c, key + 90))
         c.spins++
         c.brakeMiss = c.lossRisk = c.attack = 0
+        c.opponent = -1
         event('spin', c.id)
       }
     }

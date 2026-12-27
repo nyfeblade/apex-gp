@@ -68,6 +68,7 @@ if (!process.argv[2]) {
     brakeHelp: 1,
     damage: 1,
     seed: 23,
+    strategy: 1,
   })
   const trace = lapTrace()
   r.box(1)

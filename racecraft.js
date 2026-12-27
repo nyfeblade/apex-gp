@@ -1,7 +1,8 @@
 // Road position, lateral offset in metres. Use a common approach for the
 // paired apexes at 3/4, 5/6 and 9/10. A driver can only request steering.
+import { traffic } from './traffic.js'
 import { clamp, mod, length, lerp } from './math.js'
-import { station, curves, apexStations } from './course-data.js'
+import { station, curves, apexStations, edge } from './course-data.js'
 // Use the local direction and radius on every new layout. Between linked
 // turns stay on the same side or change sides once. Only open up on a
 // straight with enough distance for an outside approach.
@@ -80,11 +81,10 @@ export function pilot(id, level, seed = 1) {
   const reaction = 0.076 + (2 - level) * 0.021 + 0.034 * trait(4)
   let next = 0,
     held = 0,
-    prior = 0,
+    startX,
     goal = 0,
-    timing = 0,
-    defense = 0,
-    holdTo = 0
+    timing = 0
+  const tactics = traffic(confidence, level)
   const errors = new Map()
   function path(c, station, pressure) {
     const s = mod(station, length)
@@ -120,8 +120,12 @@ export function pilot(id, level, seed = 1) {
         errors.set(key, { error, delay })
       }
       const { error, delay } = errors.get(key)
+      // Leave room for the outside tyre on narrow layouts. An imperfect
+      // turn-in can still put it on the paint or beyond the kerb.
+      const span = Math.abs(val) * width
+      const base = span - 0.62 * Math.max(0, span - edge + 1.57)
       return {
-        x: Math.sign(val) * clamp(Math.abs(val) * width + error, 0, 7.85),
+        x: Math.sign(val) * clamp(base + error, 0, 7.85),
         delay,
       }
     }
@@ -141,99 +145,54 @@ export function pilot(id, level, seed = 1) {
     for (const [a, d] of near)
       if (!a.retired) pressure = Math.max(pressure, 1 - Math.abs(d) / 19)
     const scan = 0.58 + (0.5 - confidence) * 0.11
-    const s = c.s + v * scan - late
+    // An inside car covers more track station per metre. Adjust the
+    // preview for the current radius and a short acceleration forecast.
+    const arc = clamp(1 + corner(c.s) * c.x, 0.85, 1.15)
+    const travel = Math.max(0, v + 0.4 * c.a * scan) * scan
+    const s = c.s + travel / arc - late
     const line = path(c, s, pressure)
     const launch = clamp((c.s - 26) / 115, 0, 1)
-    let target = lerp((c.gridSlot ?? c.id) % 2 ? 2.9 : -2.9, line, launch)
-    let lo = -7.8,
-      hi = 7.8
-    let avoid = 0
-    // One defensive choice on approach. Commit before braking, and always
-    // yield space to a car with overlap, including the player.
-    if (c.s >= holdTo) defense = 0
-    const approaching = corner(c.s + v * 1.34)
-    if (
-      !defense &&
-      c.s > 155 &&
-      c.s >= holdTo &&
-      v > 41 &&
-      confidence > 0.31 &&
-      Math.abs(approaching) > 0.009 &&
-      c.pressure < 0.06 &&
-      Math.abs(corner(c.s)) < 0.005 &&
-      near.some(([a, d]) => !a.retired && d < -8 && d > -21 && a.v > v - 0.35)
-    ) {
-      defense = -Math.sign(approaching)
-      holdTo = c.s + v * 1.04
-    }
-    if (defense) target = lerp(target, defense * 2.4, 0.65)
-    if (c.attack) {
-      const mark = near.find(([a]) => a.id === c.opponent)
-      if (mark)
-        target = lerp(
-          target,
-          clamp(mark[0].x + 2.64 * c.attack, -6.85, 6.85),
-          0.82,
-        )
-    }
-    if (c.flag) target *= 0.56
-    for (const [a, d] of near) {
-      const overlap = d + (a.v - v) * 0.48
-      if (d < -7 && overlap < -7) continue
-      const predicted = a.x + clamp(a.dx * 0.39, -2.1, 2.1)
-      const lane =
-        c.opponent === a.id && c.attack
-          ? (c.brakeMiss < 0 ? 1.74 : 2.21) + 0.19 * (1 - confidence)
-          : 2.69 + 0.36 * (1 - confidence)
-      const split = predicted - c.x
-      if (Math.abs(d) < 8.1 || Math.abs(overlap) < 8.2) {
-        if (Math.abs(a.x - c.x) < 0.6 && d > 5.38) {
-          const side =
-            Math.abs(predicted) > 2
-              ? -Math.sign(predicted)
-              : Math.sign(prior || target - predicted || (id % 2) - 0.5)
-          if (side > 0) lo = Math.max(lo, predicted + lane)
-          else hi = Math.min(hi, predicted - lane)
-        } else if (a.x > c.x) hi = Math.min(hi, predicted - lane)
-        else lo = Math.max(lo, predicted + lane)
-      } else if (
-        d > 0 &&
-        (overlap < 18 || (a.retired && d < 74)) &&
-        Math.abs(target - predicted) < lane
-      ) {
-        let side =
-          Math.abs(split) > 0.85
-            ? -Math.sign(split)
-            : Math.abs(predicted) > 3
-              ? -Math.sign(predicted)
-              : Math.sign(prior || target - predicted || (id % 2) - 0.5)
-        if (Math.abs(predicted + side * lane) > 6.9) side = -side
-        if (c.opponent === a.id && c.attack) side = c.attack
-        const urgency =
-          a.retired || a.spin
-            ? 1
-            : clamp((18 - overlap) / 9 + 0.24 * (v > a.v + 1), 0, 1)
-        if (urgency > avoid) {
-          avoid = urgency
-          target = lerp(target, predicted + side * (lane + 0.33), urgency)
-        }
-      }
-    }
-    if (lo <= hi) target = clamp(target, lo, hi)
-    else target = c.x
-    prior = target - c.x
+    startX ??= c.x
+    const target = tactics(c, lerp(startX, line, launch), near, corner)
     goal =
       c.s < 25 && !near.some(([a, d]) => a.retired || a.v < c.v - 3)
         ? c.x
         : clamp(target, -7.8, 7.8)
     // Hold the steering command until the next reaction. Corrections
     // cost steering time and grip. Never snap to the target or force a yaw.
-    const lateral = clamp((goal - c.x) * 1.9, -8.8, 8.8)
-    const turn = corner(c.s + v * (0.112 + reaction * 0.46 - timing))
+    // Predict the radius as the rack takes a set. Delay also shifts
+    // the path above, so use only part of it for steering onset.
+    const lead =
+      0.101 +
+      reaction * 0.46 +
+      0.047 * clamp((v - 28) / 32, 0, 1) -
+      timing * 0.55
+    const turn = corner(c.s + v * lead)
+    const roadYaw = (-v * turn) / Math.max(0.8, 1 + turn * (c.x + c.dx * 0.12))
+    let lateral = clamp((goal - c.x) * 1.9, -8.8, 8.8)
+    // Budget a steering delay and a lateral stopping distance at the edge.
+    // At the outside of a bend some grip is already spent on the turn.
+    // Solve room = speed * 0.21 + speed² / (2 * limit).
+    const side = Math.sign(c.x)
+    const room = Math.max(0, edge - 0.28 - Math.abs(c.x))
+    const limit = Math.max(4, c.grip * 0.85 + side * roadYaw * v)
+    const safe =
+      Math.sqrt(2 * limit * room + (0.21 * limit) ** 2) - 0.21 * limit
+    const excessSpeed = Math.max(0, side * c.dx - safe)
+    if (side * lateral > safe - 1.35 * excessSpeed)
+      lateral = side * Math.max(-8.8, safe - 1.35 * excessSpeed)
     const yaw =
-      (-v * turn) / Math.max(0.8, 1 + turn * c.x) +
-      (Math.atan2(lateral, Math.max(v, 10)) - c.angle) * 3.65
-    held = clamp((yaw * Math.max(7, v)) / Math.max(10, c.grip), -1, 1)
+      roadYaw + (Math.atan2(lateral, Math.max(v, 10)) - c.angle) * 3.65
+    // Contact patch slip is expected in a turn. Unwind when the rear
+    // breaks away, before the wrong heading appears in the velocity.
+    const excess =
+      Math.sign(c.rearSlip) * Math.max(0, Math.abs(c.rearSlip) - 0.018)
+    const correction = excess * 16
+    held = clamp(
+      ((yaw - correction) * Math.max(7, v)) / Math.max(10, c.grip),
+      -1,
+      1,
+    )
     return held
   }
 }
