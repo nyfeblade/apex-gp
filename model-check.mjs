@@ -1,3 +1,4 @@
+import { checkRearWing } from './rear-wing-check.mjs'
 import { frameCar } from './studio.js'
 import { checkCockpit } from './cockpit-check.mjs'
 // Validate actual mesh data with the same rigs as the browser. Canvas calls
@@ -365,6 +366,7 @@ for (const name of ['mara', 'nico']) {
 validate(scene, 'race control and garage')
 const factory = garage(textures)
 checkTyres(factory, colors)
+checkRearWing(factory)
 const player = factory.create()
 // Check both lenses against the actual car, independent of the reference
 // points used for framing. Sample the screen-space extremes of each mesh.
@@ -449,14 +451,28 @@ for (const [i, color] of colors.entries()) {
   factory.livery(color)
   player.move(0, 0.24 * (i % 2 ? -1 : 1), 0.25)
   assert.equal(player.team, i)
+  const seat = player.root.getObjectByName('Driver and restraints')
+  assert(seat.visible)
   player.inSeat(true)
+  assert(!seat.parent.visible)
   assert(!player.helmet.visible)
   player.inSeat(false)
-  assert(player.helmet.visible)
+  assert(player.helmet.visible && seat.parent.visible)
   validate(player.root, 'driver ' + i)
   const other = factory.create(color)
   const steering = other.root.getObjectByName('Race steering')
   assert(steering)
+  if (i === 0) {
+    const vacant = factory.create(color, 27, true)
+    vacant.move(0, 0, 0)
+    assert(!vacant.root.getObjectByName('Driver and restraints'))
+    const rim = vacant.root.getObjectByName('Race steering')
+    assert(
+      rim.geometry.attributes.position.count <
+        steering.geometry.attributes.position.count,
+      'garage steering wheel must omit the driver’s fingers',
+    )
+  }
   for (const angle of [-0.21, 0.21]) {
     other.move(42, angle, 0.02, 5)
     assert.equal(steering.rotation.z, angle * 7.5)
@@ -465,6 +481,8 @@ for (const [i, color] of colors.entries()) {
   for (const distance of [6, 40]) {
     other.move(55, 0, 0.02, distance)
     assert.equal(steering.parent.parent.visible, distance === 6)
+    const driver = other.root.getObjectByName('Driver and restraints')
+    assert.equal(driver.visible, distance === 6)
     validate(other.root, 'rival ' + i)
     if (i === 0)
       for (const [name, wheel] of Object.entries(other.wheels))

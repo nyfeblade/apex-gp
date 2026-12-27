@@ -277,6 +277,20 @@ export function teamRig(root, badges, detailed) {
         radius ? 0.079 : 0.152,
         basis(across, normal, palm),
       )
+    if (hand.flat && hand.contact > 0.9) {
+      // The far edge of the glove leaves the tangent plane at the bent
+      // knuckles. Place a second pool of occlusion under the finger pads.
+      put(
+        floor,
+        shadow,
+        0xffffff,
+        at(0, 0.064, -0.023),
+        0.165,
+        1,
+        0.139,
+        basis(across, normal, palm),
+      )
+    }
     if (radius && detailed) {
       // A second, small shadow follows the fingertips around the crown
       // of the wheel gun or jack. It stays tangential to the handle.
@@ -325,10 +339,13 @@ export function teamRig(root, badges, detailed) {
         ),
       )
     }
-    if (fingers) return fingers.glove(at, skin, across, thumb, wrist, radius)
+    if (fingers)
+      return fingers.glove(at, skin, across, thumb, wrist, radius, hand.flat)
     const thumbRoot = at(0.035 * thumb, -0.023, 0)
-    const thumbMid = skin(0.049 * thumb, -0.041, 0.015)
-    const thumbEnd = skin(0.027 * thumb, -0.064, 0.014)
+    const thumbMid = skin(0.049 * thumb, hand.flat ? 0 : -0.041, 0.015)
+    const thumbEnd = hand.flat
+      ? skin(0.07 * thumb, 0.03, 0.014)
+      : skin(0.027 * thumb, -0.064, 0.014)
     bone(thumbRoot, thumbMid, 0.016)
     bone(thumbMid, thumbEnd, 0.014, 0x272d37)
     for (let n = 0; n < 4; n++) {

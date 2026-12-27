@@ -226,7 +226,8 @@ The bake writes **media/car.dat** with vertex ambient occlusion and two levels o
 
 ## Source guide
 
-- **model.mjs** builds and bakes the OpenWeld car.
+- **model.mjs** builds and bakes the OpenWeld car. **sidepods.mjs** shapes the intake lips, radiator ducts and cooling blades.
+- **foreplane.js**, **aero-skin.js** and **rear-wing.js** add the detailed wing profiles and hardware at runtime. **driver-seat.js** fits the suit and restraints behind the wheel. Use **Inspect car** to check the assembled model after rebuilding.
 - **circuits.js** and **course-data.js** define the layouts. **base.js**, **world.js** and **weather.js** render the venue and conditions.
 - **main.js**, **car.js**, **broadcast.js**, **post.js** and **particles.js** render the field, cameras and effects. **car-rivals.js** batches the field by mechanical assembly and animates nearby drivers.
 - **sunlight.js** blends the moving and stationary shadow maps. **track-finish.js** and **pit-exterior.js** shade the track edges and garage bays. **rain-optics.js** refracts the mounted camera views in rain.

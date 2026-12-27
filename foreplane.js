@@ -3,7 +3,11 @@
 // The nose cone stays with the chassis. Every detachable fitting belongs to
 // exactly one side of the wing, including the spare the pit crew bring out.
 import * as T from 'three'
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { skin, brow, flick } from './aero-skin.js'
+import {
+  mergeGeometries,
+  mergeVertices,
+} from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, PI, TAU, clamp, lerp } from './base.js'
 
 // Span, mainplane centre, vertical step, longitudinal centre, half chord.
@@ -15,7 +19,33 @@ const spans = [
   [0.827, 0.101, 0.045, -2.607, 0.12],
   [0.967, 0.118, 0.033, -2.593, 0.11],
 ]
-const stations = new Map(spans.map((s) => [s[0], s]))
+// Fair the original six spar stations with a cubic. Mirror the tangent at
+// the centre joint so the lacquer catches a continuous reflection.
+function station(x) {
+  const i = Math.max(
+    1,
+    spans.findIndex((s) => s[0] >= x),
+  )
+  const a = spans[i - 1],
+    b = spans[i],
+    prev = spans[i - 2],
+    next = spans[i + 1]
+  const dx = b[0] - a[0],
+    u = (x - a[0]) / dx
+  return a.map((v, k) => {
+    if (!k) return x
+    const m = prev ? ((b[k] - prev[k]) * dx) / (b[0] - prev[0]) : 0
+    const n = next ? ((next[k] - a[k]) * dx) / (next[0] - a[0]) : b[k] - v
+    return (
+      lerp(v, b[k], u * u * (3 - 2 * u)) + u * (1 - u) * ((1 - u) * m - u * n)
+    )
+  })
+}
+const ribs = [
+  0, 0.055, 0.144, 0.216, 0.288, 0.333, 0.415, 0.486, 0.582, 0.691, 0.756,
+  0.827, 0.891, 0.937, 0.967,
+]
+const distant = spans.map(([x]) => x)
 const smooth = T.MathUtils.smoothstep
 const carbon = 0x131822,
   lip = 0x353c49,
@@ -51,63 +81,76 @@ function packNormals(g) {
   )
   return g
 }
-function remould(g, isCarbon) {
-  const { position: p, uv, normal: old } = g.attributes
-  const shaped = new Set()
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i),
-      y = p.getY(i),
-      z = p.getZ(i)
-    const span = stations.get(Math.round(Math.abs(x) * 10000) / 10000)
-    if (!span) continue
-    const blade = Math.round((y - span[1]) / span[2])
-    if (blade < 0 || blade > 3) continue
-    const u = clamp(0.5 + ((z - span[3] - 0.104 * blade) / span[4]) * 0.5, 0, 1)
-    const v = section(span, blade, u, y - span[1] - span[2] * blade)
-    p.setXYZ(i, x, v.y, v.z)
-    shaped.add(i)
-    // Fit the original painted strip between the first exposed edge
-    // and the overlapping flap above it, including the tapered tips.
-    if (blade === 2) uv.setXY(i, 0.5 - x / 2, 1.82 * u)
+// Generalised elliptical thickness, shared by the actual foil and every
+// bonded foot. Keep a fine laminate aft of the crest of each flap.
+function gauge(blade, u) {
+  const r = 0.019 - blade * 0.0016
+  return (
+    r *
+    Math.max(0, 1 - Math.abs(2 * u - 1) ** 2.2) ** (1 / 2.2) *
+    (1 - 0.33 * smooth(u, 0.43, 0.96))
+  )
+}
+function foil(side, blade, coarse) {
+  return skin(side, coarse ? distant : ribs, coarse ? 10 : 18, (x, t) => {
+    const u = 0.5 - 0.5 * Math.cos(t)
+    const span = station(x)
+    const v = section(span, blade, u, gauge(blade, u) * Math.sign(Math.sin(t)))
+    v.x *= side
+    // Shadow from the overlapping element, centre saddle and endplate.
+    const gap = 1 - (blade === 3 ? 0 : 0.65) * smooth(u, 0.21, 0.71)
+    const ao =
+      gap *
+      (0.33 + 0.67 * smooth(Math.sin(t), -0.42, 0.42)) *
+      (0.36 + 0.64 * smooth(0.961 - x, 0, 0.081)) *
+      (0.47 + 0.53 * smooth(x, 0.056, 0.19))
+    if (blade === 2) return [v, 0.5 - v.x / 2, 1.82 * u, ao]
+    // Run the weave along the spar. Span and arc coordinates keep the
+    // fibre scale steady across the pitched elements and curved returns.
+    const chord = (2 * span[4] - (blade === 3 ? 0.038 : 0)) * u
+    return [v, (v.x + chord) * 0.77, (chord - v.x) * 0.77, ao * 0.87]
+  })
+}
+// Keep structural tabs and outwash fences from the baked car in their
+// original assembly. Remove obsolete wire stubs, skids and flat vanes.
+function fittings(g, carbon) {
+  const { position: p, uv } = g.attributes
+  const keep = []
+  const ix = g.index.array
+  const tab = (x) => [0.216, 0.486, 0.756].some((t) => Math.abs(x - t) < 0.007)
+  for (let j = 0; j < ix.length; j += 3) {
+    const x = Math.abs(p.getX(ix[j]))
+    if (carbon ? tab(x) : Math.abs(x - 0.92) < 0.01)
+      keep.push(ix[j], ix[j + 1], ix[j + 2])
   }
-  // The old slot supports cross the new camber line and end in midair.
-  // Retain the moulded structural tabs but remove those wire triangles.
-  if (isCarbon) {
-    const keep = [],
-      ix = g.index.array
-    const wire = (i) =>
-      !shaped.has(i) &&
-      [0.232, 0.58, 0.84].some(
-        (x) => Math.abs(Math.abs(p.getX(i)) - x) < 0.0072,
-      )
-    for (let j = 0; j < ix.length; j += 3) {
-      const a = ix[j],
-        b = ix[j + 1],
-        c = ix[j + 2]
-      if (!wire(a) || !wire(b) || !wire(c)) keep.push(a, b, c)
-    }
-    g.setIndex(keep)
-    for (let i = 0; i < p.count; i++)
-      if (Math.abs(Math.abs(p.getX(i)) - 0.216) < 0.007 && p.getY(i) > 0.274)
-        p.setY(i, 0.274)
+  g.setIndex(keep)
+  for (const i of new Set(keep)) {
+    if (Math.abs(Math.abs(p.getX(i)) - 0.216) < 0.007 && p.getY(i) > 0.274)
+      p.setY(i, 0.274)
+    uv.setXY(i, p.getZ(i), p.getY(i))
   }
-  g.deleteAttribute('normal')
-  g.computeVertexNormals()
-  const n = g.attributes.normal,
-    normal = V()
-  for (let i = 0; i < p.count; i++)
-    if (Math.abs(p.getX(i)) < 0.0001) {
-      normal.fromBufferAttribute(n, i)
-      normal.x = 0
-      normal.normalize()
-      n.setXYZ(i, 0, normal.y, normal.z)
-    }
-  for (let i = 0; i < p.count; i++)
-    if (!shaped.has(i)) n.setXYZ(i, old.getX(i), old.getY(i), old.getZ(i))
-  packNormals(g)
-  // Discard the unreferenced wire vertices so a damage pass never
-  // deforms a row of orphaned coordinates.
-  return isCarbon ? mergeVertices(g) : g
+  return mergeVertices(g)
+}
+// Rolled edges on the grounded foot. The inboard section extends beneath
+// the existing outwash fence and the outer lip seats the titanium skids.
+function foot(side, coarse) {
+  return skin(
+    side,
+    coarse ? [0, 0.11, 0.92, 1] : [0, 0.055, 0.23, 0.58, 0.86, 0.955, 1],
+    coarse ? 8 : 16,
+    (x, t) => {
+      const u = 0.5 - 0.5 * Math.cos(t)
+      const roll =
+        0.015 * (1 - smooth(x, 0, 0.19)) + 0.014 * smooth(x, 0.878, 1)
+      const z = lerp(-2.724 + roll, -2.124 - roll, u)
+      const y =
+        0.061 +
+        0.0095 * power(Math.sin(t), 3) * (1 - (0.53 * roll) / 0.015) +
+        0.011 * Math.max(0, 2 * u - 1) ** 6
+      const p = V(side * (0.898 + 0.107 * x), y, z)
+      return [p, p.x + 0.47 * z, y + z, 0.45 + 0.42 * x]
+    },
+  )
 }
 // Radiused leading corner and swept shoulder. The exposed laminate is
 // narrower than the old slab. The face retains the original livery UVs.
@@ -142,7 +185,7 @@ function plate(side) {
       bevelEnabled: true,
       bevelSize: 0.003,
       bevelThickness: 0.003,
-      curveSegments: 4,
+      curveSegments: 6,
       bevelSegments: 1,
     })
       .rotateY(PI / 2)
@@ -153,8 +196,11 @@ function plate(side) {
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i),
       y = p.getY(i)
-    const face = g.attributes.normal.getX(i) * side < -0.9 ? -side : side
-    uv.setXY(i, 0.5 - (face * (z + 2.375)) / 0.667, 0.5 + (y - 0.01) / 0.886)
+    // Continue the team paint through the hinge recess without drawing
+    // a second, partially obscured logo through the slots.
+    const inside = g.attributes.normal.getX(i) * side < -0.9
+    const u = 0.5 - (side * (z + 2.375)) / 0.667
+    uv.setXY(i, inside ? 0.12 + u * 0.1 : u, 0.5 + (y - 0.01) / 0.886)
     const ao =
       (Math.abs(p.getX(i)) < 0.966 ? 0.69 : 1) *
       (0.38 + 0.62 * smooth(y, 0.059, 0.154))
@@ -165,12 +211,13 @@ function plate(side) {
 }
 // The trim tab follows the actual aft edge right up to the endplate.
 // A floating tube here is especially noticeable from a low front camera.
-function tab(side) {
+function tab(side, coarse) {
+  const spans = (coarse ? distant : ribs).map(station)
   const g = new T.PlaneGeometry(1, 1, spans.length - 1, 3)
   const { position: p, uv } = g.attributes,
     rgb = []
   const profile = [
-    [-0.005, -0.002],
+    [-0.003, -0.0005],
     [0, 0.001],
     [0.003, 0.009],
     [0.006, 0.01],
@@ -181,7 +228,7 @@ function tab(side) {
       const k = spans.length * j + i
       const [z, y] = profile[j]
       p.setXYZ(k, v.x * side, v.y + y, v.z + z)
-      uv.setXY(k, v.x, v.z)
+      uv.setXY(k, v.x * side + y, y - v.x * side)
       rgb.push(0.83, 0.83, 0.83)
     }
   }
@@ -193,13 +240,23 @@ function tab(side) {
 export function bindFrontWing(level) {
   for (const side of [-1, 1]) {
     const prefix = side < 0 ? 'WingL_' : 'WingR_'
-    for (const material of ['Aero', 'Carbon', 'Flap']) {
-      const key = prefix + material
-      level[key] = remould(level[key], material === 'Carbon')
-    }
     const coarse = level[prefix + 'Flap'].attributes.position.count < 100
+    const mould = (i) => foil(side, i, coarse)
+    level[prefix + 'Aero'] = mergeGeometries([
+      mould(0),
+      mould(3),
+      fittings(level[prefix + 'Aero'], false),
+      flick(side, coarse),
+    ])
+    level[prefix + 'Carbon'] = mergeGeometries([
+      mould(1),
+      fittings(level[prefix + 'Carbon'], true),
+      foot(side, coarse),
+    ])
+    level[prefix + 'Flap'] = mould(2)
     if (!coarse) level[prefix + 'Vane'] = packNormals(plate(side))
-    level[prefix + 'CarbonEdge'] = packNormals(tab(side))
+    level[prefix + 'CarbonEdge'] = packNormals(tab(side, coarse))
+    brow(level, side, coarse)
   }
 }
 
@@ -220,7 +277,7 @@ const up = V(0, 1, 0)
 // Countersunk shoulder, satin retaining washer and a dark hex recess.
 function socket({ add }, p, n, r, shade = steel) {
   const q = new T.Quaternion().setFromUnitVectors(up, n)
-  const band = (radius, depth, color, count = 10) => {
+  const band = (radius, depth, color, count = 9) => {
     const v = p.clone().addScaledVector(n, depth * r)
     // Only the exposed shoulder and head are visible. No buried caps.
     const face = new T.CylinderGeometry(
@@ -311,19 +368,7 @@ export function nose(kit) {
 
 // Interpolate the actual blade surface at the mounting centreline.
 function surface(x, blade, u, h = 0) {
-  const i = Math.max(
-    1,
-    spans.findIndex((span) => span[0] >= x),
-  )
-  const a = spans[i - 1],
-    b = spans[i]
-  const y =
-    (0.019 - blade * 0.0016) *
-    Math.max(0, 1 - Math.abs(2 * u - 1) ** 2.2) ** (1 / 2.2)
-  const p = section(a, blade, u, y).lerp(
-    section(b, blade, u, y),
-    (x - a[0]) / (b[0] - a[0]),
-  )
+  const p = section(station(x), blade, u, gauge(blade, u))
   p.y += h
   return p
 }
@@ -367,9 +412,33 @@ export function foreplane(kit, s) {
     [-2.557, 0.146, 0.006],
     [-2.512, 0.171, 0.006],
     [-2.257, 0.235, 0.006],
-    [-2.194, 0.292, 0.009],
   ])
     socket(kit, V(s * 0.977, y, z), outward, r)
+  // Graduated slot for trimming flap incidence. Recessed centre and
+  // fastener sit on the same endplate as the adjacent turning vane.
+  for (const [h, w, depth, tint] of [
+    [0.035, 0.014, 0.002, 0x45474d],
+    [0.03, 0.01, 0.0028, black],
+  ]) {
+    const slot = new T.CylinderGeometry(0.84, 1, depth + 0.0006, 14)
+      .rotateZ((-s * PI) / 2)
+      .scale(1, h, w)
+      .rotateX(-0.145)
+    add(slot, tint, s * (0.977 + (0.5 * depth - 0.0003)), 0.292, -2.194)
+  }
+  socket(kit, V(s * 0.98, 0.292, -2.194), outward, 0.009, 0xaeb3b5)
+  for (let i = -3; i <= 3; i++) {
+    const h = 0.006 * i
+    add(
+      new T.PlaneGeometry(i === 0 ? 0.01 : 0.005, 0.00145)
+        .rotateY((s * PI) / 2)
+        .rotateX(-0.145),
+      0x939598,
+      s * 0.97755,
+      0.289 + h,
+      -2.213 - 0.15 * h,
+    )
+  }
   // Two halves of the quick-release saddle. Its locating pillars sit
   // either side of the pit cradle rails and leave room for the front jack.
   const bridge = [
@@ -479,76 +548,87 @@ export function foreplane(kit, s) {
             ].map(([dx, dz]) => [s * (x + dx), p.y, p.z + dz])
           }),
         ),
-        blade === 2 ? 0x4e5259 : 0x242a34,
+        blade === 2 ? 0x373e46 : 0x171a21,
       )
       add(
         strip(
-          [0.198, 0.257, 0.366, 0.415].map((u) => {
+          [0.19, 0.225, 0.265, 0.32, 0.382, 0.418].map((u) => {
             const p = surface(x, blade, u)
-            const h = u < 0.22 || u > 0.39 ? -0.002 : 0.003
+            const h = u < 0.22 || u > 0.41 ? -0.002 : 0.0035
+            const w = 0.012 * Math.sqrt(1 - ((u - 0.304) / 0.119) ** 2)
             return [
-              [-0.011, -0.003],
-              [-0.007, h],
-              [0.007, h],
-              [0.011, -0.003],
+              [-w, -0.004],
+              [-w * 0.71, h - 0.0008],
+              [0, h],
+              [w * 0.71, h - 0.0008],
+              [w, -0.004],
             ].map(([dx, dy]) => [s * (x + dx), p.y + dy, p.z])
           }),
         ),
         carbon,
       )
+      const fix = surface(x, blade, 0.241, 0.00365)
+      add(
+        new T.CylinderGeometry(0.0031, 0.0038, 0.0018, 6).rotateX(-0.17),
+        0x62676c,
+        s * x,
+        fix.y,
+        fix.z,
+      )
     }
   }
-  // Thin shadow line and polished wear strip along the inboard edge
-  // of each skid. The forward face has an exposed sacrificial cap.
-  add(
-    strip(
-      [
-        [-2.708, 0.062],
-        [-2.692, 0.07],
-        [-2.464, 0.07],
-        [-2.208, 0.07],
-        [-2.134, 0.07],
-      ].map(([z, y]) => [
-        [s * 0.986, y - 0.002, z],
-        [s * 0.997, y + 0.002, z],
-        [s * 1.002, y + 0.001, z],
-        [s * 1.004, y - 0.008, z],
-      ]),
-    ),
-    0x474d58,
-  )
-  for (const z of [-2.65, -2.183])
-    socket(kit, V(s * 0.994, 0.072, z), up, 0.005)
-  // Separate heel and toe pads on the inboard wall. These shrouds
-  // take the exposed end of the adjusting link at the last flap.
-  for (const [z, y] of [
-    [-2.64, 0.118],
-    [-2.308, 0.227],
-  ]) {
+  // Inset wear indicators. The small plates sit on the rounded skid
+  // instead of hanging over its ends.
+  for (const z of [-2.65, -2.422, -2.211]) {
+    const h = z > -2.3 ? 0.072 : 0.0703
     add(
-      new T.BoxGeometry(0.016, 0.024, 0.056).rotateX(-0.33),
-      carbon,
-      s * 0.951,
-      y,
+      new T.CapsuleGeometry(0.005, 0.029, 2, 8)
+        .rotateX(PI / 2)
+        .scale(1.3, 0.36, 1),
+      0x525764,
+      s * 0.99,
+      h,
       z,
     )
-    socket(kit, V(s * 0.944, y, z), V(-s, 0, 0), 0.006, 0x656e7d)
+    socket(kit, V(s * 0.99, h + 0.0014, z), up, 0.0045)
+  }
+  // A short crank links the trim slider through the carbon plate to
+  // the top flap. Its lower clevis is seated in the upper surface.
+  const inner = V(-s, 0, 0)
+  const top = V(s * 0.95, 0.292, -2.194)
+  const pin = surface(0.95, 3, 0.819, -0.002)
+  pin.x *= s
+  const lower = pin.clone().lerp(top, 0.22)
+  const length = pin.distanceTo(top)
+  const arm = new T.CapsuleGeometry(0.009, length - 0.012, 2, 8)
+  arm.scale(0.56, 1, 1).rotateX(Math.atan2(top.z - pin.z, top.y - pin.y))
+  const mid = pin.clone().lerp(top, 0.5)
+  add(arm, 0x49505a, ...mid)
+  for (const pt of [top, lower]) {
+    add(
+      new T.CylinderGeometry(0.01, 0.011, 0.015, 12).rotateZ(PI / 2),
+      carbon,
+      ...pt,
+    )
+    socket(
+      kit,
+      pt.clone().addScaledVector(inner, 0.007),
+      inner,
+      0.006,
+      0x878e95,
+    )
   }
   // A return on each blade shields the leading carbon edge. Split it
   // along the mould stations so it crushes coherently with the laminate.
   for (const blade of [0, 1, 3]) {
-    const rows = spans.map((span) =>
-      [-0.48, 0, 0.47].map((t) => {
-        const v = section(
-          span,
-          blade,
-          0.045 * Math.abs(t),
-          (0.019 - blade * 0.0016) * t * 0.82,
-        )
-        return [s * v.x, v.y, v.z - 0.0011]
+    const rows = ribs.map((x) =>
+      [-0.018, 0, 0.018].map((t) => {
+        const u = Math.abs(t)
+        const v = section(station(x), blade, u, Math.sign(t) * gauge(blade, u))
+        return [s * x, v.y + t * 0.027, v.z - 0.00091]
       }),
     )
-    add(strip(rows), blade === 0 ? 0x353941 : 0x202530)
+    add(strip(rows), blade === 0 ? 0x1c2027 : 0x10141c)
   }
   return geometry()
 }

@@ -206,7 +206,7 @@ export function gloves(root) {
     }
   }
   const row = []
-  function glove(at, skin, across, thumb, wrist, radius) {
+  function glove(at, skin, across, thumb, wrist, radius, flat) {
     const shape = [
       [-0.05, 0.033, 0.025],
       [-0.044, 0.036, 0.026],
@@ -229,17 +229,28 @@ export function gloves(root) {
       row[j] = [centre, w, h]
     }
     surfaceOf(row, across, true)
-    // The thumb opposes the four fingers on the back side of a handle.
+    // Oppose the fingers around a tool. On a smooth body panel, let the
+    // thumb spread forward from its root at the heel of the glove.
     for (let j = 0; j <= rows; j++) {
       const u = j / rows
-      const p = skin(
-        thumb * (0.046 - 0.02 * Math.max(0, 2 * u - 1)),
-        -0.026 - u * 0.041,
-        0.012,
-      )
-      if (u < 0.5) p.lerp(at(0.026 * thumb, 0.002, 0.002), 1 - 2 * u)
+      const p = flat
+        ? skin(
+            thumb * (0.027 + 0.047 * Math.sin(1.35 * u)),
+            -0.033 + u * 0.064,
+            0.018 - 0.005 * u,
+          )
+        : skin(
+            thumb * (0.046 - 0.02 * Math.max(0, 2 * u - 1)),
+            -0.026 - u * 0.041,
+            0.012,
+          )
+      if (u < 0.5)
+        p.lerp(
+          flat ? at(0.025 * thumb, -0.031, 0) : at(0.026 * thumb, 0.002, 0.002),
+          1 - 2 * u,
+        )
       const width =
-        (0.019 - 0.006 * u) * (j === 12 ? 0.18 : j === 11 ? 0.75 : 1)
+        (0.019 - 0.006 * u) * (j === 12 ? 0.025 : j === 11 ? 0.75 : 1)
       row[j] = [p, width, width * 0.96]
     }
     surfaceOf(row, across)
@@ -249,9 +260,9 @@ export function gloves(root) {
       const base = at(x, 0.016, 0.004)
       for (let j = 0; j <= rows; j++) {
         const u = j / rows
-        const d = 0.018 + u * (length - 0.018)
+        const d = 0.018 + u * (length - 0.018) + (j === 11 ? 0.0029 : 0)
         const p = skin(
-          x * (1 + (radius ? 0.022 : 0.012) * u),
+          x * (1 + (flat ? 0.22 : radius ? 0.022 : 0.012) * u),
           d,
           radius ? 0.0084 : 0.0101,
         )

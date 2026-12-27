@@ -123,7 +123,10 @@ export function artwork() {
           c.fillStyle = ['Halo', 'Blade', 'Side'].includes(n) ? dark : swatch[t]
           c.fillRect(0, 0, w, h)
           c.fillStyle = accent
-          c.fillRect(0, h * 0.048, w, h * 0.036)
+          // A horizontal line doubles back on the curved headrest and
+          // the downwash ramp. Carry the paint along the sill instead.
+          if (n !== 'Side' && n !== 'Pontoon')
+            c.fillRect(0, h * 0.048, w, h * 0.036)
           if (['Pontoon', 'Cowl', 'Nose'].includes(n)) {
             c.fillStyle = dark
             c.beginPath()

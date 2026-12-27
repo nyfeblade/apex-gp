@@ -1,3 +1,4 @@
+import { sidepod } from './sidepods.mjs'
 import * as T from 'three'
 import {
   mergeVertices,
@@ -56,6 +57,10 @@ mat('Titanium', '#aa8963', 0.28, 0.87)
 mat('CarbonEdge', '#24272a', 0.43, 0.55)
 mat('Tail', '#ff0c0a', 0.24)
 mat('Indigo', '#372881', 0.21, 0.5)
+const distant = new Map()
+// Retain OpenWeld object IDs for the unmodified parts when replacing
+// several legacy solids with a single sculpted panel.
+let retired = 0
 let parent
 function group(id, p) {
   scene.nodes.push({ id, kind: 'group', p })
@@ -63,7 +68,7 @@ function group(id, p) {
 }
 function part(name, mat, geo, p, r, s) {
   scene.nodes.push({
-    id: name + '_' + scene.nodes.length,
+    id: name + '_' + (scene.nodes.length + retired),
     kind: 'mesh',
     geo,
     mat,
@@ -251,64 +256,17 @@ for (let side of [-1, 1]) {
       [0.57, 0.132, 0.32, 0.618, 0.18],
     ].map(([z, w, b, t, x]) => [z, w, b, t, x * side]),
   )
-  shell(
-    'Shoulder',
-    'Pontoon',
-    3.8,
-    [
-      [-0.529, 0.146, 0.406, 0.559, 0.57],
-      [-0.485, 0.263, 0.31, 0.585, 0.564],
-      [-0.359, 0.311, 0.245, 0.602, 0.553],
-      [-0.156, 0.336, 0.184, 0.61, 0.544],
-      [0.134, 0.34, 0.149, 0.59, 0.533],
-      [0.459, 0.332, 0.127, 0.552, 0.509],
-      [0.756, 0.296, 0.121, 0.484, 0.466],
-      [1.011, 0.235, 0.119, 0.371, 0.411],
-      [1.278, 0.167, 0.138, 0.274, 0.348],
-      [1.588, 0.099, 0.16, 0.24, 0.272],
-      [1.717, 0.083, 0.171, 0.218, 0.251],
-    ].map(([z, w, b, t, x]) => [z, w, b, t, x * side]),
-    44,
-  )
-  shell(
-    'Radiator',
-    'Pits',
-    3,
-    [
-      [-0.558, 0.175, 0.362, 0.535, 0.567],
-      [-0.529, 0.21, 0.33, 0.544, 0.568],
-      [-0.43, 0.239, 0.296, 0.547, 0.567],
-    ].map(([z, w, b, t, x]) => [z, w, b, t, x * side]),
-  )
-  line('Lip', 'Aero', 0.015, [
-    v(0.34, 0.383, -0.555),
-    v(0.423, 0.333, -0.558),
-    v(0.711, 0.331, -0.55),
-    v(0.812, 0.423, -0.49),
-  ])
-  line('Inlet', 'Scarlet', 0.018, [
-    v(0.319, 0.552, -0.513),
-    v(0.45, 0.566, -0.572),
-    v(0.734, 0.561, -0.56),
-    v(0.851, 0.521, -0.39),
-  ])
-  for (let j = 0; j < 9; j++)
-    box(
-      'Gill',
-      'Ink',
-      v(0.364, 0.618 - j * 0.009, 0.016 + j * 0.046),
-      [0.134, 0.01, 0.023],
-      0.004,
-      [10, -side * 15, side * 10],
-    )
-  line('Flash', 'Carbon', 0.004, [
-    v(0.84, 0.286, -0.361),
-    v(0.869, 0.252, -0.16),
-    v(0.856, 0.229, 0.228),
-    v(0.784, 0.219, 0.621),
-    v(0.63, 0.189, 1.03),
-    v(0.486, 0.18, 1.295),
-  ])
+  const pod = sidepod(side)
+  for (const [name, finish] of Object.entries({
+    Shoulder: 'Pontoon',
+    Radiator: 'Pits',
+    Inlet: 'CarbonEdge',
+    Louvres: 'Scarlet',
+  })) {
+    part(name, finish, pod[name])
+    distant.set(scene.nodes.at(-1).id, { side, name, original: pod[name] })
+  }
+  retired += 10 // Inlet rods, nine raised strips and the lower trim.
   for (let i = 0; i < 4; i++)
     plate(
       'Bargeboard',
@@ -785,31 +743,7 @@ for (let s of [-1, 1]) {
     v(0.824, 0.246, -2.176),
     v(0.955, 0.226, -2.17),
   ])
-  // Shoulder cooling louvres on the high surface of the sidepods
-  for (let j = 0; j < 9; j++) {
-    let z = -0.121 + j * 0.063,
-      y = 0.61 - 0.092 * (z + 0.121),
-      x = 0.523 - z * 0.099
-    box('Louvre', 'Ink', v(x, y, z), [0.228, 0.012, 0.031], 0.004, [
-      6,
-      s * -17,
-      -s * 2,
-    ])
-    box(
-      'LouvreLip',
-      'CarbonEdge',
-      v(x, y + 0.006, z + 0.014),
-      [0.224, 0.005, 0.009],
-      0,
-      [6, s * -17, -s * 2],
-    )
-  }
-  line('SidepodVortex', 'Aero', 0.012, [
-    v(0.817, 0.488, -0.41),
-    v(0.857, 0.547, -0.18),
-    v(0.826, 0.518, 0.25),
-    v(0.732, 0.438, 0.752),
-  ])
+  retired += 19 // The former pair of solids per slot and the outer tube.
   plate('Skate', 'Carbon', s * 0.932, 0.027, [
     [-0.766, 0.094],
     [-0.657, 0.16],
@@ -1117,7 +1051,23 @@ for (let s of [-1, 1]) {
 const filename = 'Veloce 27.openweld.json'
 if (process.argv[2])
   Object.assign(scene, JSON.parse(readFileSync(process.argv[2])))
-else writeFileSync(filename, JSON.stringify(scene, null, 2))
+else {
+  // The thousands of point coordinates and indices of the hand-editable
+  // mesh patches stay on a line per buffer, like a glTF accessor.
+  const buffers = []
+  const doc = JSON.stringify(
+    scene,
+    (k, value) =>
+      k === 'vertices' || k === 'indices'
+        ? '@buffer-' + (buffers.push(JSON.stringify(value)) - 1)
+        : value,
+    2,
+  )
+  writeFileSync(
+    filename,
+    doc.replace(/"@buffer-(\d+)"/g, (_, i) => buffers[i]),
+  )
+}
 // Bake both levels from the same editable assembly. Retain the full reference
 // silhouette, simplify subpixel tubes, edge bevels and tyre rings in the distance.
 function bake(scene) {
@@ -1227,7 +1177,17 @@ function bake(scene) {
 }
 const hero = bake(scene)
 const reduced = structuredClone(scene)
+const lightPods = new Map([-1, 1].map((s) => [s, sidepod(s, true)]))
 for (let node of reduced.nodes) {
+  if (distant.has(node.id)) {
+    const { side, name, original } = distant.get(node.id)
+    // Preserve hand-edited geometry in both views after an OpenWeld import.
+    if (
+      !process.argv[2] ||
+      JSON.stringify(original) === JSON.stringify(node.geo)
+    )
+      node.geo = lightPods.get(side)[name]
+  }
   const g = node.geo
   if (!g) continue
   if (g.type === 'tube') {

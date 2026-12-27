@@ -1,3 +1,5 @@
+import { bindRearWing } from './rear-wing.js'
+import { driverSeat } from './driver-seat.js'
 import { rivalBatches, chassisMaterial, rivalDriver } from './car-rivals.js'
 import { coatings } from './car-finish.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
@@ -428,13 +430,21 @@ export function garage(tex, roadY) {
             )
             break
           }
-          case 'Pontoon':
+          case 'Pontoon': {
+            // Wrap the colour bands over the rolled shoulder. Clamp the
+            // inner deck to the top of the atlas so longitudinal stripes
+            // cannot double back through a sculpted channel.
+            const deck =
+              T.MathUtils.smoothstep(y, 0.51, 0.589) *
+              (1 - T.MathUtils.smoothstep(Math.abs(x), 0.699, 0.814)) *
+              T.MathUtils.smoothstep(z, -0.54, -0.38)
+            const v = T.MathUtils.lerp((y - 0.1) / 0.54, 0.994, deck)
             uv.push(
               (z + 0.545) / 2,
-              (x > 0 ? 0 : 0.5) +
-                Math.min(0.997, Math.max(0.003, (y - 0.1) / 0.54)) * 0.5,
+              (x > 0 ? 0 : 0.5) + Math.min(0.997, Math.max(0.003, v)) * 0.5,
             )
             break
+          }
           case 'Nose':
             uv.push(0.5 + x / 0.68, 1 - (z + 2.81) / 2.24)
             break
@@ -506,6 +516,7 @@ export function garage(tex, roadY) {
   for (const level of [library, smallParts]) {
     bindUprights(level)
     bindFrontWing(level)
+    bindRearWing(level, level === smallParts)
   }
   for (const [key, g] of Object.entries(library)) {
     const [name, t] = key.split('_')
@@ -796,12 +807,7 @@ export function garage(tex, roadY) {
         o.castShadow = o.receiveShadow = true
         levels.push([o, distant.get(key).g, g])
       }
-      pilot = rivalDriver(
-        car,
-        fixed,
-        cinema ? teamArt().badges : art.badges,
-        number,
-      )
+      pilot = rivalDriver(car, fixed, art.badges, number, cinema)
     }
     if (!paintCode) for (const s of [-1, 1]) mirrors.push(wingMirror(car, s))
     const shade = footprint(root, patches)
@@ -838,7 +844,9 @@ export function garage(tex, roadY) {
     let spin = 0,
       frontSpin = 0
     const helmet = racingHelmet(car, fixed < 0)
+    const seat = cinema ? null : driverSeat(car, fixed < 0 ? current : fixed)
     function inSeat(active) {
+      if (seat) seat.visible = !active
       helmet.visible = !active
       if (pillar) pillar.material = active ? eyeMaterial : matt.Aero
     }
@@ -861,6 +869,7 @@ export function garage(tex, roadY) {
       )
         livery(colors[driver.team], driver.num)
       showHardware(distance)
+      seat?.pose(fixed < 0 ? current : fixed, distance)
       helmet.pose(
         fixed < 0 ? current : fixed,
         fixed < 0 ? numbers[current][0] : number,

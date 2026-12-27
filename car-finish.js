@@ -14,6 +14,22 @@ function repeat(bytes, size) {
   return tex
 }
 
+// Keep exposed resin dark off-axis. Soften the wide sky image on a
+// horizontal foil without dulling the thin highlight along its return edge.
+// Independently attenuate the inside of each radiator duct. The source
+// geometry already includes the skylight occlusion of the surrounding rim.
+export const resin = `
+  float incidence=abs(dot(normal,normalize(vViewPosition)));
+  float face=smoothstep(.06,.57,incidence);
+  float scoop = smoothstep(.33,.39,abs(carbonPoint.x)) *
+         (1.-smoothstep(.75,.8,abs(carbonPoint.x))) *
+         smoothstep(.36,.40,carbonPoint.y)*(1.-smoothstep(.54,.56,carbonPoint.y)) *
+         smoothstep(-.61,-.52,carbonPoint.z)*(1.-smoothstep(-.41,-.38,carbonPoint.z));
+  float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+  outgoingLight *= (1.-fibre*.79*scoop) * mix(1.,.19,recess) * (1.+.61*twill);
+  outgoingLight /= 1.+(tray*5.1+fibre*(.76+2.94*face))*peak;
+`
+
 export function coatings() {
   const size = 128
   const fabric = new Uint8Array(size * size * 4)
@@ -44,13 +60,13 @@ export function coatings() {
   return {
     carbon(m) {
       m.map = cloth
-      m.color.setHex(0x242832)
-      m.roughness = 0.449
-      m.metalness = 0.27
-      m.specularIntensity = 0.52
-      m.envMapIntensity = 0.6
-      m.clearcoat = 0.083
-      m.clearcoatRoughness = 0.29
+      m.color.setHex(0x1e232b)
+      m.roughness = 0.363
+      m.metalness = 0.41
+      m.specularIntensity = 0.46
+      m.envMapIntensity = 0.55
+      m.clearcoat = 0.058
+      m.clearcoatRoughness = 0.196
       m.onBeforeCompile = (shader) => {
         shader.vertexShader =
           'varying vec3 carbonPoint;\n' +
@@ -80,7 +96,7 @@ export function coatings() {
               '#include <roughnessmap_fragment>',
               `
             #include <roughnessmap_fragment>
-            roughnessFactor += .213*tray-.32*twill;
+            roughnessFactor += .213*tray-.226*twill;
           `,
             )
             .replace(
@@ -93,10 +109,8 @@ export function coatings() {
             .replace(
               '#include <opaque_fragment>',
               `
-            outgoingLight *= mix(1.,.19,recess)*(1.+.49*twill);
-            // Broad sun reflections on the textured tray lose contrast
-            // under the sidepod. Retain the narrow lip on its outer edge.
-            outgoingLight /= 1.+tray*5.1*max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+            float fibre=1.;
+            ${resin}
             #include <opaque_fragment>
           `,
             )

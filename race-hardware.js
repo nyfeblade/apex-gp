@@ -194,53 +194,38 @@ function chassis() {
     // The rear rain light has a recessed matrix, not five luminous stripes.
     for (let j = 0; j < 5; j++)
       bolt(s * 0.058, 0.205 + j * 0.034, 2.453, 0.0034, steel)
-    // Carbon inlet margin and radiator vanes are fitted to the lip of the
-    // actual intake, not the wider footprint at the back of the sidepod.
-    const intake = (a) => {
-      const power = (x) => Math.sign(x) * Math.abs(x) ** (2 / 3)
+    // The core sits at the rear of the duct. Both its tilt and the
+    // outboard fall match the final OpenWeld section.
+    const fin = (x, y) => {
+      const u = (x - 0.373) / 0.37,
+        v = (y - 0.416) / 0.094
       return V(
-        s * (0.567 + 0.177 * power(Math.cos(a))),
-        0.4485 + 0.087 * power(Math.sin(a)),
-        -0.5584,
+        s * x,
+        y + (0.5 - u) * 0.018,
+        -0.3995 + 0.046 * (u - 0.55) ** 2 - 0.012 * (1 - v),
       )
     }
-    rod(
-      Array.from({ length: 33 }, (_, i) => intake((TAU * i) / 32)),
-      0.0037,
-      edge,
-    )
-    for (let i = -19; i <= 19; i++) {
-      const height = 0.162 * Math.cbrt(1 - Math.abs(i / 20) ** 3)
+    for (let i = 0; i < 36; i++) {
+      const x = 0.391 + i * 0.0096
+      const h = 0.038 - 0.012 * Math.abs((i - 17.5) / 17.5) ** 6
+      const pt = fin(x, 0.463)
       add(
-        new T.BoxGeometry(0.0015, height, 0.0012),
-        0x20242a,
-        s * (0.567 + i * 0.0085),
-        0.4485,
-        -0.559,
+        new T.BoxGeometry(0.0014, h * 2, 0.0011).rotateX(0.127),
+        0x525968,
+        ...pt,
       )
     }
-    for (let j = -3; j <= 3; j++)
-      add(
-        new T.BoxGeometry(0.329 - 0.0016 * Math.abs(j) ** 3, 0.0019, 0.0012),
-        0x191a20,
-        s * 0.567,
-        0.4485 + j * 0.022,
-        -0.5605,
+    for (let i = -2; i <= 2; i++)
+      rod(
+        Array.from({ length: 7 }, (_, j) =>
+          fin(0.392 + j * 0.0553, 0.463 + 0.014 * i),
+        ),
+        0.0012,
+        0x373d45,
       )
     mirrorFittings(kit, s)
     for (const z of [0.303, 0.376])
       bolt(s * 0.066, 1.125, z, 0.0045, steel, z > 0.34 ? 0 : PI)
-    // Thin strengthening rim at the top of the side impact structure.
-    rod(
-      [
-        V(0.348 * s, 0.382, -0.563),
-        V(0.442 * s, 0.338, -0.562),
-        V(0.666 * s, 0.336, -0.559),
-        V(0.746 * s, 0.354, -0.535),
-      ],
-      0.0023,
-      0x50535c,
-    )
   }
   for (let j = 0; j < 5; j++)
     for (let i = -3; i <= 3; i++)
@@ -277,13 +262,6 @@ export function racingHardware() {
   )
   const carbon = new T.LineBasicMaterial({ color: 0x22252a })
   const body = chassis()
-  const belts = restraint()
-  const webbing = new T.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.74,
-    metalness: 0.07,
-    side: T.DoubleSide,
-  })
   const hubs = new Map()
   // Build the fittings once per garage and share the two indexed
   // batches across liveries. Attach before the clean pit/debris snapshot.
@@ -298,7 +276,7 @@ export function racingHardware() {
     const core = new T.LineSegments(aerials, carbon)
     core.name = 'Antenna cores'
     car.add(core)
-    const detail = [mesh(car, body, metal), mesh(car, belts, webbing)]
+    const detail = [mesh(car, body, metal)]
     for (const [i, name] of ['WingL', 'WingR'].entries()) {
       const mount = mesh(parts[name], foreplanes[i], composite)
       mount.name = 'Wing fittings'
@@ -322,81 +300,4 @@ export function racingHardware() {
       for (const o of detail) o.visible = distance < 15
     }
   }
-}
-
-// Fold the belts over a padded shoulder support and return them under the
-// cockpit rim. Piping and hardware follow the same path as the webbing.
-function restraint() {
-  const { add, rod, geometry } = batch()
-  for (const s of [-1, 1]) {
-    const path = new T.CatmullRomCurve3([
-      V(s * 0.147, 0.599, 0.277),
-      V(s * 0.165, 0.632, 0.184),
-      V(s * 0.17, 0.62, 0.093),
-      V(s * 0.163, 0.587, -0.005),
-      V(s * 0.138, 0.537, -0.083),
-      V(s * 0.108, 0.442, -0.133),
-    ])
-    const section = (u, offset = 0, height = 0) => {
-      const mid = path.getPointAt(u),
-        tangent = path.getTangentAt(u)
-      const normal = tangent.cross(V(-1, 0, 0)).normalize()
-      return mid.add(V(offset, 0, 0)).addScaledVector(normal, height)
-    }
-    function band(w, y, c) {
-      const g = new T.PlaneGeometry(1, 1, 8, 24)
-      const p = g.attributes.position
-      for (let j = 0; j <= 24; j++)
-        for (let i = 0; i <= 8; i++) {
-          const x = (i - 4) / 4
-          const v = section(j / 24, w * x, y * (1 - 0.33 * x * x))
-          p.setXYZ(j * 9 + i, v.x, v.y, v.z)
-        }
-      g.computeVertexNormals()
-      add(g, c)
-    }
-    band(0.061, 0.002, 0x14161a)
-    band(0.033, 0.009, 0x202939)
-    for (const side of [-1, 1]) {
-      const line = Array.from({ length: 19 }, (_, i) =>
-        section(i / 18, side * 0.029, 0.007),
-      )
-      rod(line, 0.0011, 0x77797c)
-      rod(
-        Array.from({ length: 17 }, (_, i) =>
-          section(i / 16, side * 0.033, 0.005),
-        ),
-        0.0021,
-        0x0b0e12,
-      )
-    }
-    const frame = section(0.48, 0, 0.012)
-    const a = path.getTangentAt(0.48)
-    const tilt = -Math.atan2(-a.y, -a.z)
-    for (const side of [-1, 1]) {
-      add(
-        new T.BoxGeometry(0.007, 0.008, 0.036).rotateX(tilt),
-        steel,
-        frame.x + side * 0.034,
-        frame.y,
-        frame.z,
-      )
-      const p = frame.clone().addScaledVector(a, side * 0.014)
-      add(
-        new T.BoxGeometry(0.066, 0.006, 0.006).rotateX(tilt),
-        edge,
-        p.x,
-        p.y,
-        p.z,
-      )
-    }
-    add(
-      new T.SphereGeometry(1, 24, 15).scale(0.113, 0.095, 0.206).rotateX(-0.32),
-      0x171a22,
-      s * 0.128,
-      0.512,
-      0.085,
-    )
-  }
-  return geometry()
 }

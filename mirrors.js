@@ -189,17 +189,17 @@ export function mirrorFittings(kit, s) {
   )
   // Fair the post into its flush mounting collar on top of the inlet.
   for (const [r, h, shade] of [
-    [0.019, 0.5908, 0x14141a],
-    [0.016, 0.5925, 0x383b45],
+    [0.019, 0.598, 0x14141a],
+    [0.016, 0.6005, 0x383b45],
   ])
     kit.add(
       new T.CylinderGeometry(r - 0.002, r, 0.006, 20)
         .scale(1, 1, 1.47)
         .rotateX(-0.138),
       shade,
-      s * 0.613,
+      s * 0.614,
       h,
-      -0.438,
+      -0.444,
     )
 }
 

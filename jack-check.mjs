@@ -34,6 +34,27 @@ for (const [name, [a, , , d, f]] of Object.entries(raw)) {
   models.push(g.translate(x, y + 0.004, z))
 }
 const mesh = new MeshBVH(mergeGeometries(models))
+// Test the baked panels that the crew actually touch. A solid cap over a
+// duct or cooling cassette can look convincing from one angle alone.
+for (const side of [-1, 1]) {
+  for (const x of [0.4, 0.54, 0.72]) {
+    const ray = new T.Ray(V(side * x, 0.465, -0.75), V(0, 0, 1))
+    const hit = mesh.raycastFirst(ray, T.DoubleSide)
+    assert(hit && Math.abs(hit.distance - 0.356) < 0.01, 'radiator depth')
+  }
+  // The cassette starts with an open slot, followed by nine blade edges.
+  let last = 0
+  let edges = 0
+  const ray = new T.Ray(V(side * 0.5, 0.78, 0), V(0, -1, 0))
+  for (let mm = -135; mm <= 425; mm++) {
+    ray.origin.z = mm / 1000
+    const hit = mesh.raycastFirst(ray, T.DoubleSide)
+    assert(hit && hit.distance < 0.27, 'missing cooling duct backing')
+    if (last && hit.distance - last > 0.025) edges++
+    last = hit.distance
+  }
+  assert.equal(edges, 9, 'sidepod cooling blades')
+}
 const up = V(0, 1, 0)
 const errors = {},
   ranges = {}

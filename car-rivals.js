@@ -1,6 +1,7 @@
 // A field of cars shares the clean moulds. Punctures, broken wings,
 // suspension articulation and impact deformation still get private buffers.
 import * as T from 'three'
+import { resin } from './car-finish.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { gripPads, racingSleeves } from './drivers-arms.js'
@@ -64,26 +65,26 @@ export function chassisMaterial(team, carbon) {
   m.onBeforeCompile = (shader) => {
     shader.uniforms.teamColour = { value: new T.Color(team) }
     shader.vertexShader =
-      'attribute vec3 finish; varying vec3 trim; varying vec3 localBody;\n' +
+      'attribute vec3 finish; varying vec3 trim; varying vec3 carbonPoint;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
       trim=finish;
-      localBody=position;
+      carbonPoint=position;
     `,
       )
     shader.fragmentShader =
-      'varying vec3 trim; varying vec3 localBody; uniform vec3 teamColour;\n' +
+      'varying vec3 trim; varying vec3 carbonPoint; uniform vec3 teamColour;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           `
         float fibre = step(.25,trim.z)-step(.75,trim.z);
         float twill = fibre*(texture2D(map,vMapUv).r-.46);
-        float floorPanel=fibre*(1.-smoothstep(.119,.164,localBody.y)) *
-             smoothstep(-1.15,-.7,localBody.z)*(1.-smoothstep(1.28,1.77,localBody.z));
-        float recess=floorPanel*(1.-smoothstep(.55,.98,abs(localBody.x)));
+        float tray=fibre*(1.-smoothstep(.119,.164,carbonPoint.y)) *
+             smoothstep(-1.15,-.7,carbonPoint.z)*(1.-smoothstep(1.28,1.77,carbonPoint.z));
+        float recess=tray*(1.-smoothstep(.55,.98,abs(carbonPoint.x)));
         diffuseColor.rgb=mix(vec3(1.-.21*fibre+1.24*twill),teamColour,step(.75,trim.z));
       `,
         )
@@ -91,7 +92,7 @@ export function chassisMaterial(team, carbon) {
           '#include <roughnessmap_fragment>',
           `
         #include <roughnessmap_fragment>
-        roughnessFactor=clamp(roughnessFactor*(trim.x+.213*floorPanel-.32*twill),.12,1.);
+        roughnessFactor=clamp(roughnessFactor*(trim.x+.213*tray-.226*twill),.12,1.);
       `,
         )
         .replace(
@@ -103,8 +104,7 @@ export function chassisMaterial(team, carbon) {
         .replace(
           '#include <opaque_fragment>',
           `
-        outgoingLight*=mix(1.,.19,recess)*(1.+.49*twill);
-        outgoingLight/=1.+floorPanel*5.1*max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+        ${resin}
         #include <opaque_fragment>
       `,
         )
@@ -114,7 +114,7 @@ export function chassisMaterial(team, carbon) {
 
 // Exterior cockpit. Millimetre coordinates use the same column rake,
 // wrist anchor and grip centres as the player's instruments.
-function cockpitGeometry() {
+function cockpitGeometry(vacant) {
   const pieces = [],
     lining = []
   const shadow = 0x101219,
@@ -161,7 +161,7 @@ function cockpitGeometry() {
     box(224 * s, 573, -192, 35, 58, 532, 12, shadow, lining)
   }
   disc(0, -45, 20, 15, 13, shadow)
-  pieces.push(gripPads().toNonIndexed())
+  if (!vacant) pieces.push(gripPads().toNonIndexed())
   box(0, 336, -201, 457, 67, 564, 18, shadow, lining)
   box(0, 492, -512, 475, 214, 81, 25, shadow, lining)
   box(0, 473, 64, 334, 175, 219, 58, 0x14161d, lining)
@@ -176,9 +176,12 @@ function cockpitGeometry() {
   return { rim: mergeGeometries(pieces), lining: mergeGeometries(lining) }
 }
 
-let wheel
-export function rivalDriver(car, team, badges, number) {
-  wheel ??= cockpitGeometry()
+const wheels = new Map()
+export function rivalDriver(car, team, badges, number, vacant = false) {
+  // The car on stands in the garage has no driver. Fingertips are
+  // attached to the rim in the racing model, so use a bare rim here.
+  if (!wheels.has(vacant)) wheels.set(vacant, cockpitGeometry(vacant))
+  const wheel = wheels.get(vacant)
   const root = new T.Group(),
     mount = new T.Group()
   root.scale.setScalar(0.001)
@@ -195,7 +198,7 @@ export function rivalDriver(car, team, badges, number) {
   pivot.name = 'Race steering'
   pivot.castShadow = pivot.receiveShadow = true
   mesh(root, wheel.lining, material).receiveShadow = true
-  const pose = racingSleeves(mount, team, badges, number)
+  const pose = vacant ? null : racingSleeves(mount, team, badges, number)
   return (p, angle, distance) => {
     root.visible = distance <= 26
     if (!root.visible) return
@@ -207,6 +210,6 @@ export function rivalDriver(car, team, badges, number) {
         1.94,
       )
     pivot.rotation.z = turn
-    pose(turn)
+    pose?.(turn)
   }
 }

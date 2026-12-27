@@ -315,7 +315,9 @@ export function support(rig, s, t, end, lift, team) {
     false,
     { focus: tip, boots, twist: swivel * 0.062 * away },
   )
-  // Brace on the smooth strips either side of the sidepod louvres.
+  // The palm centres sit outboard of the louvre cassette. Heights and
+  // normals include the 4 mm service datum and follow the shoulder at
+  // both stations. Keep each wrist in the original unloaded position.
   // Hands reach in only after the front wheel has passed their station.
   const orient = V(-s, 0, 0)
   const brace = E(t, -0.333, 0.042) * (1 - E(t, end - 0.614, end - 0.064))
@@ -327,12 +329,17 @@ export function support(rig, s, t, end, lift, team) {
       (1 - E(t, end - 0.616 + k * 0.027, end - 0.074 + k * 0.015))
     const release = 1 - press
     const p = V(
-      s * (0.64 + 0.527 * release),
-      (k < 0 ? 0.6122 : 0.5899) + 0.028 + lift + 0.227 * release,
+      s * (0.729 + 0.438 * release),
+      (k < 0 ? 0.6169 : 0.6129) + 0.028 + lift + 0.227 * release,
       k < 0 ? -0.18 : 0.16,
     )
-    p.normal = V(0.012 * s, 1, k < 0 ? -0.035 : 0.115).normalize()
+    p.normal = V(
+      s * (k < 0 ? -0.057 : -0.081),
+      1,
+      k < 0 ? -0.018 : 0.055,
+    ).normalize()
     p.fingers = V(-s, -0.012, 0.08 * k).normalize()
+    p.flat = true
     p.contact = press
     return p
   })
