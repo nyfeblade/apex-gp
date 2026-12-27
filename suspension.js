@@ -135,7 +135,18 @@ function prepareLinks(g, front, aero) {
         const atHub = T.MathUtils.smoothstep(u, 0.39, front ? 0.645 : 0.572)
         const lower = 1 - T.MathUtils.smoothstep(y, 0.207, 0.36)
         const high = clamp(0.219 - y, 0, 0.11)
-        p.setY(i, y + (high * 0.64 + lower * 0.02) * atHub)
+        // Seat the inboard end of the front pushrod inside the tapered
+        // monocoque. The original tip protruded through the upper paint.
+        const mount =
+          front &&
+          !aero &&
+          inner < 0.16 &&
+          p.getZ(i) > -1.79 &&
+          p.getZ(i) < -1.51 &&
+          y > 0.32
+            ? 0.061 * (1 - T.MathUtils.smoothstep(u, 0.14, 0.46))
+            : 0
+        p.setY(i, y + (high * 0.64 + lower * 0.02) * atHub - mount)
         weights[i] = T.MathUtils.smoothstep(u, 0.123, front ? 0.661 : 0.588)
       }
     }

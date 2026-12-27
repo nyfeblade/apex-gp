@@ -7,7 +7,11 @@
  <span id="padInfo" hidden></span>
  <div class="viewer">
   <button id="leave" class="ghost"><i data-icon="x"></i>Back to menu</button>
-  <span>Drag to rotate</span>
+  <div id="studioLight" role="group" aria-label="Lighting">
+   <button title="Change lighting (X)" id="booth" aria-pressed="true">Studio</button>
+   <button title="Change lighting (X)" id="daylight" aria-pressed="false">Trackside</button>
+  </div>
+  <button class="ghost" id="snapshot" title="Save photo (S)" aria-label="Save photo"><i data-icon="cam"></i><span>Save photo</span></button>
  </div>
  <main>
   <div class="brow"><i class="tricolor"></i> Circuit d’Azur <span id="variant"></span> <b></b> France</div>
@@ -30,9 +34,9 @@
   <div class="garageActions" role="group" aria-label="Garage">
    <button id="guide" class="ghost" aria-label="Controls"><i data-icon="keys"></i><span>Controls</span></button>
    <button id="practice" title="Pit stop practice (B)" class="ghost"><i data-icon="flag"></i><span>Pit practice</span></button>
-   <button id="inspect" title="Inspect car (V)" class="ghost" aria-label="Inspect car"><i data-icon="cam"></i><span>Inspect car</span></button>
+   <button id="inspect" title="Inspect car in the studio or trackside (V)" class="ghost" aria-label="Inspect car"><i data-icon="cam"></i><span>Inspect car</span></button>
   </div>
-  <div class="lens"><label for="zoom">Zoom</label><input id="zoom" type="range" min="1" max="3" value="1" step=".025"></div>
+  <div class="lens"><span class="orbitHint">Drag to rotate</span><label for="zoom">Zoom</label><input id="zoom" type="range" min="1" max="3" value="1" step=".025"></div>
   <div class="paintbox"><div id="palette" role="group" aria-label="Select team"></div><div class="paintname"><span><!--edition--></span><strong id="paintLabel"></strong></div></div>
  </div>
 </div>

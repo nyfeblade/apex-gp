@@ -88,10 +88,87 @@ function hub(side, half) {
   return geometry()
 }
 
+// Form a rolled leading edge and a separate recessed induction throat
+// around the existing central splitter. Dimensions follow the roll hoop.
+function induction(kit) {
+  const { add, bolt, ring } = kit
+  const strip = (sections, shade) => {
+    const g = new T.BufferGeometry()
+    const vertices = [],
+      uv = [],
+      indices = []
+    const power = (n) => Math.sign(n) * Math.abs(n) ** 0.84
+    for (const [row, [rx, ry, z]] of sections.entries()) {
+      for (let i = 0; i <= 48; i++) {
+        const a = (TAU * i) / 48
+        const y = power(Math.sin(a))
+        const x = power(Math.cos(a))
+        vertices.push(rx * x * (1 - 0.047 * y), 0.925 + ry * y, z + 0.004 * y)
+        uv.push(i / 48, row)
+        if (i && row) {
+          const b = 49 * row + i
+          indices.push(b - 50, b - 49, b, b - 50, b, b - 1)
+        }
+      }
+    }
+    g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    g.setIndex(indices)
+    g.computeVertexNormals()
+    add(g, shade)
+  }
+  strip(
+    [
+      [0.111, 0.07, 0.167],
+      [0.114, 0.071, 0.154],
+      [0.12, 0.074, 0.152],
+      [0.126, 0.077, 0.157],
+      [0.128, 0.08, 0.175],
+    ],
+    0x292f3a,
+  )
+  strip(
+    [
+      [0.101, 0.062, 0.176],
+      [0.107, 0.066, 0.161],
+      [0.111, 0.07, 0.167],
+    ],
+    0x0b0d11,
+  )
+  strip(
+    [
+      [0.126, 0.079, 0.169],
+      [0.132, 0.087, 0.177],
+      [0.138, 0.091, 0.192],
+      [0.143, 0.098, 0.213],
+    ],
+    0x111521,
+  )
+  add(new T.BoxGeometry(0.006, 0.165, 0.011), 0x313846, 0, 0.925, 0.159)
+  // Capture both ends of the carbon piping under a short metal saddle.
+  add(
+    new T.CylinderGeometry(0.0117, 0.0117, 0.024, 16).rotateZ(PI / 2),
+    0x1f2632,
+    0,
+    1.011,
+    0.174,
+  )
+  bolt(0, 1.011, 0.161, 0.0044, steel, PI)
+  bolt(0, 1.011, 0.159, 0.0024, dark, PI, 6)
+  for (const s of [-1, 1]) {
+    for (const x of [0.113, 0.158]) {
+      ring(s * x, 1.121, 0.29, 0.012, 0.0015, edge, 0, 18)
+      bolt(s * x, 1.121, 0.288, 0.0096, 0x101727, PI, 14)
+      bolt(s * x - 0.002, 1.124, 0.285, 0.0025, 0x66819c, PI, 8)
+    }
+  }
+}
+
 function chassis() {
   const kit = batch()
   const { add, ring, bolt, rod, geometry } = kit
   nose(kit)
+  induction(kit)
   // Rubber gland, crimp collar and capped ends of the two radio masts.
   for (const x of [-0.043, 0.07]) {
     add(new T.CylinderGeometry(0.011, 0.014, 0.01, 14), dark, x, 0.609, -0.911)

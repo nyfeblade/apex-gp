@@ -20,7 +20,9 @@ Choose **Split screen**, press **L** or click **R3** from the garage. Player 1 d
 
 Choose **Veloce**, **Orion**, **Vertex**, **Corsa**, **Riviera** or **Aurelia**. The game uses fictional team colors, numbers and decals. All releases and deployments from this project build Original Teams.
 
-Choose **Inspect car** or press **V** in the menu to look around the car. Drag to rotate, use the slider or mouse wheel to zoom, and press left or right to change teams. Escape returns to the menu.
+Choose **Inspect car** or press **V** in the menu to see the OpenWeld car under studio lights. Drag to orbit, use the slider or mouse wheel to zoom, and press left or right to change teams. Select **Trackside** to compare the same angle at the circuit. Press **X** to switch lighting and **S** or **Save photo** to export a PNG without menus at the current rendering resolution. Escape returns to the menu.
+
+On a controller, press **Y / Triangle** to inspect. Use the left stick to rotate, triggers to zoom, shoulders to change teams, **X / Square** to switch lighting, **A / Cross** to save and **B / Circle** to leave.
 
 ## The Second Seat
 
@@ -187,7 +189,7 @@ On a controller the bottom face button pauses, the left changes camera, the top 
 
 ## Scope
 
-Apex GP is a single-player browser game with six fictional layouts at a shared Riviera venue. Sprint and Grand Prix share a plan at different scales. The longer layouts use a 15.2 m track width and 8 m grid spacing. This is an independent approximation using a common OpenWeld chassis, procedural animation and game physics. There is no official telemetry, circuit homologation, licensed championship, detailed material fracture simulation, changing weather, multiplayer or Steam integration. Three tire compounds are modeled. Rain applies a grip model to them without separate wet tire types.
+Apex GP supports one or two local drivers in a browser with six fictional layouts at a shared Riviera venue. Sprint and Grand Prix share a plan at different scales. The longer layouts use a 15.2 m track width and 8 m grid spacing. This is an independent approximation using a common OpenWeld chassis, procedural animation and game physics. There is no official telemetry, circuit homologation, licensed championship, detailed material fracture simulation, changing weather, online play or Steam integration. Three tire compounds are modeled. Rain applies a grip model to them without separate wet tire types.
 
 The standalone game can be served as index.html on a static HTTPS host. Check the credits before redistributing third-party assets.
 

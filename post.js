@@ -148,7 +148,7 @@ export function finish(renderer, raceScene, raceCam) {
   ) {
     const scene = shot?.scene ?? raceScene,
       cam = shot?.camera ?? raceCam
-    u.drama.value = shot ? 1 : 0
+    u.drama.value = shot && !shot.studio ? 1 : 0
     if (quality === 0 && playing && !replay) {
       renderer.render(scene, cam)
       return

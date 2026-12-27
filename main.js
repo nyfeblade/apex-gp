@@ -1,3 +1,4 @@
+import { lightStage, frameCar } from './studio.js'
 import { localPlay } from './local-play.js'
 import { storyStage } from './story-stage.js'
 import { teamRadio } from './team-radio.js'
@@ -247,6 +248,7 @@ async function init() {
     eyes,
   )
   scene.add(hero.root)
+  let studio
   const post = finish(renderer, scene, cam)
   const flags = marshals(scene),
     box = service(scene, hero, factory)
@@ -689,24 +691,7 @@ async function init() {
     const a = cam.aspect,
       portrait = a <= 1
     if (input.orbit.active) {
-      const { theta, phi, zoom } = input.orbit
-      const radius = 9.961 * Math.cos(phi)
-      cam.clearViewOffset()
-      cam.fov = T.MathUtils.radToDeg(
-        2 * Math.atan(Math.max(0.15, 0.313 / a) / zoom),
-      )
-      const target = here.p.clone().add(V(0, 0.5, -0.11))
-      cam.position
-        .copy(target)
-        .add(
-          V(
-            -Math.sin(theta) * radius,
-            9.961 * Math.sin(phi),
-            -Math.cos(theta) * radius,
-          ),
-        )
-      cam.lookAt(target)
-      cam.updateProjectionMatrix()
+      frameCar(cam, input.orbit, 9.961, here.p, here.yaw)
       return 0
     }
     let theta = 0.712 + 0.032 * Math.sin(0.23 * time),
@@ -1063,6 +1048,22 @@ async function init() {
     cam.near = 0.055
     cam.updateProjectionMatrix()
   }
+  function savePhoto() {
+    if (!input.orbit.save) return
+    input.orbit.save = false
+    const name =
+      names[options.paint] +
+      ' - ' +
+      (input.orbit.studio ? 'Studio' : 'Trackside')
+    renderer.domElement.toBlob((blob) => {
+      if (!blob) return
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = name + '.png'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+    }, 'image/png')
+  }
   function draw(now) {
     requestAnimationFrame(draw)
     if (!split.poll(now)) input.pad.poll(now)
@@ -1077,6 +1078,14 @@ async function init() {
     last = now
     film.tick(dt)
     const inStory = input.storyVisible()
+    if (!inStory && !playing && input.orbit.active && input.orbit.studio) {
+      factory.wet(false)
+      studio ??= lightStage(renderer, tex, hero, compactGPU)
+      studio.draw(input.orbit, options.paint, options.quality, post)
+      savePhoto()
+      return
+    }
+    studio?.restore()
     factory.wet(!inStory && options.weather === 2)
     if (inStory) return cinemaStory.draw()
     if (film.active() && film.over()) skipScene()
@@ -1230,6 +1239,7 @@ async function init() {
       scale,
     )
     if (reversing) mirror(true, r.player, onboard)
+    if (input.orbit.active) savePhoto()
   }
   draw(0)
   if (globalThis.finishPreview) {

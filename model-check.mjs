@@ -1,3 +1,4 @@
+import { frameCar } from './studio.js'
 import { checkCockpit } from './cockpit-check.mjs'
 // Validate actual mesh data with the same rigs as the browser. Canvas calls
 // are stubbed here because this pass checks geometry, not the painted pixels.
@@ -359,6 +360,60 @@ validate(scene, 'race control and garage')
 const factory = garage(textures)
 checkTyres(factory, colors)
 const player = factory.create()
+// Check both lenses against the actual car, independent of the reference
+// points used for framing. Sample the screen-space extremes of each mesh.
+function checkFraming() {
+  player.move(0, 0, 0)
+  player.root.updateMatrixWorld(true)
+  const corners = []
+  player.root.traverseVisible((part) => {
+    if (!part.isMesh || part.name === 'Ground occlusion') return
+    const p = part.geometry.attributes.position
+    const sample = new T.Vector3()
+    const stride = Math.max(1, Math.floor(p.count / 128))
+    for (let i = 0; i < p.count; i += stride) {
+      sample.fromBufferAttribute(p, i).applyMatrix4(part.matrixWorld)
+      corners.push(sample.clone())
+    }
+  })
+  assert(corners.length > 500)
+  const camera = new T.PerspectiveCamera(),
+    q = new T.Vector3()
+  for (const [w, h] of [
+    [390, 844],
+    [1920, 1080],
+    [3440, 1440],
+  ]) {
+    for (const r of [7.48, 9.961]) {
+      const angle = r > 8 ? 0.63 : 0
+      const origin = r > 8 ? new T.Vector3(140, 3, 75) : new T.Vector3()
+      const model = new T.Matrix4().makeRotationY(angle).setPosition(origin)
+      for (const phi of [0.002, 0.219, 0.59, 1.43])
+        for (let i = 0; i < 16; i++) {
+          const theta = (i * Math.PI) / 8
+          frameCar(camera, { theta, phi, zoom: 1 }, r, origin, angle, w, h)
+          const projection = camera.projectionMatrix
+            .clone()
+            .multiply(camera.matrixWorldInverse)
+            .multiply(model)
+          for (const point of corners) {
+            q.copy(point).applyMatrix4(projection)
+            if (!(
+              Math.abs(q.x) < 0.995 &&
+              Math.abs(q.y) < 0.94 &&
+              Math.abs(q.z) < 1
+            ))
+              assert.fail(
+                'Inspector crops ' +
+                  [w, h, r, theta, phi, point.toArray(), q.toArray()].join(' '),
+              )
+          }
+        }
+    }
+  }
+  console.log('Studio and trackside car framing checked from 384 views')
+}
+checkFraming()
 checkCockpit(player)
 for (const [name, wheel] of Object.entries(player.wheels))
   checkCorner(wheel, name, true)

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, paint, mesh, mix, clamp, PI } from './base.js'
 import { colors, swatch, short } from './livery.js'
@@ -79,66 +80,177 @@ function shield(u, v) {
     51 - (195 + bulge - 13 * v) * Math.cos(a),
   )
 }
-const shieldMesh = skin(64, 10, (u, v) => [shield(u, v)])
+// Keep film highlights smooth at close range, without paying for the
+// extra rows of triangles on cars further up the straight.
+const shieldMesh = skin(84, 14, (u, v) => [shield(u, v)])
+const farGlass = skin(24, 6, (u, v) => [shield(u, v)])
+// This map carries the film and printed brow only. All the scenery is
+// reflected in the shader, using the selected track or studio environment.
 const lens = () =>
-  paint(1024, 256, (c, w, h) => {
-    const grad = c.createLinearGradient(0, 0, 0, h)
+  paint(1536, 384, (c) => {
+    c.scale(1.5, 1.5)
+    const grad = c.createLinearGradient(0, 70, 0, 256)
     for (const [p, col] of [
-      [0, '#040608'],
-      [0.24, '#141223'],
-      [0.29, '#233348'],
-      [0.39, '#52637f'],
-      [0.49, '#efc278'],
-      [0.53, '#ffea92'],
-      [0.565, '#ad5724'],
-      [0.59, '#20191e'],
-      [0.65, '#64351c'],
-      [0.85, '#2b1920'],
-      [1, '#080c12'],
+      [0, '#526685'],
+      [0.17, '#b5cde9'],
+      [0.52, '#d9e3ef'],
+      [0.83, '#c1d5fa'],
+      [1, '#7089a3'],
     ])
       grad.addColorStop(p, col)
     c.fillStyle = grad
-    c.fillRect(0, 0, w, h)
-    const edges = c.createLinearGradient(0, 0, w, 0)
-    for (const [p, col] of [
-      [0, '#05060b'],
-      [0.17, '#190421af'],
-      [0.41, '#33001800'],
-      [0.64, '#30000a08'],
-      [0.86, '#0909279c'],
-      [1, '#05060b'],
-    ])
-      edges.addColorStop(p, col)
-    c.fillStyle = edges
-    c.fillRect(0, 0, w, h)
-    c.fillStyle = '#080b12'
-    c.fillRect(0, 0, w, 71)
-    c.fillRect(0, 242, w, 14)
-    // Thin laminated tear-off edges. The curved shield itself reflects
-    // the same track probe as the paint instead of baking a sky photograph.
-    for (const y of [76, 229, 235]) {
-      c.fillStyle = y === 76 ? '#98a9b973' : '#dabfc949'
-      c.fillRect(10, y, 1004, 1.8)
+    c.fillRect(0, 0, 1024, 256)
+    const line = (x, y, w, h, col) => {
+      c.fillStyle = col
+      c.fillRect(x, y, w, h)
     }
-    for (const x of [115, 909]) {
-      c.beginPath()
-      c.ellipse(x, 163, 69, 25, 0, 0, 2 * PI)
-      c.strokeStyle = '#cbc9cf45'
-      c.lineWidth = 1.3
-      c.stroke()
-    }
-    c.fillStyle = '#f3f5fa'
-    c.fillRect(225, 64, 574, 2)
+    line(0, 0, 1024, 72, '#f3f6f9')
+    line(0, 62, 1024, 9, '#10131e')
+    line(0, 66, 1024, 1.8, '#60728a')
+    line(0, 71, 1024, 3, '#1e2939')
+    line(0, 239, 1024, 17, '#0c1119')
+    const top = c.createLinearGradient(0, 0, 0, 28)
+    top.addColorStop(0, '#010610ba')
+    top.addColorStop(1, '#10121c00')
+    line(0, 0, 1024, 28, top)
     c.textAlign = 'center'
-    c.font = 'italic 900 49px Arial'
-    c.fillText('A P E X   G P', w / 2, 51)
-    for (const i of [-1, 1]) {
-      c.fillStyle = '#d2dfef'
-      c.fillRect(w / 2 + i * 207 - 39, 31, 78, 5)
-      c.fillStyle = '#bc2530'
-      c.fillRect(w / 2 + i * 207 - 39, 39, 78, 4)
+    c.fillStyle = '#131729'
+    c.font = 'italic 1000 53px Arial'
+    c.fillText('APEX GP', 512, 51, 295)
+    for (const side of [-1, 1]) {
+      c.save()
+      c.translate(512, 0)
+      c.scale(side, 1)
+      c.transform(1, 0, -0.32, 1, 9, 0)
+      for (const [x, width] of [
+        [133, 6],
+        [144, 10],
+        [159, 16],
+      ]) {
+        line(x, 24, width, 21, '#14192a')
+      }
+      line(182, 24, 109, 8, '#151925')
+      line(182, 37, 109, 8, '#c3263d')
+      line(304, 23, 1, 24, '#343749')
+      for (let j = 0; j < 12; j++)
+        line(316 + j * 4, 25, 1 + (j % 3) * 0.6, 19 - (j % 4), '#222531')
+      c.restore()
+      // Edges of the stack of clear films, and the retaining slots.
+      c.save()
+      if (side === 1) {
+        c.translate(1024, 0)
+        c.scale(-1, 1)
+      }
+      for (const [x, y] of [
+        [158, 161],
+        [240, 161],
+      ]) {
+        const rim = c.createRadialGradient(x, y, 6, x, y, 26)
+        rim.addColorStop(0, '#030610dd')
+        rim.addColorStop(0.48, '#020512ad')
+        rim.addColorStop(1, '#06091100')
+        line(x - 30, y - 30, 60, 60, rim)
+      }
+      for (let j = 0; j < 3; j++) {
+        c.beginPath()
+        c.moveTo(513, 79 + j * 3)
+        c.lineTo(210 + j * 5, 79 + j * 3)
+        c.bezierCurveTo(187, 79, 118, 125, 114 + j * 5, 156)
+        c.bezierCurveTo(108, 202, 172, 231 - j * 3, 215, 231 - j * 3)
+        c.lineTo(513, 231 - j * 3)
+        c.strokeStyle = j ? '#455c7759' : '#131c34b0'
+        c.lineWidth = 1.7
+        c.stroke()
+      }
+      c.beginPath()
+      c.moveTo(174, 152)
+      c.bezierCurveTo(172, 119, 73, 120, 63, 139)
+      c.bezierCurveTo(37, 184, 129, 189, 171, 173)
+      c.lineTo(202, 164)
+      c.closePath()
+      c.fillStyle = '#8e97c957'
+      c.fill()
+      c.strokeStyle = '#222d58cd'
+      c.stroke()
+      for (let i = 0; i < 6; i++) line(77 + i * 5, 142, 1.7, 28, '#536d91ac')
+      c.restore()
     }
   })
+
+// A static cubemap doesn't contain the car itself. For close-ups, trace
+// reflected rays against the cockpit hoop, its central post and coaming.
+// Work in chassis space so reflections slide over the film as the head turns.
+// Reuse the standard PMREM sample. No mirror cameras or extra passes.
+function optics(car, map) {
+  const glass = new T.MeshStandardMaterial({
+    map,
+    metalness: 0.94,
+    roughness: 0.047,
+  })
+  const viewToCar = { value: new T.Matrix4() }
+  glass.onBeforeRender = (_, scene, camera) => {
+    viewToCar.value
+      .multiplyMatrices(camera.matrixWorldInverse, car.matrixWorld)
+      .invert()
+  }
+  glass.customProgramCacheKey = () => 'driverOptics'
+  glass.onBeforeCompile = (s) => {
+    s.uniforms.viewToCar = viewToCar
+    s.fragmentShader =
+      'uniform mat4 viewToCar;\n' +
+      s.fragmentShader
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `
+      #include <metalnessmap_fragment>
+      // Satin anti-glare strip printed onto a dichroic mirrored shield.
+      float area=smoothstep(.047,.069,vMapUv.y)*(1.-smoothstep(.71,.733,vMapUv.y));
+      metalnessFactor*=area;
+      roughnessFactor=mix(.29,roughnessFactor,area);
+    `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+      vec3 ray=mat3(viewToCar)*reflect(-normalize(vViewPosition),normal);
+      vec3 origin=(viewToCar*vec4(-vViewPosition,1.)).xyz;
+      vec2 radial=origin.xz+vec2(0.,.319);
+      float b=dot(radial,ray.xz);
+      float a=max(.0001,dot(ray.xz,ray.xz));
+      float travel=(sqrt(max(0.,b*b-a*(dot(radial,radial)-.0824)))-b)/a;
+      if(radial.y+travel*ray.z>0.) travel=(.284-sign(ray.x)*origin.x)/max(abs(ray.x),.0001);
+      vec3 hit=origin+travel*ray;
+      // Match the raised hoop and 20 mm post in car.js.
+      float lift=.195*(1.-smoothstep(-.26,.29,hit.z));
+      float drop=hit.y-.78-lift+.028*smoothstep(.32,.6,-hit.z);
+      float span=1.-smoothstep(.08,.27,hit.z);
+      float aa=min(.034,.002+fwidth(drop)*.6);
+      float hoop=(1.-smoothstep(.032-aa,.032+aa,abs(drop)))*span;
+      vec3 post=origin+ray*(.59+origin.z+.18*(.947-origin.y))/max(-ray.z+.18*ray.y,.01);
+      float pillar=(1.-smoothstep(.008,.012+min(.02,.5*fwidth(post.x)),abs(post.x)))*step(post.y,.947)*step(ray.z,-.2);
+      float deck=1.-smoothstep(.565,.609,hit.y);
+      float cabin=max(hoop,max(pillar,deck));
+      float edge=1.-clamp(dot(normalize(vViewPosition),normal),0.,1.);
+      vec3 filterColor=mix(vec3(.88,.95,1.),vec3(.42,.67,1.2),smoothstep(.01,.27,edge));
+      filterColor=mix(filterColor,vec3(1.28,.75,.48),smoothstep(.27,.57,edge));
+      float glint=1.-smoothstep(.0,.005+aa,abs(drop-.021));
+      glint*=.22+.78*smoothstep(.05,.34,abs(ray.x));
+      glint+=.45*(1.-smoothstep(.0,.002+aa,abs(drop+.017)));
+      vec3 graphite=vec3(.004,.007,.014)+vec3(.093,.127,.196)*glint*hoop;
+      vec3 mirror=(outgoingLight*1.24+vec3(.003,.005,.012))*filterColor;
+      mirror=mix(mirror,graphite+.015*mirror,cabin*.98);
+      // Grazing light catches the exposed edge on each thin film.
+      float edgeY=abs(.394-vMapUv.y)-.262;
+      float edgeWidth=max(fwidth(vMapUv.y),.003);
+      float rimWidth=max(.0,1.-abs(edgeY)/edgeWidth)*min(1.,.004/edgeWidth);
+      mirror+=vec3(.075,.102,.145)*rimWidth*(1.-smoothstep(.22,.31,abs(vMapUv.x-.5)));
+      outgoingLight=mix(outgoingLight,mirror,area);
+      #include <opaque_fragment>
+    `,
+        )
+  }
+  return glass
+}
 function graphic(t, num, hero) {
   const w = hero ? 1536 : 384
   return paint(w, w / 2, (c) => {
@@ -172,6 +284,7 @@ function graphic(t, num, hero) {
       decal(accent, 50, 0, 74, 0, 173, 194, 137, 202)
       decal(white, 125, 0, 137, 0, 261, 174, 691, 60, 305, 224)
       decal(colors[t], 0, 158, 301, 209, 768, 74, 768, 275, 0, 234)
+      decal(accent, 57, 50, 66, 42, 151, 178, 142, 175)
       decal(white, 0, 192, 356, 245, 768, 150, 768, 190, 380, 299, 0, 244)
       decal(dark, 0, 220, 366, 273, 768, 171, 768, 357, 0, 424)
       decal(accent, 314, 402, 768, 228, 768, 248, 355, 425)
@@ -189,7 +302,7 @@ function graphic(t, num, hero) {
 
       c.restore()
       c.save()
-      c.translate(s * 505, 335)
+      c.translate(s * 524, 335)
       c.rotate(-s * 0.29)
       c.textAlign = 'center'
       c.font = 'italic 1000 127px Arial'
@@ -199,6 +312,22 @@ function graphic(t, num, hero) {
       c.strokeText(num, 0, 42, 165)
       c.fillStyle = white
       c.fillText(num, 0, 42, 165)
+      c.restore()
+      c.save()
+      c.scale(s, 1)
+      for (const j of [0, 1, 2, 3]) {
+        decal(
+          accent,
+          553 + j * 16,
+          436 - j * 5,
+          568 + j * 16,
+          421 - j * 5,
+          576 + j * 16,
+          418 - j * 5,
+          561 + j * 16,
+          433 - j * 5,
+        )
+      }
       c.restore()
       c.save()
       c.translate(s * 339, 546)
@@ -213,20 +342,80 @@ function graphic(t, num, hero) {
       c.fillText(short[t] + '  /  ' + num, 0, 11, 164)
       c.restore()
     }
-    c.fillStyle = dark
-    c.beginPath()
-    c.roundRect(-78, 520, 156, 76, 16)
-    c.fill()
-    c.fillStyle = '#c0bed0'
-    c.fillRect(-60, 525, 120, 3)
-    c.fillStyle = '#303139'
-    for (let j = 0; j < 3; j++) c.fillRect(-60, 541 + j * 17, 120, 6)
+    // Roundel on the forward crown. Keep the real car number on
+    // the flanks, with a compact team monogram visible from the front.
+    c.save()
+    c.translate(0, 134)
+    c.scale(1, 0.76)
+    for (const [r, fill] of [
+      [64, dark],
+      [60, white],
+      [56, dark],
+      [49, base],
+      [44, dark],
+    ]) {
+      c.fillStyle = fill
+      c.beginPath()
+      c.arc(0, 0, r, 0, 2 * PI)
+      c.fill()
+    }
+    c.fillStyle = white
+    c.textAlign = 'center'
+    c.font = 'italic 1000 39px Arial'
+    c.fillText(short[t], 0, 13, 83)
+    c.fillStyle = accent
+    c.fillRect(-19, 23, 38, 4)
+    c.restore()
+    // Pinholes in the filter screen, in register with the curved louvers.
+    for (const [x, y, w, h, fill] of [
+      [-65, 565, 130, 79, '#142037'],
+      [-62, 568, 124, 72, '#c5d2e4'],
+      [-59, 571, 118, 67, '#080b12'],
+    ]) {
+      c.beginPath()
+      c.fillStyle = fill
+      c.roundRect(x, y, w, h, 13)
+      c.fill()
+    }
+    c.fillStyle = '#3e4352'
+    for (let y = 577; y < 635; y += 5)
+      for (let x = -51; x < 51; x += 6) c.fillRect(x + (y % 2) * 3, y, 2.5, 2.5)
+    // Feather the undercut to match shield()'s curved lower edge.
+    if (hero) {
+      for (let i = -355; i <= 355; i += 2) {
+        const side = Math.abs(i / 364)
+        const y = ((195 - 17 * side ** 2 - 18 * side ** 8) * 768) / 313
+        const shade = c.createLinearGradient(0, y, 0, y + 19)
+        shade.addColorStop(0, '#040518c0')
+        shade.addColorStop(1, '#05071a00')
+        c.fillStyle = shade
+        c.fillRect(i, y, 2, 20)
+      }
+    }
   })
+}
+// Construction point on the same shell stations used by the enamel.
+// Angle follows the UV seam, so vents sit flush through the jaw pinch.
+function contour(a, y, out) {
+  const j = sections.findIndex((p) => p[0] >= y)
+  const low = sections[j - 1],
+    high = sections[j],
+    u = (y - low[0]) / (high[0] - low[0])
+  const [_, w, f, b, pinch] = high.map((x, i) => low[i] + (x - low[i]) * u)
+  const c = Math.cos(a)
+  return local(
+    Math.sin(a) * (w * (1 - pinch * c) + out),
+    y,
+    (f + b - (b - f + 2 * out) * c) / 2,
+  )
 }
 function fittings() {
   const pieces = []
-  function part(g, p, color, rot = [0, 0, 0]) {
-    const geo = g.index ? g.toNonIndexed() : g
+  function part(geo, p, color, rot = [0, 0, 0]) {
+    if (!geo.index)
+      geo.setIndex(
+        Array.from({ length: geo.attributes.position.count }, (_, i) => i),
+      )
     geo.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(...rot)))
     geo.translate(p.x, p.y, p.z)
     const col = new T.Color(color),
@@ -241,7 +430,7 @@ function fittings() {
     part(
       new T.TubeGeometry(
         new T.CatmullRomCurve3(points),
-        points.length * 2,
+        Math.ceil(points.length * 1.16),
         r,
         6,
         false,
@@ -263,15 +452,22 @@ function fittings() {
   edge(ledge(104, 596, -144, 199, 0.18), 0.0031, '#40424a')
   // Corrugated, inset chin intake. Follow the compound curve of the jaw.
   for (let j = 0; j < 4; j++) {
-    const row = Array.from({ length: 12 }, (_, i) => {
-      const x = (i / 11 - 0.5) * 54
-      return local(x, 665 - j * 5.5, -155.7 - j * 1.4 + 0.0075 * x * x)
-    })
-    edge(row, 0.0018, '#0b0c10')
+    const y = 669 - j * 6
+    const line = (u, v) =>
+      contour(
+        (u - 0.5) * 0.442,
+        y + v * 3.4,
+        1 + v * 2.1 * Math.sin(PI * u) ** 0.6,
+      )
+    part(
+      skin(12, 1, (u, v) => [line(u, v)]),
+      V(),
+      '#202631',
+    )
     edge(
-      row.map((p) => p.clone().add(V(0, 0.0017, 0))),
-      0.00066,
-      '#848895',
+      Array.from({ length: 9 }, (_, i) => line(i / 8, 1)),
+      0.00058,
+      '#939daa',
     )
   }
   for (const row of [0, 1]) {
@@ -279,18 +475,41 @@ function fittings() {
     edge(border, row ? 0.0038 : 0.003, black)
   }
   for (const s of [-1, 1]) {
-    const pin = (p, r, d, col, a) =>
-      part(new T.CylinderGeometry(r, r, d, 24), p, col, [0, a, (-s * PI) / 2])
-    pin(local(s * 151, 762, 34), 0.022, 0.012, black, 0)
-    pin(local(s * 158, 762, 34), 0.016, 0.003, silver, 0)
-    pin(local(s * 160, 762, 34), 0.012, 0.003, '#272933', 0)
-    pin(local(s * 162, 762, 34), 0.007, 0.002, '#a19677', 0)
-    pin(local(s * 163, 762, 34), 0.0035, 0.002, black, 0)
+    const pin = (p, r, d, col, a, n = 24) =>
+      part(new T.CylinderGeometry(r, r, d, n), p, col, [0, a, (-s * PI) / 2])
+    const bevel = (p, r, t, col, a, n = 26) =>
+      part(new T.TorusGeometry(r, t, 5, n), p, col, [0, a + (s * PI) / 2, 0])
+    // Turned shoulder, stepped alloy retainer and recessed hex drive.
+    const pivot = (x) => local(s * x, 762, 34)
+    pin(pivot(151), 0.022, 0.012, black, 0)
+    bevel(pivot(157), 0.019, 0.0018, '#293140', 0)
+    pin(pivot(158), 0.016, 0.003, '#50596b', 0)
+    bevel(pivot(159), 0.015, 0.001, silver, 0)
+    pin(pivot(160), 0.012, 0.003, '#131623', 0)
+    bevel(pivot(161), 0.0098, 0.001, '#747986', 0)
+    pin(pivot(162), 0.0068, 0.002, '#ac9d7e', 0)
+    pin(pivot(163), 0.0035, 0.002, black, 0, 6)
+    for (let j = 0; j < 6; j++) {
+      const a = (j * PI) / 3
+      pin(
+        local(s * 160, 762 + 13 * Math.sin(a), 34 + 13 * Math.cos(a)),
+        0.00125,
+        0.0012,
+        black,
+        0,
+        8,
+      )
+    }
     for (const u of [0.5 + s * 0.265, 0.5 + s * 0.345]) {
       const a = (s * PI) / 2 - (u * 2 - 1) * 1.49,
         p = shield(u, 0.37)
-      pin(p, 0.006, 0.008, black, a)
-      pin(p, 0.0032, 0.011, silver, a)
+      const along = (d) =>
+        p.clone().add(V(s * Math.cos(a) * d, 0, -s * Math.sin(a) * d))
+      pin(p, 0.006, 0.006, black, a, 16)
+      bevel(along(0.003), 0.0053, 0.00083, '#5c6373', a, 16)
+      pin(p, 0.00365, 0.009, silver, a, 14)
+      bevel(along(0.0045), 0.0031, 0.0006, '#d4dceb', a, 16)
+      pin(along(0.0045), 0.0018, 0.0006, '#202228', a, 6)
     }
     // Chin strap anchor and head-restraint tether eye behind the shield pivot.
     pin(local(s * 137, 682, 117), 0.012, 0.011, black, 0)
@@ -306,26 +525,71 @@ function fittings() {
       0.0032,
       black,
     )
-    // Moulded air scoops with black mouths at the brow.
-    const duct = new T.SphereGeometry(1, 16, 10).scale(0.016, 0.007, 0.03)
-    part(duct, local(s * 65, 849, -69), '#30343c', [-0.82, -s * 0.34, 0])
+    // Moulded carbon scoops and recessed mouths. The lower lip
+    // rises out of the surface before the duct tapers into the crown.
+    const scoop = (u, v, h = 1) => {
+      const arch = Math.pow(Math.sin(PI * u), 0.48)
+      return contour(
+        s * 0.525 + (u - 0.5) * 0.237 * (1 - v * 0.36),
+        831 + v * 31 + 4.8 * h * arch + 3 * (1 - arch),
+        0.38 + arch * (9.5 - 10 * v * v) * h,
+      )
+    }
     part(
-      new T.SphereGeometry(1, 16, 8).scale(0.011, 0.005, 0.003),
-      local(s * 72, 833, -88),
-      black,
-      [-0.45, -s * 0.25, 0],
+      skin(12, 6, (u, v) => [scoop(u, v)]),
+      V(),
+      '#212634',
     )
+    part(
+      skin(14, 1, (u, v) => [scoop(u, 0.003 * (1 - v), v)]),
+      V(),
+      black,
+    )
+    for (const t of [0, 1]) {
+      edge(
+        Array.from({ length: 15 }, (_, i) => scoop(i / 14, 0.003 * (1 - t), t)),
+        0.00089,
+        t ? '#737f8e' : '#151722',
+      )
+    }
     for (let j = 0; j < 3; j++) {
+      const vent = (u, v) => {
+        const angle = s * 0.635 + (u - 0.5) * 0.301
+        const height =
+          650 +
+          j * 10 +
+          (u - 0.5) * s * 5 +
+          v * 5.7 * Math.pow(Math.sin(PI * u), 0.38)
+        return contour(angle, height, 0.45 + v * 1.85)
+      }
       part(
-        new T.BoxGeometry(0.044, 0.0035, 0.004),
-        local(s * 73, 657 + j * 10, -121 + j * 2),
+        skin(14, 1, (u, v) => [vent(u, v)]),
+        V(),
         black,
-        [-0.26, -s * 0.72, s * 0.12],
+      )
+      edge(
+        Array.from({ length: 10 }, (_, i) => vent(i / 9, 1)),
+        0.00066,
+        '#888ea3',
       )
     }
   }
-  part(new T.BoxGeometry(0.034, 0.011, 0.008), local(0, 710, -145), black)
-  part(new T.BoxGeometry(0.018, 0.004, 0.003), local(0, 712, -150), silver)
+  part(
+    new RoundedBoxGeometry(0.035, 0.012, 0.009, 1, 0.0024),
+    local(0, 710, -145),
+    black,
+  )
+  part(
+    new RoundedBoxGeometry(0.022, 0.006, 0.003, 1, 0.0011),
+    local(0, 712, -150),
+    '#6a7685',
+  )
+  for (let j = -2; j <= 2; j++)
+    part(
+      new T.BoxGeometry(0.0012, 0.004, 0.001),
+      local(j * 3.8, 712, -151.5),
+      '#c5ced7',
+    )
   return mergeGeometries(pieces)
 }
 let shared
@@ -342,17 +606,7 @@ export function racingHelmet(parent, hero) {
         roughness: 0.35,
         metalness: 0.44,
       }),
-      visor: new T.MeshPhysicalMaterial({
-        map: lens(),
-        roughness: 0.115,
-        metalness: 0.54,
-        iridescence: 0.26,
-        iridescenceIOR: 1.37,
-        iridescenceThicknessRange: [180, 355],
-        clearcoat: 1,
-        clearcoatRoughness: 0.09,
-        envMapIntensity: 1.12,
-      }),
+      film: lens(),
     }
   }
   const group = new T.Group()
@@ -360,14 +614,14 @@ export function racingHelmet(parent, hero) {
   group.name = 'Driver helmet'
   parent.add(group)
   const finish = new T.MeshPhysicalMaterial({
-    roughness: 0.25,
+    roughness: 0.218,
     metalness: 0.16,
     clearcoat: 0.88,
-    clearcoatRoughness: 0.15,
+    clearcoatRoughness: 0.111,
     envMapIntensity: 0.77,
   })
   const head = mesh(group, shared.high, finish)
-  const glass = mesh(group, shieldMesh, shared.visor)
+  const glass = mesh(group, shieldMesh, optics(parent, shared.film))
   const rig = mesh(group, shared.fittings, shared.hardware)
   head.castShadow = head.receiveShadow = glass.receiveShadow = true
   // Dark, padded neck seal closes the underside when seen from a low camera.
@@ -375,13 +629,16 @@ export function racingHelmet(parent, hero) {
   seal.receiveShadow = true
   rig.receiveShadow = true
   let last = -1,
+    labelNumber = -1,
     age = 0
   group.pose = (team, num, p, dt, distance) => {
-    if (last !== team) {
+    if (last !== team || labelNumber !== num) {
+      labelNumber = num
       last = team
       finish.map?.dispose()
       finish.map = graphic(team, num, hero)
     }
+    glass.geometry = distance > 19 ? farGlass : shieldMesh
     head.geometry = distance > 19 ? shared.low : shared.high
     seal.visible = rig.visible = distance < 16
     age = p ? age + dt : 0

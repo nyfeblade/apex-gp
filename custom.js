@@ -31,7 +31,18 @@ export function artwork() {
         width,
         color = 'white',
         face = 'barlow',
-      ) => label(c, str, forward(x), h * y, h * size, color, face, w * width)
+      ) => {
+        // The UV origin is at the tip. Face the nose markings towards
+        // the front cameras while keeping their longitudinal stations.
+        if (n === 'Nose') {
+          c.save()
+          c.translate(forward(x), h * y)
+          c.rotate(Math.PI)
+          label(c, str, 0, 0, h * size, color, face, w * width)
+          c.restore()
+        } else
+          label(c, str, forward(x), h * y, h * size, color, face, w * width)
+      }
       function mark(x, y, r, ink) {
         c.save()
         c.translate(forward(x), h * y)
@@ -125,6 +136,7 @@ export function artwork() {
             c.lineWidth = 9
             c.stroke()
           }
+          if (t === 4) riviera(c, n, w, h)
           if (i && n !== 'Vane') {
             c.translate(w, 0)
             c.scale(-1, 1)
@@ -153,4 +165,109 @@ export function artwork() {
     }
   }
   return { badges, kit }
+}
+
+// Riviera's sunset ribbons are drawn in local panel coordinates. The nose
+// follows the cone's measured width at each longitudinal station.
+function riviera(c, n, w, h) {
+  const navy = '#0a225a',
+    gold = '#ffdc25',
+    orange = '#ff7819',
+    vermilion = '#fb3135'
+  c.save()
+  c.scale(w, h)
+  const band = (ink, y, end = y, depth = 0.025, curve = 0) => {
+    c.beginPath()
+    c.moveTo(0, y)
+    c.bezierCurveTo(0.37, y - curve, 0.65, end + curve, 1, end)
+    c.lineTo(1, end + depth)
+    c.bezierCurveTo(
+      0.65,
+      end + depth + curve,
+      0.37,
+      y + depth - curve,
+      0,
+      y + depth,
+    )
+    c.closePath()
+    c.fillStyle = ink
+    c.fill()
+  }
+  if (n === 'Nose') {
+    const gradient = c.createLinearGradient(0, 0, 1, 0)
+    for (const [u, color] of [
+      [0, navy],
+      [0.37, '#113ab0'],
+      [0.5, '#1652ce'],
+      [0.63, '#113ab0'],
+      [1, navy],
+    ])
+      gradient.addColorStop(u, color)
+    c.fillStyle = gradient
+    c.fillRect(0, 0, 1, 1)
+    const outline = [
+      [0.0, 0.015],
+      [0.067, 0.128],
+      [0.157, 0.137],
+      [0.28, 0.158],
+      [0.41, 0.188],
+      [0.52, 0.21],
+      [0.675, 0.272],
+      [0.82, 0.337],
+      [0.9, 0.372],
+      [1, 0.4],
+    ]
+    const edge = (color, inset, delta) => {
+      c.beginPath()
+      const stroke = (side, flip) => {
+        for (const [j, [y, x]] of (flip
+          ? [...outline].reverse()
+          : outline
+        ).entries()) {
+          const f = Math.max(0, Math.min(1, y * 14))
+          const u = 0.5 + side * (x + inset * f)
+          const v = y + delta * (1 - f)
+          if (!flip && !j) c.moveTo(u, v)
+          else c.lineTo(u, v)
+        }
+      }
+      stroke(-1, false)
+      stroke(1, true)
+      c.strokeStyle = color
+      c.save()
+      c.scale(1 / w, 1 / h)
+      c.lineJoin = 'round'
+      c.lineWidth = color === gold ? 10 : 6
+      c.stroke()
+      c.restore()
+    }
+    edge(gold, 0, 0.032)
+    edge(orange, 0.012, 0.025)
+    edge(vermilion, 0.018, 0.017)
+  } else if (n === 'Pontoon') {
+    band(navy, 0.12, 0.37, 0.15, 0.16)
+    band(gold, 0.125, 0.32, 0.041, 0.09)
+    band(orange, 0.19, 0.37, 0.026, 0.12)
+    band(vermilion, 0.656, 0.664, 0.023, -0.1)
+  } else if (n === 'Cowl') {
+    band(navy, 0.96, 0.39, 0.35, -0.14)
+    band(gold, 0.934, 0.39, 0.023, -0.14)
+    band(orange, 0.967, 0.43, 0.029, -0.14)
+    band(vermilion, 0.997, 0.47, 0.034, -0.14)
+  } else if (n === 'Fore') {
+    band(gold, 0.25, 0.08, 0.045, 0.05)
+    band(orange, 0.76, 0.49, 0.034, -0.11)
+    band(vermilion, 0.83, 0.53, 0.025, -0.12)
+  } else if (n === 'Flap') {
+    band(navy, 0.11, 0.11, 0.81)
+    band(gold, 0.81, 0.81, 0.068)
+    band(orange, 0.16, 0.16, 0.046)
+  } else if (n === 'Vane') {
+    band(navy, 0.25, 0.043, 0.28, 0.042)
+    band(gold, 0.26, 0.05, 0.038, 0.06)
+    band(orange, 0.39, 0.071, 0.022, 0.13)
+  } else if (n === 'Fin') {
+    band(gold, 0.03, 0.03, 0.14)
+  }
+  c.restore()
 }

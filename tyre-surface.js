@@ -1,7 +1,7 @@
 // The source lathe closes at +Z. Atan2's default cut is on the opposite
 // side, which used to squeeze an entire circumference into one strip.
 import * as T from 'three'
-import { TAU, clamp } from './base.js'
+import { clamp } from './base.js'
 export function unwrapTyre(g, half) {
   const { position: p, uv } = g.attributes
   let count = 0
@@ -10,16 +10,23 @@ export function unwrapTyre(g, half) {
   for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 0.0001) count++
   if (count < 3) return
   const stride = 14
+  // Extend the chart down the flank, in metres from the 344 mm mould
+  // shoulder. X alone doubles back at the widest point of the sidewall
+  // and stretches a single texel over the entire face of the casing.
+  const shoulder = half - 0.008
   for (let i = 0; i < count * stride; i++) {
     const v = Math.floor(i / stride) / (count - 1)
-    uv.setXY(i, 0.5 + p.getX(i) * (0.5 / half), v)
+    const x = p.getX(i)
+    const d = Math.max(0, 0.344 - Math.hypot(p.getY(i), p.getZ(i)))
+    const u = Math.min(1, Math.abs(x) / shoulder) + 5 * d
+    uv.setXY(i, 0.5 + 0.5 * Math.sign(x) * u, v)
   }
 }
 
 // An unwrapped sheet shared by every car. R is abrasion, GB encode the
-// slopes of torn grains, A is the rolling average at that width. Pack the
-// transient detail and its motion-filtered version together so losing a
-// lock-up never requires swapping maps or compiling another program.
+// slopes of torn grains, A is the bloom left by the mould release and
+// heat cycles. Smooth noise is periodic in wheel angle. The scales are
+// independent of the torn rubber so a new slick has character too.
 function granules() {
   const W = 384,
     H = 1536,
@@ -51,9 +58,8 @@ function granules() {
     }
   }
   const bytes = new Uint8ClampedArray(W * H * 4)
-  for (let x = 0; x < W; x++) {
-    let avg = 0
-    for (let y = 0; y < H; y++) {
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
       const i = y * W + x,
         a = field[i]
       bytes[4 * i] = 80 + a * 156
@@ -63,9 +69,42 @@ function granules() {
       bytes[4 * i + 2] =
         128 +
         207 * (field[(i + W * H - W) % (W * H)] - field[(i + W) % (W * H)])
-      avg += bytes[4 * i]
     }
-    for (let i = x; i < W * H; i += W) bytes[4 * i + 3] = avg / H
+  }
+  field.fill(0)
+  // Smoothly interpolate a sparse lattice into the existing sheet.
+  // Reuse the allocation and upload a single mipmapped texture.
+  const smooth = (x) => x * x * (3 - 2 * x)
+  for (const [nx, ny, weight] of [
+    [6, 17, 108],
+    [15, 41, 86],
+    [38, 99, 54],
+    [101, 240, 31],
+  ]) {
+    const dx = W / nx,
+      dy = H / ny
+    const row = nx + 1
+    const lattice = Float32Array.from(
+      { length: row * ny },
+      () => weight * (random() - 0.5),
+    )
+    for (let y = 0; y < H; y++) {
+      const line = Math.floor(y / dy)
+      const a = line * row,
+        b = ((line + 1) % ny) * row,
+        f = smooth(y / dy - line)
+      let left = lattice[a] * (1 - f) + lattice[b] * f
+      for (let i = 1, x = 0; i <= nx; i++) {
+        const right = lattice[a + i] * (1 - f) + lattice[b + i] * f
+        const end = i * dx
+        for (; x < end && x < W; x++)
+          field[y * W + x] += left + (right - left) * smooth(1 + (x - end) / dx)
+        left = right
+      }
+    }
+  }
+  for (let i = 0; i < field.length; i++) {
+    bytes[4 * i + 3] = 128 + field[i]
   }
   const t = new T.DataTexture(new Uint8Array(bytes.buffer), W, H)
   t.wrapT = T.RepeatWrapping
@@ -89,10 +128,29 @@ const surface = `
   float heat = contactState.y;
   float spinBlur = contactState.z;
   float side = abs(2. * vMapUv.x - 1.);
-  float crown = 1. - smoothstep(.83,.997,side);
+  float crown = 1. - smoothstep(.86,1.01,side);
+  float wall = smoothstep(.90,.996,side);
+  float stationary = 1.-spinBlur;
+  // Signed profile of the shallow split line, companion raised lip and
+  // mould vents. Fade relief below one pixel and blend out rotating
+  // features as their angular velocity rises.
+  float mm = 200.*(side-1.);
+  float footprint = fwidth(mm);
+  float mould = 1.-smoothstep(2.4,7.,footprint);
+  float bead = min(abs(mm-4.),abs(mm-14.));
+  float border = sign(mm-9.)*(abs(mm-9.)-5.);
+  float lip = (1.-smoothstep(.25,1.5+.38*footprint,bead))*mould;
+  float turn = (vMapUv.y+contactState.w)*64.;
+  float mark = (fract(turn)-.5)*33.;
+  float stamp = smoothstep(-10.,-6.,mm)*(1.-smoothstep(18.,21.,mm));
+  stamp *= (1.-smoothstep(.14,.28,fwidth(turn)))*stationary;
+  float vent = (1.-smoothstep(.26,1.72+.26*footprint,abs(mark)))*stamp;
   vec2 chart = vec2(vMapUv.x, vMapUv.y + contactState.w);
   vec4 crumb = texture2D(grains,chart);
-  float swarf = mix(crumb.r,crumb.a,spinBlur)-.314;
+  // At racing speed the angular average of this seeded grain field
+  // is 0.394. A locked wheel immediately reveals the local abrasion.
+  float swarf = mix(crumb.r,.394,spinBlur)-.314;
+  float bloom = (crumb.a-.5)*stationary*crown;
   vec2 tread = chart*vec2(.79,3.);
   vec2 lanes = vec2(chart.x,chart.y*2.);
   float lines = texture2D(wear,lanes).r-.72;
@@ -103,8 +161,8 @@ const surface = `
   float roadBand = crown * (.78 + .24*lines);
   float polish = smoothstep(.012,.19,used) * roadBand;
   float abrasion = swarf*rubberBuild;
-  float shade = 1.18 + crown*.16 + (.36+.67*used)*lines + grit*(.67-.52*spinBlur)
-        + used*.64*roadBand + 1.73*abrasion;
+  float shade = .997 + crown*.58 + (.49+.58*used)*lines + grit*(.62-.54*spinBlur)
+        + used*.61*roadBand + 1.46*abrasion + bloom*2.56 - .41*lip + .78*vent;
   // Fine mould parting lines rub off first in the loaded crown.
   float seam = 1.-smoothstep(.001,.0027+fwidth(side),abs(side-.305));
   shade += seam * max(0.,.19-2.8*used);
@@ -114,22 +172,31 @@ const surface = `
 `
 const finish = `
   float mapped = texture2D(roughnessMap,tread).g;
-  float scatter = clamp(.56 + (mapped-.56)*(.68-.46*spinBlur)
-      + lines*.103 - .094*roadBand + .11*polish + .12*abrasion -.065*heat*crown, .31,.87);
+  float scatter = clamp(.422 + (mapped-.56)*(.55-.46*spinBlur)
+      + lines*.083 + .088*polish + .074*abrasion -.052*heat*crown
+      - .115*wall - .208*bloom - .094*vent + .104*lip, .244,.81);
   float roughnessFactor = mix(scatter,.209+.061*lines+.10*abrasion,water);
 `
 const normal = `
   vec3 mapN=texture2D(normalMap,tread).xyz*2.-1.;
   mapN.xy *= normalScale*(1.-.83*spinBlur);
-  mapN.xy += (crumb.gb*2.-1.)*rubberBuild*(1.-spinBlur)*.48;
+  mapN.xy += (crumb.gb*2.-1.)*rubberBuild*stationary*.34;
+  // A shallow bevel on the polished shoulder catches the strip lights.
+  float bevel = smoothstep(-20.,-2.,mm)*(1.-smoothstep(2.,23.,mm));
+  mapN.x += sign(vMapUv.x-.5)*(border*lip*.62 - bevel*.095);
+  mapN.y -= mark*vent*.58;
   mapN.xy *= 1.-.47*water;
   normal=normalize(tbn*mapN);
 `
+// Split-screen garages can safely share the immutable sheet. Wetness
+// and per-wheel temperature, abrasion and rolling phase stay independent.
+let sheet
 export function slicks(wear) {
-  const grains = { value: granules() },
+  const grains = { value: (sheet ??= granules()) },
     wetFilm = { value: 0 }
   function fit(base, offset) {
     const m = base.clone()
+    m.ior = 1.575
     const contactState = { value: new T.Vector4(0, 0, 0, offset) }
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
@@ -145,7 +212,7 @@ export function slicks(wear) {
           .replace('#include <roughnessmap_fragment>', finish)
           .replace('#include <normal_fragment_maps>', normal)
     }
-    m.customProgramCacheKey = () => 'gp-slick-v1'
+    m.customProgramCacheKey = () => 'gp-slick-v2'
     return {
       material: m,
       update(worn, temp, speed) {

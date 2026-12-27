@@ -131,9 +131,23 @@ export function controls(api) {
   $$('#palette button').forEach((el, i) => (el.onclick = () => resizePaint(i)))
   const stage = $('#home'),
     zoom = $('#zoom')
-  const orbit = { active: false }
+  const orbit = { active: false, studio: true }
+  function lighting(studio) {
+    orbit.studio = studio
+    $('#booth').setAttribute('aria-pressed', studio)
+    $('#daylight').setAttribute('aria-pressed', !studio)
+  }
+  $('#booth').onclick = () => lighting(true)
+  $('#daylight').onclick = () => lighting(false)
+  $('#snapshot').onclick = () => {
+    orbit.save = true
+  }
   function inspect(enabled) {
-    Object.assign(orbit, { active: enabled, theta: 1.399, phi: 0.309, zoom: 1 })
+    // A held accelerator on the way out of a race must not zoom the
+    // inspector before the player has touched its controls.
+    orbit.triggerReady = false
+    orbit.save = false
+    Object.assign(orbit, { active: enabled, theta: 0.688, phi: 0.219, zoom: 1 })
     stage.classList.toggle('inspect', enabled)
     $('.tools').hidden = enabled
     zoom.value = 1
@@ -1293,6 +1307,16 @@ export function controls(api) {
       if (!e.repeat) inspect(!orbit.active)
       return
     }
+    if (orbit.active && !modal) {
+      if (k === 'KeyX' || k === 'KeyS') {
+        if (!e.repeat) {
+          if (k === 'KeyX') lighting(!orbit.studio)
+          else orbit.save = true
+        }
+        return
+      }
+      if (e.target === zoom && k.startsWith('Arrow')) return
+    }
     if (k === 'Escape' || k === 'KeyP') {
       if (!e.repeat) {
         if (modal) close()
@@ -1489,13 +1513,16 @@ export function controls(api) {
       return
     }
     if (orbit.active) {
+      if (edge(2)) lighting(!orbit.studio)
+      if (edge(0)) orbit.save = true
       if (edge(1) || edge(3)) {
         inspect(false)
         return
       }
       orbit.theta += dt * x * 2.71
       orbit.phi = Math.min(1.43, Math.max(0.002, orbit.phi + y * dt * 1.31))
-      if (z) {
+      if (Math.abs(z) < 0.04) orbit.triggerReady = true
+      else if (orbit.triggerReady) {
         zoom.value = orbit.zoom + z * dt * 1.4
         orbit.zoom = +zoom.value
       }

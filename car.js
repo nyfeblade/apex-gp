@@ -1,3 +1,4 @@
+import { coatings } from './car-finish.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
 import { suspension, bindUprights } from './suspension.js'
@@ -88,6 +89,7 @@ export function garage(tex, roadY) {
     ),
   )
   const fitHardware = racingHardware()
+  const finish = coatings()
   const library = {},
     smallParts = {}
   // Tyre markings use the actual angular width of each graphic.
@@ -569,54 +571,13 @@ export function garage(tex, roadY) {
       m.normalScale.set(0.22, 0.35)
       m.envMapIntensity = 0.76
     }
-    if (type === 'Aero' || type === 'Carbon') {
-      m.map = woven
-      m.color.multiplyScalar(1.37)
-      m.bumpMap = woven
-      m.bumpScale = 0.00006
-    }
-    if (type === 'Aero' || type === 'Carbon') m.envMapIntensity = 0.34
-    if (type === 'Carbon' || type === 'CarbonEdge') {
-      m.roughness = 0.55
-      m.specularIntensity = 0.49
-      m.metalness = 0.21
-    }
-    // Inboard carbon lies under the overhang of the sidepods. Bake in
-    // their sky occlusion so distant shadow cascades cannot light the floor.
-    if (type === 'Carbon' || type === 'Aero') {
-      m.onBeforeCompile = (shader) => {
-        shader.vertexShader =
-          'varying float recess;\n' +
-          shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            `
-          #include <begin_vertex>
-          recess = (1.-smoothstep(.092,.14,position.y)) *
-             smoothstep(-1.,-.45,position.z) * (1.-smoothstep(1.,1.75,position.z)) *
-             (1.-smoothstep(.66,.96,abs(position.x)));
-          `,
-          )
-        shader.fragmentShader =
-          'varying float recess;\n' +
-          shader.fragmentShader.replace(
-            '#include <opaque_fragment>',
-            `
-          outgoingLight *= mix(1.,.23,recess);
-          #include <opaque_fragment>
-          `,
-          )
-      }
-    }
-    if (type === 'Scarlet') m.envMapIntensity = 1.04
-    if (type === 'Aero') {
-      m.roughness = 0.55
-      m.envMapIntensity = 0.26
-      m.clearcoat = 0.034
-      m.specularIntensity = 0.32
-      m.metalness = 0.36
-    }
+    if (type === 'Aero' || type === 'Carbon' || type === 'CarbonEdge')
+      finish.carbon(m)
+    if (type === 'Scarlet' || vinyl[type]) finish.paint(m, type)
     matt[type] = m
   }
+  matt.Scarlet.color.set(swatch[current])
+  finish.induction(matt.Ink, matt.Scarlet.color)
   const patches = shadows()
   function wheelsFor(tyre) {
     const decals = new T.MeshStandardMaterial({
