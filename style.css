@@ -2642,7 +2642,13 @@ main {
 
 /* Replay controls sit clear of the scrubber even on short phone screens. */
 #replay {
-  background: linear-gradient(180deg, #050a1666, transparent 24%, transparent 68%, #04081199);
+  background: linear-gradient(
+    180deg,
+    #050a1666,
+    transparent 24%,
+    transparent 68%,
+    #04081199
+  );
 }
 #replay section {
   bottom: calc(max(1.4vh, env(safe-area-inset-bottom)) + 2.8em);
@@ -2703,7 +2709,9 @@ main {
     right: auto;
   }
   #turn {
-    top: calc(max(3.7dvh, env(safe-area-inset-top)) + clamp(104px, 30vw, 130px));
+    top: calc(
+      max(3.7dvh, env(safe-area-inset-top)) + clamp(104px, 30vw, 130px)
+    );
   }
 }
 @media (orientation: portrait) and (pointer: fine) {
@@ -2740,5 +2748,61 @@ main {
   }
   .timing {
     right: calc(var(--pad) + max(82px, 8.2em));
+  }
+}
+
+#loading .progress[style]::after {
+  animation: none;
+  width: var(--ready);
+  transition: width 0.16s;
+}
+.preparing #screen {
+  background:
+    linear-gradient(90deg, #07091290, transparent),
+    var(--preview) center / cover no-repeat;
+}
+.preparing #home .foot,
+.preparing #loading .brand {
+  display: none;
+}
+.preparing #loading {
+  background: transparent;
+  pointer-events: none;
+  top: auto;
+  bottom: max(4.2vh, env(safe-area-inset-bottom));
+  left: var(--edge);
+  right: auto;
+  text-align: left;
+  text-shadow: 0 1px 6px black;
+}
+.preparing #loading > div {
+  min-width: min(80vw, 320px);
+}
+.preparing #loading b:not(:empty) {
+  margin-right: 1em;
+  font-size: 0.85em;
+}
+.preparing #loading small {
+  color: #edf0fa;
+  font-weight: 600;
+}
+.preparing #loading .progress {
+  margin: 0 0 0.62em;
+}
+.preparing #home button[aria-pressed='true'] {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .preparing #loading {
+    left: auto;
+    right: var(--edge);
+    bottom: 5vh;
+  }
+  .preparing #loading > div {
+    min-width: 140px;
+  }
+  .preparing #loading b {
+    display: block;
   }
 }

@@ -12,7 +12,7 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
     dry.onBeforeCompile(s, renderer)
     Object.assign(s.uniforms, {
       rainMatrix: { value: projection },
-      wetImage: { value: texture },
+      wetImage: texture,
       rainTime: shimmer,
       reflectionAmount: reflection,
     })
@@ -97,7 +97,16 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
 // Reproject the scene into a small texture about the local tangent. Oblique
 // near clipping excludes objects underneath the road on banks and hills.
 function glass(scene, renderer, hidden) {
-  const target = new T.WebGLRenderTarget(512, 288, { type: T.HalfFloatType })
+  // Preserve the last valid reflection per driver so the slower reflection
+  // pass can run at its own cadence, even when the cars are far apart.
+  const views = [0, 1].map((i) => ({
+    target: new T.WebGLRenderTarget(512, 288, { type: T.HalfFloatType }),
+    projection: new T.Matrix4(),
+    last: -1,
+    fov: 0,
+    aspect: 0,
+  }))
+  const texture = { value: views[0].target.texture }
   const cam = new T.PerspectiveCamera(),
     matrix = new T.Matrix4(),
     plane = new T.Plane()
@@ -106,14 +115,23 @@ function glass(scene, renderer, hidden) {
     dir = V(),
     eye = V()
   const amount = { value: 0 }
-  let last = -1
   function render(source, frame, time, quality) {
     if (quality < 2) {
       amount.value = 0
       return
     }
-    if (Math.abs(time - last) < 0.038 && amount.value) return
-    last = time
+    const view = views[frame?.local && frame.player.seat === 1 ? 1 : 0]
+    const { target, projection } = view
+    texture.value = target.texture
+    if (
+      Math.abs(time - view.last) < 0.038 &&
+      amount.value &&
+      Math.abs(view.fov - source.fov) < 1.5 &&
+      view.aspect === source.aspect
+    ) {
+      matrix.copy(projection)
+      return
+    }
     const ref = road(frame?.player?.s ?? -166)
     const { p, u } = ref
     plane.setFromNormalAndCoplanarPoint(u, p)
@@ -154,13 +172,17 @@ function glass(scene, renderer, hidden) {
       renderer.setRenderTarget(target)
       renderer.render(scene, cam)
       amount.value = 1
+      view.last = time
+      view.fov = source.fov
+      view.aspect = source.aspect
+      projection.copy(matrix)
     } finally {
       renderer.setRenderTarget(save)
       renderer.shadowMap.autoUpdate = shadows
       for (const object of active) object.visible = true
     }
   }
-  return { render, matrix, texture: target.texture, amount }
+  return { render, matrix, texture, amount }
 }
 
 function showers(scene) {
@@ -313,18 +335,20 @@ function showers(scene) {
   spray.frustumCulled = false
   spray.renderOrder = 2
   scene.add(spray)
-  const prior = V(),
-    speed = V()
-  let previous = -1
+  const motion = [0, 1].map(() => ({ prior: V(), velocity: V(), time: -1 }))
+  const speed = V()
   function animate(cam, r, time, dt, quality) {
-    if (time !== previous) {
+    const state = motion[r?.local && r.player.seat === 1 ? 1 : 0]
+    const { prior } = state
+    if (time !== state.time) {
       speed.subVectors(cam.position, prior)
       if (dt > 0 && speed.length() < dt * 115) speed.divideScalar(dt)
       else speed.set(0, 0, 0)
-      uniforms.motion.value.lerp(speed, 0.51)
+      state.velocity.lerp(speed, 0.51)
       prior.copy(cam.position)
-      previous = time
+      state.time = time
     }
+    uniforms.motion.value.copy(state.velocity)
     uniforms.clock.value = time
     uniforms.ground.value = road(r?.player?.s ?? 0).p.y
     cloud.setDrawRange(0, [6000, 10500, count][quality] * 2)

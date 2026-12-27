@@ -15,7 +15,8 @@ export function ease(x, a, b) {
 }
 export const namesOfTyres = ['Soft', 'Medium', 'Hard']
 export function pitLane(state, options, event) {
-  const { player, cars } = state
+  const { player, player2, cars } = state
+  const human = (c) => c === player || c === player2
   const m = options.chapter
   if (m?.index === 1 && cars[5]) cars[5].compound = m.pick === 0 ? 0 : 1
   for (const c of cars)
@@ -40,7 +41,7 @@ export function pitLane(state, options, event) {
   for (const c of cars) {
     const later = Number(seen.has(c.team)) ^ ((seed + c.team) & 1)
     seen.add(c.team)
-    if (state.longRace && c !== player) {
+    if (state.longRace && !human(c)) {
       const tactics = stintPlan(state.laps, seed, c.team, later)
       c.compound = c.oldTyre = tactics.start
       c.nextTyre = tactics.windows[0].next
@@ -94,9 +95,14 @@ export function pitLane(state, options, event) {
       limiter: 0,
     })
     c.pitPos = c.s - line - bay(c.team)
-    if (c === player) {
-      state.firstBoxLap ??= c.laps + 1
-      event('pitEntry')
+    if (player2) {
+      c.oldWear = c.wear
+      c.oldTemperature = c.temperature
+    }
+    if (human(c)) {
+      if (c === player) state.firstBoxLap ??= c.laps + 1
+      if (player2) c.firstBoxLap ??= c.laps + 1
+      event('pitEntry', undefined, c.seat)
     }
   }
   if (options.practice) {
@@ -107,11 +113,12 @@ export function pitLane(state, options, event) {
     player.wear = 0.65
     enter(player, 0)
   }
-  state.box = (command) => {
-    const c = player
-    if (!command || c.retired || state.finished || c.pit) return
+  state.box = (command, seat = 0) => {
+    const c = seat === 0 ? player : seat === 1 ? player2 : null
+    if (!command || !c || c.finish || c.retired || state.finished || c.pit)
+      return
     if (state.laps === 1) {
-      event('noStop', 'Use Free Drive or a multi-lap race')
+      event('noStop', 'Use Free Drive or a multi-lap race', c.seat)
       return
     }
     if (command === 2) c.nextTyre = (c.nextTyre + 1) % 3
@@ -121,7 +128,7 @@ export function pitLane(state, options, event) {
         (c.laps >= state.laps - 1 ||
           (c.laps === state.laps - 2 && c.s > (c.laps + 1) * length - lastCall))
       ) {
-        event('noStop')
+        event('noStop', undefined, c.seat)
         return
       }
       c.requested = 1 - c.requested
@@ -133,7 +140,7 @@ export function pitLane(state, options, event) {
       if (c.spin || c.reverse || c.laps >= state.laps - 1) return false
       const line = (c.laps + 1) * length
       const left = line - c.s
-      if (c !== player && left < 440 && !c.requested) {
+      if (!human(c) && left < 440 && !c.requested) {
         if (state.longRace) plan.get(c).choose(c, state)
         else if (
           c.flat > 0.14 ||
@@ -151,7 +158,7 @@ export function pitLane(state, options, event) {
       // A driver can enter unannounced by crossing the painted splitter
       // on the right. The lane controller then owns braking and service.
       const driveIn =
-        c === player &&
+        human(c) &&
         left <= 228 &&
         left >= 157 &&
         c.x >= laneCommit &&
@@ -210,14 +217,31 @@ export function pitLane(state, options, event) {
           c.pit = 3
           c.stops++
           c.nextTyre = c.compound === 1 ? 0 : 1
-          if (c === player) event('release', c.pitTime)
+          if (human(c)) event('release', c.pitTime, c.seat)
         }
       }
     } else {
       let remaining = c.pit === 1 ? -d : Infinity
+      let mergeSpeed = Infinity,
+        progress = Infinity
       for (const a of others) {
         const gap = a.s - a.line - loc
         if (gap <= 0) continue
+        // Two human calls can arrive exactly abreast. Give the trailing
+        // car extra braking authority while there is room to queue up.
+        if (player2 && loc < -105 && gap < 10) {
+          mergeSpeed = Math.min(mergeSpeed, Math.max(0, a.v + 1.8 * (gap - 9)))
+          if (
+            Math.abs(c.startX - a.startX) < 1.85 ||
+            (gap > 5.4 && Math.abs(c.x - a.x) < 2.1)
+          )
+            // A car earlier in the update order has already advanced.
+            progress = Math.min(
+              progress,
+              Math.max(0, gap - 5.45) / dt +
+                (cars.indexOf(a) < cars.indexOf(c) ? 0 : a.v),
+            )
+        }
         // Reserve a slot before converging on the single-file speed trap.
         if (loc < -145 && gap < 13) {
           remaining = Math.min(
@@ -259,18 +283,23 @@ export function pitLane(state, options, event) {
           : loc < 148
             ? 80 / 3.6
             : 36
-      const aim = Math.min(speed, Math.sqrt(Math.max(0, remaining * 29)))
+      const aim = Math.min(
+        mergeSpeed,
+        speed,
+        Math.sqrt(Math.max(0, remaining * 29)),
+      )
       c.v = clamp(
-        old + clamp(aim - old, -dt * 31, dt * 10.8),
+        old +
+          clamp(aim - old, -dt * (mergeSpeed < Infinity ? 51 : 31), dt * 10.8),
         0,
-        Math.min(remaining / dt, 100),
+        Math.min(remaining / dt, 100, progress),
       )
       c.s += c.v * dt
       if (c.pit === 1 && box - (c.s - c.line) < 0.002) {
         c.s = c.line + box
         c.pit = 2
         c.v = 0
-        if (c === player) event('onJacks')
+        if (human(c)) event('onJacks', undefined, c.seat)
       }
     }
     const q = c.s - c.line
@@ -282,13 +311,31 @@ export function pitLane(state, options, event) {
       9.96 * ease(t, 148, 211)
     c.x = xAt(q)
     c.dx = (c.v * (xAt(q + 0.2) - xAt(q - 0.2))) / 0.4
+    // Stay on parallel paths until the other wing clears the rear tyres.
+    // Bleed the offset out progressively instead of snapping into the lane.
+    if (player2 && (q < -120 || c.mergeOffset)) {
+      const previous = c.mergeOffset || 0
+      let offset = Math.max(0, previous - dt * 4)
+      for (const a of cars) {
+        if (a === c || a.retired || a.finish || (!a.pit && !a.requested))
+          continue
+        const startX = a.pit ? a.startX : a.x
+        if (startX - c.startX < 1.85) continue
+        const gap = (a.pit ? a.s - a.line : a.s - (a.laps + 1) * length) - q
+        const overlap = 1 - ease(Math.abs(gap), 6.1, 12)
+        offset = Math.max(offset, overlap * (c.x - a.x + 2.12))
+      }
+      c.mergeOffset = offset
+      c.x -= offset
+      c.dx -= (offset - previous) / dt
+    }
     c.angle = Math.atan2(c.dx, Math.max(1, c.v))
     c.frontAngle = -clamp(
-      3.53 * (xAt(q + 1) + xAt(q - 1) - 2 * c.x),
+      3.53 * (xAt(q + 1) + xAt(q - 1) - 2 * xAt(q)),
       -0.24,
       0.24,
     )
-    c.a = clamp((c.v - old) / dt, -31, 11)
+    c.a = clamp((c.v - old) / dt, player2 ? -51 : -31, 11)
     c.braking = c.a < -0.5 || c.pit === 2
     c.pressure = c.braking ? 0.65 : 0
     c.throttle = c.braking ? 0 : c.a > 0.5 ? 0.83 : 0.27
@@ -303,7 +350,7 @@ export function pitLane(state, options, event) {
       c.stint = 0
       c.a = c.angle = c.frontAngle = c.dx = 0
       c.lane = c.x
-      if (c === player) event('pitExit')
+      if (human(c)) event('pitExit', undefined, c.seat)
     }
     if (options.practice && c.pitPos > 26) state.finished = true
     return true

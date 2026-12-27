@@ -312,8 +312,7 @@ function safetyCar(scene) {
         [w * 0.36, c + 0.01],
       ]
       for (const pt of half)
-        pt[1] -=
-          0.38 * well * (1 - T.MathUtils.smoothstep(pt[0], 0.67, 0.795))
+        pt[1] -= 0.38 * well * (1 - T.MathUtils.smoothstep(pt[0], 0.67, 0.795))
       return [
         ...half.map(([x, y]) => [-x, y, z]),
         [0, c + 0.021 - 0.38 * well, z],
@@ -1536,9 +1535,9 @@ export function marshals(scene) {
       j,
       { s, root, face, person, spine, head, upper, fore, grip, staff, cloth },
     ] of posts.entries()) {
-      const d = r
-        ? Math.abs(mod(r.player.s - s + length / 2, length) - length / 2)
-        : Infinity
+      const distance = (c) =>
+        c ? Math.abs(mod(c.s - s + length / 2, length) - length / 2) : Infinity
+      const d = Math.min(distance(r?.player), distance(r?.player2))
       root.visible = d < 300
       if (!root.visible) continue
       const amber = r.flagMask & (1 << j)

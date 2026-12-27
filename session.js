@@ -212,3 +212,109 @@ export function session(options, emit = () => {}, make = makeKernel) {
   r.update(0, {})
   return r
 }
+
+// Local play uses one 120 Hz world, not a pair of synchronised races.
+// It is deliberately separate from the single-input version 6 ABI. The
+// shared physics receives two independent command streams before each tick.
+export function localSession(options = {}, emit = () => {}) {
+  const validTeam = (id) => Number.isInteger(id) && id >= 0 && id < 6
+  const paint = validTeam(options.paint) ? options.paint : 0
+  const paint2 =
+    validTeam(options.paint2) && options.paint2 !== paint
+      ? options.paint2
+      : (paint + 1) % 6
+  const primary = {
+    paint,
+    laps: [1, 3, 5].includes(options.laps) ? options.laps : 3,
+    duel: !!options.duel,
+    difficulty: options.difficulty ?? 1,
+    seed: options.seed ?? 1,
+    damage: options.damage ?? 1,
+    intense: options.intense,
+    strategy: options.strategy,
+    weather: options.weather,
+    compound: options.compound ?? 1,
+    manual: options.manual ?? 0,
+    bias: options.bias ?? 56,
+  }
+  const second = {
+    paint: paint2,
+    compound: options.compound2 ?? primary.compound,
+    manual: options.manual2 ?? primary.manual,
+    bias: options.bias2 ?? primary.bias,
+    weather: primary.weather,
+  }
+  // Flush after the entire frame. Both views and their haptics see exactly
+  // the same incident and the updated standings, even on a photo finish.
+  const events = []
+  const r = race(
+    primary,
+    (type, arg, seat) => {
+      if (type === 'collision') {
+        const index = arg.ids.indexOf(r.player2.id)
+        arg.player2 = index >= 0
+        arg.playerSide2 = index < 0 ? 0 : index ? -arg.side : arg.side
+        arg.seats = r.players
+          .filter((c) => arg.ids.includes(c.id))
+          .map((c) => c.seat)
+      }
+      events.push([type, arg, seat])
+    },
+    7,
+    second,
+  )
+  const flush = () => {
+    if (!events.length) return
+    for (const [type, arg, seat] of events.splice(0)) emit(type, arg, seat)
+  }
+  const box = r.box,
+    advance = r.tick,
+    end = r.endRace
+  r.box = (command = 1, seat = 0) => {
+    box(command, seat)
+    flush()
+  }
+  r.endRace = () => {
+    end()
+    flush()
+  }
+  r.count = r.cars.length
+  const log = cornerLog()
+  r.corners = log.completed
+  for (const c of r.cars) wheelMotion(c, 0)
+  let accumulator = 0
+  r.update = (dt, driver = {}, driver2 = {}) => {
+    if (r.finished || !Number.isFinite(dt)) return
+    accumulator += Math.max(0, Math.min(0.1, dt)) * 120
+    const ticks = Math.floor(accumulator + 1e-8)
+    accumulator -= ticks
+    if (!ticks) return
+    // Pausing may change aids. An explicit zero (e.g. a disconnected
+    // gamepad suppressing auto-throttle) must override the shared setup.
+    primary.assist = driver.assist ?? options.assist ?? 2
+    primary.auto = driver.auto ?? options.auto ?? 0
+    primary.response = driver.response ?? options.response ?? 1
+    primary.energy = driver.energy ?? options.energy ?? 0
+    primary.brakeHelp =
+      driver.brakeHelp ?? options.brakeHelp ?? +(primary.assist > 0)
+    second.assist = driver2.assist ?? options.assist2 ?? options.assist ?? 2
+    second.auto = driver2.auto ?? options.auto2 ?? options.auto ?? 0
+    second.response =
+      driver2.response ?? options.response2 ?? options.response ?? 1
+    second.energy = driver2.energy ?? options.energy2 ?? options.energy ?? 0
+    second.brakeHelp =
+      driver2.brakeHelp ??
+      options.brakeHelp2 ??
+      options.brakeHelp ??
+      +(second.assist > 0)
+    for (let i = 0; i < ticks && !r.finished; i++) {
+      advance(driver, driver2)
+      if (r.elapsed > 0)
+        for (const c of r.cars) if (!c.finish) wheelMotion(c, 1 / 120)
+    }
+    if (r.elapsed > 0) log.record(r.cars)
+    flush()
+  }
+  r.tick = (driver, driver2) => r.update(1 / 120, driver, driver2)
+  return r
+}

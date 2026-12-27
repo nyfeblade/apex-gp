@@ -8,7 +8,13 @@ export const V = (...args) => new T.Vector3(...args),
 let seed = 292
 export const rnd = () =>
   (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
-export const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+export function bytes(b64) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(b64)
+  const value = atob(b64),
+    result = new Uint8Array(value.length)
+  for (let i = 0; i < value.length; i++) result[i] = value.charCodeAt(i)
+  return result
+}
 export function paint(w, h, draw, linear = false) {
   const el = document.createElement('canvas')
   el.width = w

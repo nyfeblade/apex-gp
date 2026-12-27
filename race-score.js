@@ -1,3 +1,4 @@
+import { decodeClip, hostedClip } from './audio-source.js'
 import { clamp, length, mix, mod } from './math.js'
 
 // Exit each recording after the last full drum phrase. The next pickup
@@ -98,15 +99,6 @@ export function racePressure() {
     return { heat, final, engaged: !!hold || final }
   }
 }
-function decode(ctx, text) {
-  if (Uint8Array.fromBase64)
-    return ctx.decodeAudioData(Uint8Array.fromBase64(text).buffer)
-  const src = atob(text),
-    bytes = new Uint8Array(src.length)
-  for (let i = 0; i < src.length; i++) bytes[i] = src.charCodeAt(i)
-  return ctx.decodeAudioData(bytes.buffer)
-}
-
 export function raceScore(options, audio) {
   const memories = new WeakMap(),
     cache = new Map()
@@ -117,22 +109,36 @@ export function raceScore(options, audio) {
     next,
     duck = 0
   function load(id) {
-    if (cache.has(id)) return cache.get(id)
+    const entry = cache.get(id)
+    if (entry && (entry.retryAt ?? Infinity) > audio.ctx.currentTime)
+      return entry
     const data = {}
     cache.set(id, data)
     const ctx = audio.ctx
-    Promise.all([
-      decode(ctx, DATA.score[id]),
-      decode(ctx, DATA.pulse[id]).catch(() => null),
-    ])
-      .then(([song, pulse]) => Object.assign(data, { song, pulse }))
-      .catch(() => cache.delete(id))
+    // A missing or slow optional stem cannot delay the main recording.
+    const main = decodeClip(ctx, DATA.score[id])
+    decodeClip(ctx, DATA.pulse[id])
+      .then((pulse) => {
+        data.pulse = pulse
+      })
+      .catch(() => {})
+    main
+      .then((song) => {
+        data.song = song
+      })
+      .catch(() => {
+        // A failed request must not be retried at the display frame rate.
+        data.retryAt = ctx.currentTime + 12
+      })
     return data
   }
   function prepare(r) {
     if (!audio?.ctx || !options.sound || !options.music || !options.battleMusic)
       return
-    load(r.qualifying && options.battleMusic === 2 ? 'garage' : 'air')
+    const id = r.qualifying && options.battleMusic === 2 ? 'garage' : 'air'
+    // Keep the offline head start. Hosted stems wait for an active race
+    // or an actual battle, avoiding a second download during the movie.
+    if (!hostedClip(DATA.score[id])) load(id)
   }
   function add(id, offset, when, fade = 0) {
     const data = load(id)

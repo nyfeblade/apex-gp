@@ -144,6 +144,7 @@ export function finish(renderer, raceScene, raceCam) {
     mount = false,
     scale = 1,
     shot = null,
+    viewportHeight = 1,
   ) {
     const scene = shot?.scene ?? raceScene,
       cam = shot?.camera ?? raceCam
@@ -153,8 +154,11 @@ export function finish(renderer, raceScene, raceCam) {
       return
     }
     renderer.getDrawingBufferSize(u.dims.value)
+    // Render only the pixels in this viewport. Each half gets its own depth,
+    // motion blur and lens pass without sampling across the divider.
+    u.dims.value.y = Math.max(1, Math.round(u.dims.value.y * viewportHeight))
     let { x: w, y: h } = u.dims.value
-    const samples = quality === 2 ? 4 : 0
+    const samples = quality === 2 && scale >= 0.8 ? 4 : 0
     if (samples !== target.samples) {
       target.dispose()
       target.samples = samples

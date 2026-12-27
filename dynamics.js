@@ -17,16 +17,26 @@ export const rubber = [
   { name: 'Medium', target: 99, grip: 1, wear: 0.00195, heat: 1 },
   { name: 'Hard', target: 104, grip: 0.978, wear: 0.00105, heat: 0.88 },
 ]
-export function handling(state, options, curve, gap, accelerate, stages) {
+export function handling(
+  state,
+  primary,
+  curve,
+  gap,
+  accelerate,
+  stages,
+  second,
+) {
   // The short formats keep their original wear and dry handling. The
   // longer formats use a loaded chassis and race-distance tyre lifetimes.
   const endurance = state.longRace
   const fuelStart = endurance ? 1.8 + state.laps * length * 0.00035 : 0
   const wearScale = endurance ? wearRate(state.laps) : 1
   for (const c of state.cars) {
+    const setup =
+      c === state.player ? primary : c === state.player2 ? second : null
     c.stint = 0
     c.fuel = c.fuelStart = fuelStart
-    c.compound = c === state.player ? (options.compound ?? 1) : 1
+    c.compound = setup?.compound ?? 1
     c.temperature = 80
     c.wear = 0
     c.guide = c.x
@@ -38,7 +48,7 @@ export function handling(state, options, curve, gap, accelerate, stages) {
     c.assistBrake = 0
     c.overRev = 0
     c.lane = c.x
-    c.manual = +(c === state.player && !!options.manual)
+    c.manual = +!!setup?.manual
     c.bodyRate =
       c.frontSlip =
       c.rearSlip =
@@ -54,22 +64,35 @@ export function handling(state, options, curve, gap, accelerate, stages) {
     c.rpm = 3800
     c.limiter = 0
   }
-  let shiftQueue = 0,
-    analogInput = false
-  state.shift = (direction) => {
-    const c = state.player
+  // A paddle command and the last active steering device both belong to
+  // one cockpit. Neither may change the other seat's braking margin.
+  const station = (driver, options) => ({
+    driver,
+    options,
+    shiftQueue: 0,
+    analogInput: false,
+  })
+  const first = station(state.player, primary)
+  const other = second && station(state.player2, second)
+  state.shift = (direction, seat = 0) => {
+    const pad = seat === 0 ? first : seat === 1 ? other : null
+    if (!pad) return
+    const c = pad.driver
+    if (second && (c.pit || c.finish)) return
     if (!c.reverse && !c.retired && !state.finished && state.countdown <= 0)
-      shiftQueue = direction
+      pad.shiftQueue = direction
   }
   return function drive(c, dt, input) {
     const { drift, boost } = input
-    const human = c === state.player && !state.automated
+    const pad = c === state.player2 ? other : first
+    const options = pad.options
+    const human = c === pad.driver && !state.automated
     const compound = rubber[c.compound]
     const assist = human ? (options.assist ?? 2) : 0
     const steer = clamp(input.steer || 0, -1, 1)
     // A centred stick reports zero input. Preserve the device's braking
     // margin until a deliberate steering input identifies a new device.
-    if (human && (input.analog || steer)) analogInput = !!input.analog
+    if (human && (input.analog || steer)) pad.analogInput = !!input.analog
     const brake = Math.max(
       clamp(+input.brake || 0, 0, 1),
       c.flag ? clamp((c.v - c.limit) * 0.139, 0, 0.8) : 0,
@@ -174,7 +197,7 @@ export function handling(state, options, curve, gap, accelerate, stages) {
           c,
           tyre * (0.6 + 0.4 * massRatio),
           curve,
-          !assist && speedHelp ? (analogInput ? 0.918 : 0.858) : 1,
+          !assist && speedHelp ? (pad.analogInput ? 0.918 : 0.858) : 1,
         )
       : 0
     const auto = speedHelp && !c.reverse
@@ -216,20 +239,20 @@ export function handling(state, options, curve, gap, accelerate, stages) {
       0,
       100,
     )
-    if (human && shiftQueue && (shiftQueue === 2 || c.shift <= 0.015)) {
+    if (human && pad.shiftQueue && (pad.shiftQueue === 2 || c.shift <= 0.015)) {
       // A paddle press takes control for the rest of this stint. Command 2
       // returns the gearbox to automatic without altering the saved setup.
-      if (shiftQueue === 2) c.manual = 0
+      if (pad.shiftQueue === 2) c.manual = 0
       else {
         c.manual = 1
-        const g = c.gear + shiftQueue
+        const g = c.gear + pad.shiftQueue
         if (g >= 1 && g <= 8 && v <= stages[g] * 1.017) {
           c.gear = g
-          c.shift = (shiftQueue > 0 ? 0.083 : 0.102) * (1 + c.gearbox * 1.8)
+          c.shift = (pad.shiftQueue > 0 ? 0.083 : 0.102) * (1 + c.gearbox * 1.8)
           c.overRev = 0
         } else if (g >= 1 && g < c.gear) c.overRev = 0.55
       }
-      shiftQueue = 0
+      pad.shiftQueue = 0
     }
     if (human) {
       c.suggested = gearTarget(c, stages)

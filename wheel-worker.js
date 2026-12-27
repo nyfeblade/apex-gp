@@ -2,7 +2,11 @@
 import { HandLandmarker } from '@mediapipe/tasks-vision'
 import { inflateSync } from 'fflate'
 const unpack = (data) =>
-  inflateSync(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
+  inflateSync(
+    typeof data === 'string'
+      ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      : data,
+  )
 let tracker
 self.onmessage = async ({ data }) => {
   const frame = data.frame

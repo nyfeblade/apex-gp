@@ -1002,7 +1002,9 @@ body:has(#overlay:not([hidden])) #radio {
 }
 
 #story.stCredits p small {
-  font: 500 0.84em/1.45 Inter, sans-serif;
+  font:
+    500 0.84em/1.45 Inter,
+    sans-serif;
   text-transform: none;
   letter-spacing: 0;
   overflow-wrap: anywhere;
@@ -1026,6 +1028,81 @@ body:has(#overlay:not([hidden])) #radio {
     margin-block: 0.7em 0;
   }
   #story.stCredits .stShade {
-    background: linear-gradient(90deg,#070913f5 0%,#070913d9 52%,#07091326 89%);
+    background: linear-gradient(
+      90deg,
+      #070913f5 0%,
+      #070913d9 52%,
+      #07091326 89%
+    );
+  }
+}
+
+/* Keep both featured modes on the same row as the garage fills the screen. */
+#featuredModes {
+  display: grid;
+  width: var(--actions-width);
+  grid-template-columns: 1.45fr 1fr;
+  gap: var(--action-gap);
+  margin: var(--action-gap) 0 0 0.3em;
+  font-size: clamp(11px, 1vw, 20px);
+}
+#featuredModes button {
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+  padding: 0 0.72em;
+  font-size: inherit;
+  white-space: nowrap;
+}
+#featuredModes span {
+  font: 1.23em/1 cond;
+  display: block;
+  text-transform: uppercase;
+}
+#featuredModes small {
+  font: 750 0.5em inter;
+  letter-spacing: 0.12em;
+  display: block;
+  margin-bottom: 0.42em;
+}
+#splitRace {
+  background: linear-gradient(104deg, #111d30 30%, #243954ed);
+  border: 1px solid #ffffff50;
+  border-left: 3px solid #60d9ff;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+}
+#splitRace small,
+#splitRace svg {
+  color: #88deff;
+}
+#splitRace svg {
+  width: 1.6em;
+  height: 1.6em;
+}
+#splitRace:hover,
+#splitRace:focus-visible {
+  background: #253f62;
+  border-color: #c9edff;
+}
+@media (orientation: portrait) {
+  #featuredModes {
+    font-size: clamp(11px, 3.2vw, 14px);
+  }
+}
+@media (max-width: 1199px) and (orientation: landscape),
+  (max-width: 359px),
+  (max-height: 460px) {
+  #featuredModes svg {
+    display: none;
+  }
+  #featuredModes span {
+    font-size: 1.23em;
   }
 }

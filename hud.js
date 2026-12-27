@@ -531,10 +531,13 @@ export function display(scene) {
                       ? 'Pit window  ·  B to box'
                       : ''
     map(r)
+    guide(p, r, options.line && !$('#hud').classList.contains('clean'))
+  }
+  function guide(p, r, enabled) {
     ribbon.visible =
-      !$('#hud').classList.contains('clean') &&
+      !p.finish &&
       !p.pit &&
-      !!options.line &&
+      !!enabled &&
       !p.reverse &&
       !p.retired &&
       r.countdown <= 0 &&
@@ -543,6 +546,7 @@ export function display(scene) {
   }
   return {
     ribbon,
+    guide,
     shout,
     news,
     update,

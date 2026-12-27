@@ -9,6 +9,7 @@ import {
   inputFields,
   settings,
 } from './session.js'
+import './local-check.mjs'
 import { race, corner } from './race.js'
 import { length, curves as table } from './course-data.js'
 assert.equal(table.length, 1500)

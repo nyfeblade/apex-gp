@@ -4,10 +4,12 @@ import { storyProps } from './story-props.js'
 import { foley } from './story-foley.js'
 import * as T from 'three'
 import { actor } from './story-actors.js'
+import { prepareFaces } from './story-faces.js'
 import { filmSet } from './story-set.js'
 import { rigLights, shotPlan, frameCamera } from './story-camera.js'
 import { events, two } from './campaign.js'
-import { bytes, V, clamp } from './base.js'
+import { V, clamp } from './base.js'
+import { decodeClip, hostedClip } from './audio-source.js'
 import { lines, mouthAt } from './story-voices.js'
 import { colors } from './car.js'
 import { $ } from './ui.js'
@@ -211,15 +213,23 @@ export function storyStage(renderer, factory, options, audio, post) {
   }
   function preload() {
     if (voices) return voices
-    // Keep only a mono 24 kHz buffer on the CPU. No music or video fetches.
+    // Keep a mono 24 kHz buffer. A late download joins at the current
+    // line, including after a seek or a change from muted playback.
     voices = Promise.resolve()
       .then(() =>
-        new OfflineAudioContext(1, 2, 24000).decodeAudioData(
-          bytes(DATA.story.voices).buffer,
-        ),
+        decodeClip(new OfflineAudioContext(1, 2, 24000), DATA.story.voices),
       )
-      .then((buffer) => (decoded = buffer))
-      .catch(() => null)
+      .then((buffer) => {
+        decoded = buffer
+        const s = session
+        if (s?.ready && options.sound && !s.audioClock)
+          sync(s, clock(s), s.paused)
+        return buffer
+      })
+      .catch(() => {
+        voices = null
+        return null
+      })
     return voices
   }
   function clock(s) {
@@ -283,6 +293,7 @@ export function storyStage(renderer, factory, options, audio, post) {
   }
   function close() {
     if (!session) return
+    session.rigRequest?.abort()
     silence(session)
     session = null
     document.body.classList.remove('showingStoryFilm')
@@ -309,6 +320,7 @@ export function storyStage(renderer, factory, options, audio, post) {
   }
   function pause() {
     const s = session
+    if (s?.retryScene) return s.retryScene()
     if (!s?.ready) return
     const at = clock(s)
     if (s.paused && options.sound) {
@@ -330,7 +342,10 @@ export function storyStage(renderer, factory, options, audio, post) {
     if (!s?.ready) return
     const at = clock(s)
     $('.sound').click()
-    if (options.sound) unlock()
+    if (options.sound) {
+      unlock()
+      if (!decoded) preload()
+    }
     sync(s, at, s.paused)
   }
   function cc() {
@@ -362,7 +377,16 @@ export function storyStage(renderer, factory, options, audio, post) {
           : 'Veloce garage'
     const plan = shotPlan(script, chapter, phase)
     if (options.sound) unlock()
-    const loaded = preload()
+    const voicesReady = options.sound ? preload() : Promise.resolve()
+    // Slow connections should still get the animated performance and
+    // subtitles. The audio clock can take over when speech is ready.
+    const loaded =
+      options.sound && !decoded && hostedClip(DATA.story.voices)
+        ? Promise.race([
+            voicesReady,
+            new Promise((resolve) => setTimeout(resolve, 2200)),
+          ])
+        : voicesReady
     root.hidden = false
     document.body.classList.add('showingStoryFilm')
     $('#home').inert = $('.tools').inert = true
@@ -440,18 +464,40 @@ export function storyStage(renderer, factory, options, audio, post) {
     s.wake()
     document.activeElement.blur()
     // Draw the first frame off the clock so shader compilation never swallows dialogue.
-    requestAnimationFrame(async () => {
+    async function prepare() {
+      if (id !== serial) return
+      const retry = !!s.retryScene
+      s.retryScene = null
+      const play = get('.filmPlay')
+      play.textContent = 'Preparing scene'
+      const request = (s.rigRequest = new AbortController())
+      const timeout = setTimeout(() => request.abort(), 35000)
+      try {
+        await prepareFaces(request.signal, retry)
+        if (request.signal.aborted) throw Error('Scene request cancelled')
+      } catch {
+        if (id !== serial) return
+        s.retryScene = prepare
+        play.textContent = 'Scene unavailable · Retry'
+        play.focus({ preventScroll: true })
+        s.wake()
+        return
+      } finally {
+        clearTimeout(timeout)
+        s.rigRequest = null
+      }
       if (id !== serial) return
       stage ??= buildStage(renderer, factory, options, post)
       stage.setup(s)
       stage.render(s, 0, 1, decoded)
       await loaded
       if (id !== serial) return
-      get('.filmPlay').textContent = '▶   Play scene'
+      play.textContent = '▶   Play scene'
       root.classList.add('filmReady')
       s.ready = true
       sync(s, 0, document.hidden)
-    })
+    }
+    requestAnimationFrame(prepare)
   }
   function draw() {
     const s = session

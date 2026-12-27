@@ -4,7 +4,17 @@
 
 Race a three or five lap Grand Prix, drive solo, compete in a championship or play through *The Second Seat*. Use **↑ / ↓** for progressive throttle and braking, **A / D** for steering, **C** for the camera and **P** to pause. Xbox and DualSense controllers are supported.
 
-The first load transfers a game file of about 54 MiB before compression. Use a desktop browser with WebGL 2 and hardware acceleration. Save data stays in the browser profile. The hosted site and a downloaded copy use separate saves. The game contains its own textures, sound and fonts. The game runs locally once loaded. Click or press a key to enable audio. If a circuit reload suspends sound, click the audio button in the game. The **Ultra** setting uses extra antialiasing and resolution. Switch to **High** or **Low** if the game stutters.
+Use a WebGL 2 browser with hardware acceleration. The hosted menu accepts a launch choice while the circuit loads. Hosted textures, fonts and audio have separate cacheable URLs. Story dialogue and camera tracking load on demand. For offline play, open the standalone HTML with its built-in game assets. Saves stay in that browser profile and location. Click or press a key to enable audio. If a circuit reload suspends sound, click the audio button in the game. The **Ultra** setting uses extra antialiasing and resolution. Switch to **High** or **Low** if the game stutters.
+
+## Two players on one screen
+
+Choose **Split screen**, press **L** or click **R3** from the garage. Player 1 drives on top, Player 2 on the bottom. This is local multiplayer on one computer. Both players see the same race, weather and flags. Choose the circuit, weather, driving assists and damage level in **Race setup** before opening split screen.
+
+1. Connect two Xbox or PS5 DualSense controllers in any combination and press a button on each. Use USB or Bluetooth and a browser with standard gamepad mapping. You can also use a controller plus a keyboard, or share the keyboard using WASD and the arrows.
+2. Check the assigned devices and choose different teams. Use the shoulders to change your own car. Select **Duel** or **12 cars** with ten AI drivers, then 1, 3 or 5 laps. Open **Controls** for the bindings. Press **Menu / Options** to launch.
+3. Use the left stick to steer, RT / R2 for throttle and LT / L2 for brakes. X / Square changes only your camera. Both cars can pit in multi-lap races. Service takes place in real time so the other player can keep driving.
+4. Press **Menu / Options** or **Esc** to pause both views. Disconnecting a pad pauses the race. Reconnect it or claim the free seat with A / Cross on a spare controller, W or ↑. Rumble depends on device and browser support.
+5. Both drivers can finish their laps. If one finishes or retires, the remaining player can keep racing or choose **End race** from pause to record a DNF. Split-screen results do not change the solo championship or story.
 
 ## Original Teams
 
@@ -195,7 +205,7 @@ The build creates `Apex GP - Original Teams.html`. See **SIMULATION.md** for the
 
 ## GitHub Pages
 
-The [Pages workflow](.github/workflows/pages.yml) runs the tests on pushes to `main` and publishes Original Teams after they pass. To reproduce the site, run `npm ci` and `npm run build:pages` with Node.js 24. The game in `_site/index.html` is the same standalone file as `Apex GP - Original Teams.html`. The rest of the site contains [credits](CREDITS.txt) and the [adapted performance database](media/performances.json).
+The [Pages workflow](.github/workflows/pages.yml) runs the tests on pushes to `main` and publishes Original Teams after they pass. To reproduce the site, run `npm ci` and `npm run build:pages` with Node.js 24. Serve the entire `_site` directory over HTTP. The menu in `index.html` loads the game script and local assets by relative URL. The standalone copy in `_site/offline.html` matches `Apex GP - Original Teams.html`. The site also includes [credits](CREDITS.txt) and the [adapted performance database](media/performances.json).
 
 The public entry point is `build.mjs`. It always builds the six fictional teams defined via `livery.js`. The Pages step checks the team list, the embedded PNG and the files in `_site` before upload. Keep generated HTML, archives and alternate artwork out of this repository.
 

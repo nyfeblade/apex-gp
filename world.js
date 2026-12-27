@@ -139,6 +139,9 @@ class Buff {
     ])
       g.setAttribute(id, new T.Float32BufferAttribute(arr, size))
     g.setIndex(this.ix)
+    // BufferAttributes now own typed copies. Some builders remain reachable
+    // through animation callbacks, so release their temporary JS arrays.
+    this.pos.length = this.col.length = this.uv.length = this.ix.length = 0
     g.computeVertexNormals()
     g.computeBoundingSphere()
     let o = mesh(scene, g, this.mat)
@@ -147,41 +150,90 @@ class Buff {
     return o
   }
 }
-// Circuit-wide meshes intersect even a tiny mirror or the local shadow
-// camera. Distribute their triangles into coarse cells once. The GPU
-// still shares a single set of vertex attributes for each material.
-function sectors(object) {
+// Bounds are in mesh space. Test each camera separately so split screens,
+// mirror views, cubemap faces and both shadow maps never cull one another.
+// Trim only the ends of the visible span. This preserves one draw per cell
+// without copying or re-uploading indices as the camera moves.
+const clipMatrix = new T.Matrix4()
+const frustum = new T.Frustum()
+function trimRuns(object, runs) {
+  const geometry = object.geometry
+  function select(camera) {
+    clipMatrix.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    )
+    frustum.setFromProjectionMatrix(clipMatrix.multiply(object.matrixWorld))
+    let a = 0,
+      b = runs.length - 1
+    while (a <= b && !frustum.intersectsBox(runs[a].bounds)) a++
+    if (a > b) {
+      geometry.setDrawRange(0, 0)
+      return
+    }
+    while (b > a && !frustum.intersectsBox(runs[b].bounds)) b--
+    geometry.setDrawRange(runs[a].first, runs[b].end - runs[a].first)
+  }
+  object.onBeforeRender = (_, scene, camera) => select(camera)
+  object.onBeforeShadow = (_, mesh, camera, shadow) => select(shadow)
+  object.onAfterShadow = object.onAfterRender = () =>
+    geometry.setDrawRange(0, Infinity)
+}
+// Interleave the low four bits of X and Z for Morton order. The resulting
+// 16×16 grid keeps nearby triangles together in each static index buffer.
+const spread = (n) => (n & 1) | ((n & 2) << 1) | ((n & 4) << 2) | ((n & 8) << 3)
+function sectors(object, { size = 550, padding = 0 } = {}) {
   const source = object.geometry,
     { position } = source.attributes
   const ids = source.index.array
-  if (ids.length < 3 * 21000 || object.material.transparent) return
+  if (ids.length < 3 * 8000 || object.material.transparent) return
   const buckets = new Map()
   const p = V()
   for (let k = 0; k < ids.length; k += 3) {
     p.fromBufferAttribute(position, ids[k])
-    // Centre the grid on the circuit using the far shadow camera origin.
-    const key =
-      Math.floor((p.x / scale - 338) / 235 + 1.5) +
-      8 * Math.floor((p.z / scale - 29) / 253 + 1)
+    // Centre the grid on the same origin as the far shadow map.
+    const x = Math.floor(((p.x / scale - 338) * 16) / size),
+      z = Math.floor(((p.z / scale - 29) * 16) / size)
+    const key = (x >> 4) + 64 * (z >> 4)
     let cell = buckets.get(key)
     if (!cell) {
-      cell = { bounds: new T.Box3(), index: [] }
+      cell = { count: 0, runs: [] }
       buckets.set(key, cell)
     }
+    cell.count += 3
+    const n = spread(x) | (spread(z) << 1)
+    const run = (cell.runs[n] ??= { bounds: new T.Box3(), index: [] })
+    // The first vertex selects the cell. All three define its bounds.
     for (let i = k; i < k + 3; i++) {
-      cell.index.push(ids[i])
-      cell.bounds.expandByPoint(p.fromBufferAttribute(position, ids[i]))
+      run.index.push(ids[i])
+      run.bounds.expandByPoint(p.fromBufferAttribute(position, ids[i]))
     }
   }
   let first = true
-  for (const { bounds, index } of buckets.values()) {
+  for (const { count, runs } of buckets.values()) {
     const obj = first ? object : object.clone(false)
     const g = new T.BufferGeometry()
+    const index = new ids.constructor(count)
+    const bounds = new T.Box3()
+    const spans = []
+    let end = 0
+    for (const run of runs) {
+      if (!run) continue
+      const start = end
+      index.set(run.index, start)
+      end += run.index.length
+      // Include wind and spectator motion in both levels of culling.
+      run.bounds.expandByScalar(padding)
+      bounds.union(run.bounds)
+      spans.push({ first: start, end, bounds: run.bounds })
+    }
     Object.assign(g.attributes, source.attributes)
-    g.setIndex(new T.BufferAttribute(new ids.constructor(index), 1))
+    g.setIndex(new T.BufferAttribute(index, 1))
     g.boundingBox = bounds
     g.boundingSphere = bounds.getBoundingSphere(new T.Sphere())
+    obj.customDepthMaterial = object.customDepthMaterial
     obj.geometry = g
+    trimRuns(obj, spans)
     if (!first) object.parent.add(obj)
     first = false
   }
@@ -329,7 +381,7 @@ function landscape(scene, tex) {
       var old = row
     }
   }
-  buf.finish(scene)
+  sectors(buf.finish(scene), { size: 1440 })
   let sea = mesh(
     scene,
     new T.PlaneGeometry(3000, 1600),
@@ -943,7 +995,10 @@ function circuit(scene, tex) {
       flecks.ix.push(start + id)
   }
   const fragments = flecks.finish(scene)
-  if (fragments) fragments.name = 'Tyre marbles'
+  if (fragments) {
+    fragments.name = 'Tyre marbles'
+    sectors(fragments)
+  }
   const runoff = grass.finish(scene),
     asphalt = tarmac.finish(scene)
   runoff.receiveShadow = asphalt.receiveShadow = true
@@ -978,14 +1033,13 @@ function circuit(scene, tex) {
   }
   panelMesh(signs, panels, 'Barrier panels')
   panelMesh(beams, laps, 'Armco barriers')
-  for (let b of [walls, metal]) sectors(b.finish(scene))
   fence.finish(scene)
-  return { solid, banner, rails, roadY }
+  // The stadium and scenery use the same opaque materials. Finish the
+  // structural buffers once, after all three builders have contributed.
+  return { solid, banner, rails, roadY, walls, metal }
 }
-function stadium(scene, { solid, banner, rails }, tex, footprints) {
-  const bars = new Buff(rails),
-    mass = new Buff(solid),
-    ads = new Buff(banner, false)
+function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
+  const ads = new Buff(banner, false)
   const glass = new Buff(
     makeMat({
       map: tile(
@@ -2166,14 +2220,17 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
     new T.Float32BufferAttribute(shirts, 3),
   )
   boards.finish(scene).name = 'Braking boards'
-  sectors(bars.finish(scene))
-  for (let b of [mass, glass, flags, leds]) b.finish(scene)
+  sectors(spectators, { padding: 0.32 })
+  for (let b of [glass, flags, leds]) b.finish(scene)
   return lights
 }
-function surroundings(scene, { solid, rails }, tex, footprints) {
-  const steel = new Buff(rails),
-    fill = new Buff(solid),
-    leaves = new Buff(makeMat({ roughness: 0.9 }), false)
+function surroundings(
+  scene,
+  { solid, rails, walls: fill, metal: steel },
+  tex,
+  footprints,
+) {
+  const leaves = new Buff(makeMat({ roughness: 0.9 }), false)
   const buildings = new Buff(
     makeMat({
       map: tile(
@@ -2530,7 +2587,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     depth.onBeforeCompile = compile
     depth.customProgramCacheKey = () => key
     mesh.customDepthMaterial = depth
-    mesh.geometry.boundingSphere.radius += 0.32
+    sectors(mesh, { padding: 0.32 })
   }
   // A branch carries its own cluster of foliage. Catch sunlight at the
   // outer edges. Fade leaf clusters that become slivers in side views.
@@ -3291,7 +3348,10 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       )
   }
   sectors(steel.finish(scene))
-  for (let b of [fill, buildings, contact]) b.finish(scene)
+  sectors(fill.finish(scene))
+  // The rooting pass above requires the original PlaneGeometry grid.
+  if (ground) sectors(ground, { size: 925 })
+  for (let b of [buildings, contact]) b.finish(scene)
   // Blend normals across each strip of bark, including the UV seam.
   const timber = leaves.finish(scene)
   const normals = timber.geometry.attributes.normal

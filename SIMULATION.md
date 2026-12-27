@@ -67,3 +67,9 @@ Run `node drive-check.mjs` for impact, recovery, retirement, steering, gear and 
 Run `npm run test:steering` for a wider timing sweep on all six circuits. Use `node contact-check.mjs`, `node wreck-check.mjs` and `node debris-check.mjs` to verify incident histories, livery changes, repair and replay boundaries, spatial deformation and detached parts.
 
 Run `node steward-check.mjs` for a seeded battle, local yellow and safety-car response, pit timing across three frame rates, service at each of six boxes, double stacking, rear damage retention and time-penalty classification.
+
+## Local split screen
+
+`localSession(setup, emit)` receives both drivers before each 120 Hz tick. Driver IDs remain 7 and 6, including in a duel with a two-entry field. Use `players[seat]` for player state and car IDs for actor lookup. Both drivers share the grid, collision resolution, steward, pit lane and classification. Each retains their own controls, tire state and damage. The simulation runs once per frame and each camera draws a viewport. No clocks are synchronized over a network.
+
+Run `npm run test:sim` to check input isolation, pad replacement, opposed steering, contacts, simultaneous pit calls, retirement, classification and fixed-step consistency.

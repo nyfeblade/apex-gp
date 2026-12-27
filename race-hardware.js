@@ -92,6 +92,19 @@ function chassis() {
   const kit = batch()
   const { add, ring, bolt, rod, geometry } = kit
   nose(kit)
+  // Rubber gland, crimp collar and capped ends of the two radio masts.
+  for (const x of [-0.043, 0.07]) {
+    add(new T.CylinderGeometry(0.011, 0.014, 0.01, 14), dark, x, 0.609, -0.911)
+    add(new T.CylinderGeometry(0.006, 0.009, 0.008, 12), edge, x, 0.617, -0.91)
+    add(
+      new T.CylinderGeometry(0.005, 0.005, 0.003, 12),
+      steel,
+      x,
+      0.622,
+      -0.909,
+    )
+    add(new T.SphereGeometry(0.0032, 8, 6), dark, x, 0.793, -0.883)
+  }
   // Rolled heat-stained edges of the exhaust and two wastegates.
   for (const [z, r, c] of [
     [2.31, 0.064, 0x866952],
@@ -179,6 +192,13 @@ export function racingHardware() {
     metalness: 0.49,
     envMapIntensity: 1.15,
   })
+  // A 6 mm tube can be narrower than a pixel in the garage or a
+  // broadcast shot. A depth-tested centreline fills the missed samples,
+  // naturally disappearing behind the physical tube in close-ups.
+  const aerials = new T.BufferGeometry().setFromPoints(
+    [-0.043, 0.07].flatMap((x) => [V(x, 0.614, -0.91), V(x, 0.793, -0.883)]),
+  )
+  const carbon = new T.LineBasicMaterial({ color: 0x22252a })
   const body = chassis()
   const belts = restraint()
   const webbing = new T.MeshStandardMaterial({
@@ -198,6 +218,9 @@ export function racingHardware() {
     side: T.DoubleSide,
   })
   return function fit(car, wheels, parts) {
+    const core = new T.LineSegments(aerials, carbon)
+    core.name = 'Antenna cores'
+    car.add(core)
     const detail = [mesh(car, body, metal), mesh(car, belts, webbing)]
     for (const [i, name] of ['WingL', 'WingR'].entries()) {
       const mount = mesh(parts[name], foreplanes[i], composite)
@@ -218,6 +241,7 @@ export function racingHardware() {
     }
     for (const o of detail) o.receiveShadow = true
     return (distance) => {
+      core.visible = distance < 15
       for (const o of detail) o.visible = distance < 15
     }
   }

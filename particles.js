@@ -150,9 +150,16 @@ export function effects(scene) {
     let p = r.player
     trail.visible = smoke.visible = tyreMark.visible = enabled
     if (!enabled) return
-    smoke.material.uniforms.scale.value = innerHeight * devicePixelRatio * 0.68
+    smoke.material.uniforms.scale.value =
+      innerHeight * devicePixelRatio * (r.player2 ? 0.34 : 0.68)
     for (let c of r.cars) {
-      if (c.finish || c.cleared || c.pit || Math.abs(gap(c, p)) > 96) {
+      if (
+        c.finish ||
+        c.cleared ||
+        c.pit ||
+        (Math.abs(gap(c, p)) > 96 &&
+          (!r.player2 || Math.abs(gap(c, r.player2)) > 96))
+      ) {
         tails[c.id] = null
         continue
       }

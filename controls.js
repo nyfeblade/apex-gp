@@ -297,6 +297,7 @@ export function controls(api) {
     const button = $('#race' + laps)
     if (button) button.onclick = () => quickRace(laps)
   }
+  $('#splitRace').onclick = api.openLocal
   $('#champ').onclick = openSeason
   $('#free').onclick = () => {
     options.solo = 2
@@ -1227,17 +1228,21 @@ export function controls(api) {
     if (e.target === overlay) close()
   }
   function keydown(e) {
+    if (api.inLocal()) return
     let k = e.code
     if (story.visible()) return story.keydown(e)
     if (
       !active &&
       !modal &&
       !orbit.active &&
-      k === 'KeyJ' &&
+      (k === 'KeyJ' || k === 'KeyL') &&
       !e.metaKey &&
       !e.ctrlKey
     ) {
-      if (!e.repeat) story.resume()
+      if (!e.repeat) {
+        if (k === 'KeyL') api.openLocal()
+        else story.resume()
+      }
       return
     }
     if (api.inScene()) {
@@ -1495,6 +1500,7 @@ export function controls(api) {
         orbit.zoom = +zoom.value
       }
     } else {
+      if (edge(11)) return api.openLocal()
       if (edge(10)) {
         story.resume()
         return
@@ -1592,6 +1598,7 @@ export function controls(api) {
   } catch {}
   if (globalThis.APEX_STORY) story.resume()
   return {
+    home,
     storyVisible: story.visible,
     storyCheckpoint(r) {
       if (!chapter) return

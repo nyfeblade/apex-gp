@@ -10,14 +10,77 @@ const V = (x, y, z) => new T.Vector3(x, y, z)
 const sides = [-1, 1]
 let bundle
 const textures = new Map()
+// The hosted rig stays off the network until a scene actually starts.
+// Decode the compressed response off the main thread where supported,
+// and wait for both portraits' texture maps before starting the film clock.
+export async function prepareFaces(signal, retry = false) {
+  if (bundle || !DATA.faceRig.startsWith('./')) return
+  const response = await fetch(DATA.faceRig, {
+    signal,
+    mode: 'same-origin',
+    cache: retry ? 'reload' : 'default',
+  })
+  if (!response.ok) throw Error('Face rig unavailable')
+  let decoder
+  if (response.body && typeof DecompressionStream !== 'undefined') {
+    try {
+      decoder = new DecompressionStream('deflate-raw')
+    } catch {
+      // Older implementations only support zlib-wrapped DEFLATE.
+    }
+  }
+  const data = decoder
+    ? await new Response(response.body.pipeThrough(decoder)).json()
+    : JSON.parse(
+        strFromU8(inflateSync(new Uint8Array(await response.arrayBuffer()))),
+      )
+  if (signal.aborted) return
+  // A stale or partial package must be retryable before meshes are cached.
+  const parts = ['skin', 'teeth', 'lashes', 'brows', 'hair', 'eye1', 'eye-1']
+  for (const cast of [data?.mara, data?.nico]) {
+    for (const name of parts) {
+      const part = cast?.[name]
+      if (!part?.pos?.length || !part.idx?.length || !part.uv?.length)
+        throw Error('Invalid face rig')
+    }
+  }
+  const keys = [
+    'eye',
+    'lashes',
+    'teeth',
+    'maraskin',
+    'nicoskin',
+    'browsMara',
+    'browsNico',
+    'hairMara',
+    'hairNico',
+  ]
+  const loader = new T.TextureLoader()
+  const maps = await Promise.all(
+    keys.map(async (key) => {
+      const bytes = data.maps?.[key]
+      if (!bytes) throw Error('Incomplete face textures')
+      const texture = await loader.loadAsync('data:image/webp;base64,' + bytes)
+      return [key, finishMap(texture)]
+    }),
+  )
+  // Commit only the current activation. A skipped scene never replaces
+  // textures that a newer request may already be displaying.
+  if (signal.aborted || bundle) return
+  for (const [key, map] of maps) textures.set(key, map)
+  bundle = data
+}
+function finishMap(map) {
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 4
+  return map
+}
 function texture(key) {
   if (!textures.has(key)) {
     const t = new T.TextureLoader().load(
       'data:image/webp;base64,' + bundle.maps[key],
     )
-    t.colorSpace = T.SRGBColorSpace
-    t.anisotropy = 4
-    textures.set(key, t)
+    textures.set(key, finishMap(t))
   }
   return textures.get(key)
 }

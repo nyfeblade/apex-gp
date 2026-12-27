@@ -499,7 +499,8 @@ export function destruction(scene, cars, notify) {
         e.t > t ||
         t - e.t > 8 ||
         active.has(e.id) ||
-        Math.abs(gap(e, r.player)) > 139
+        (Math.abs(gap(e, r.player)) > 139 &&
+          (!r.player2 || Math.abs(gap(e, r.player2)) > 139))
       )
         continue
       active.set(e.id, spawn(e, quality))

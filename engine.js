@@ -1,7 +1,8 @@
 import { combustion, steady } from './power.js'
 // Real-time, throttle-driven engine, air, transmission and tyre noise.
 import { stages, gap } from './race.js'
-import { clamp, bytes, length, mod } from './base.js'
+import { clamp, length, mod } from './base.js'
+import { decodeClip } from './audio-source.js'
 export function revs(p, start) {
   if (p.retired) return 0
   if (!start && p.rpm) return clamp((p.rpm - 7300) / 5090, 0, 1)
@@ -18,6 +19,26 @@ export function revs(p, start) {
 export class AudioDrive {
   constructor(settings) {
     this.options = settings
+  }
+  // Two independent revs and gearboxes. Only the engines and effects move
+  // off centre. The race score stays on the shared stereo master.
+  localSeat(seat) {
+    if (!this.ctx) return
+    this.trim.disconnect()
+    this.localPan?.disconnect()
+    if (seat == null) {
+      this.trim.connect(this.mixOut)
+      this.mix()
+      return
+    }
+    const pan = (this.localPan ??= this.ctx.createStereoPanner())
+    pan.pan.value = seat ? 0.36 : -0.36
+    this.trim.connect(pan).connect(this.mixOut)
+    this.trim.gain.setTargetAtTime(
+      (this.options.effects / 100) * 0.62,
+      this.ctx.currentTime,
+      0.022,
+    )
   }
   mix() {
     if (!this.ctx) return
@@ -75,6 +96,57 @@ export class AudioDrive {
       guns ? 0.024 : 0.115,
     )
   }
+  // Dialogue and menu unlocks also create the context. Only an audible
+  // driving frame needs the race layers, and only pit approach needs tools.
+  sampleLayer(k) {
+    const c = this.ctx
+    if (this.sampleTimes.get(k) > c.currentTime) return
+    this.sampleTimes.set(k, Infinity)
+    decodeClip(c, k === 'pit' ? DATA.score.pit : DATA[k])
+      .then((buffer) => {
+        if (k === 'pit') {
+          this.cue = buffer
+          return
+        }
+        if (['crumple', 'fracture', 'metal', 'airgun'].includes(k)) {
+          this.impacts[k] = buffer
+          if (k !== 'metal') return
+        }
+        if (k === 'pass') {
+          this.sample = buffer
+          return
+        }
+        const source = c.createBufferSource(),
+          g = c.createGain()
+        g.gain.value = 0
+        source.buffer = [
+          'motor',
+          'underload',
+          'bark',
+          'overrun',
+          'metal',
+        ].includes(k)
+          ? steady(c, buffer)
+          : buffer
+        source.loop = true
+        const tone = c.createBiquadFilter()
+        tone.frequency.value = 17000
+        tone.Q.value = 0.31
+        const pan = c.createStereoPanner()
+        source
+          .connect(tone)
+          .connect(g)
+          .connect(pan)
+          .connect(
+            ['motor', 'bark', 'underload', 'overrun'].includes(k)
+              ? this.motorBed
+              : this.master,
+          )
+        source.start(0, k === 'motor' ? 0.41 : 0)
+        this.fx[k] = { g, source, pan, tone }
+      })
+      .catch(() => this.sampleTimes.set(k, c.currentTime + 12))
+  }
   init() {
     if (this.ctx) {
       this.ctx.resume()
@@ -94,9 +166,7 @@ export class AudioDrive {
     this.trim = c.createGain()
     this.trim.gain.value = this.options.effects / 100
     compressor.connect(this.trim).connect(this.mixOut)
-    c.decodeAudioData(bytes(DATA.score.pit).buffer)
-      .then((b) => (this.cue = b))
-      .catch(() => {})
+    this.sampleTimes = new Map()
     compressor.threshold.value = -19
     compressor.ratio.value = 4
     this.master = c.createGain()
@@ -137,58 +207,6 @@ export class AudioDrive {
       tone.frequency.value = 3200
       pan.pan.value = 0.73 * side
       this.echo.connect(delay).connect(tone).connect(pan).connect(this.motorBed)
-    }
-    for (let k of [
-      'motor',
-      'crowd',
-      'pass',
-      'underload',
-      'rumble',
-      'bark',
-      'overrun',
-      'fracture',
-      'crumple',
-      'metal',
-      'airgun',
-    ]) {
-      c.decodeAudioData(bytes(DATA[k]).buffer).then((buffer) => {
-        if (['crumple', 'fracture', 'metal', 'airgun'].includes(k)) {
-          this.impacts[k] = buffer
-          if (k !== 'metal') return
-        }
-        if (k === 'pass') {
-          this.sample = buffer
-          return
-        }
-        const source = c.createBufferSource(),
-          g = c.createGain()
-        g.gain.value = 0
-        source.buffer = [
-          'motor',
-          'underload',
-          'bark',
-          'overrun',
-          'metal',
-        ].includes(k)
-          ? steady(c, buffer)
-          : buffer
-        source.loop = true
-        const tone = c.createBiquadFilter()
-        tone.frequency.value = 17000
-        tone.Q.value = 0.31
-        const pan = c.createStereoPanner()
-        source
-          .connect(tone)
-          .connect(g)
-          .connect(pan)
-          .connect(
-            ['motor', 'bark', 'underload', 'overrun'].includes(k)
-              ? this.motorBed
-              : this.master,
-          )
-        source.start(0, k === 'motor' ? 0.41 : 0)
-        this.fx[k] = { g, source, pan, tone }
-      })
     }
     const noise = c.createBuffer(
         1,
@@ -474,6 +492,24 @@ export class AudioDrive {
       this.mute()
       return
     }
+    const pit = r.player.pit === 1 || r.player.pit === 2
+    if (this.options.effects) {
+      for (const k of [
+        'motor',
+        'underload',
+        'bark',
+        'overrun',
+        'rumble',
+        'crowd',
+        'fracture',
+        'crumple',
+        'metal',
+      ])
+        this.sampleLayer(k)
+      if (r.cars.length > 1) this.sampleLayer('pass')
+      if (pit) this.sampleLayer('airgun')
+    }
+    if (pit && !trackside && this.options.music) this.sampleLayer('pit')
     this.pitMusic(r.player, trackside)
     this.tools(r)
     let p = r.player,
@@ -750,7 +786,7 @@ export class AudioDrive {
     let skid = 0,
       curb = 0
     for (const [j, a] of r.cars.entries()) {
-      if (a === p || a.finish || a.retired) continue
+      if (a === p || r.players?.includes(a) || a.finish || a.retired) continue
       const id = a.id ?? j,
         d = gap(a, p),
         side = a.x - p.x

@@ -3,6 +3,38 @@ import { createTracker } from './prop-tracker.js'
 import { createWheel, sampleWheel } from './wheel-math.js'
 import { $, icon } from './ui.js'
 
+// Hosted tools are raw DEFLATE streams. Fetch only after the player has
+// enabled Hands, and transfer the heavy model and runtime to the worker.
+// In the standalone game the worker still receives embedded base64.
+async function handAssets(signal, retry) {
+  const hosted = DATA.wheel.worker.startsWith('./')
+  const resources = await Promise.all(
+    Object.entries(DATA.wheel).map(async ([key, src]) => {
+      if (!hosted) return [key, src]
+      const response = await fetch(src, {
+        signal,
+        mode: 'same-origin',
+        cache: retry ? 'reload' : 'default',
+      })
+      if (
+        !response.ok ||
+        response.headers.get('content-type')?.includes('text/html')
+      )
+        throw Error('Unavailable hand tracking asset')
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (!bytes.length) throw Error('Empty hand tracking asset')
+      return [key, bytes]
+    }),
+  )
+  const { worker, ...payload } = Object.fromEntries(resources)
+  const src = hosted
+    ? worker
+    : Uint8Array.from(atob(worker), (c) => c.charCodeAt(0))
+  const script = new Blob([inflateSync(src)], { type: 'text/javascript' })
+  const transfer = hosted ? Object.values(payload).map((v) => v.buffer) : []
+  return { script, payload, transfer }
+}
+
 // The camera and worker exist only while calibrating or using this input.
 // Drop stale frames instead of building up a queue behind the render loop.
 export function cameraWheel(onLeave, onReady, onLost) {
@@ -22,6 +54,8 @@ export function cameraWheel(onLeave, onReady, onLost) {
   const video = document.createElement('video')
   video.playsInline = video.muted = true
   let serial = 0,
+    loading,
+    retry = false,
     worker,
     stream,
     busy = false,
@@ -43,6 +77,8 @@ export function cameraWheel(onLeave, onReady, onLost) {
   const active = () => !!live
   function stop() {
     serial++
+    loading?.abort()
+    loading = null
     clearInterval(timer)
     if (frameRequest != null) video.cancelVideoFrameCallback(frameRequest)
     frameRequest = null
@@ -226,6 +262,7 @@ export function cameraWheel(onLeave, onReady, onLost) {
       )
     }
     const id = serial
+    $('#wheelPanel').dataset.state = 'starting'
     $('#cameraOn').hidden = true
     $('#trackingModes').hidden = true
     $('#wheelNote').textContent = 'Waiting for camera access…'
@@ -265,23 +302,26 @@ export function cameraWheel(onLeave, onReady, onLost) {
         begin(id)
         return
       }
-      $('#wheelNote').textContent = 'Starting local hand tracking…'
-      const { worker: src, ...payload } = DATA.wheel
-      const link = URL.createObjectURL(
-        new Blob(
-          [inflateSync(Uint8Array.from(atob(src), (c) => c.charCodeAt(0)))],
-          { type: 'text/javascript' },
-        ),
+      $('#wheelNote').textContent = 'Loading hand tracking…'
+      loading = new AbortController()
+      timeout = setTimeout(() => loading?.abort(), 45000)
+      const { script, payload, transfer } = await handAssets(
+        loading.signal,
+        retry,
       )
+      if (id !== serial) return
+      clearTimeout(timeout)
+      $('#wheelNote').textContent = 'Starting local hand tracking…'
+      const link = URL.createObjectURL(script)
       try {
         worker = new Worker(link)
       } finally {
         URL.revokeObjectURL(link)
       }
-      const unsupported = () =>
-        fail(
-          'Hand tracking could not start. Try a current Chrome window with graphics acceleration enabled.',
-        )
+      const unsupported = () => {
+        retry = true
+        fail('Hand tracking could not start. Retry or use Object mode.')
+      }
       timeout = setTimeout(unsupported, 14000)
       worker.onerror = (e) => {
         if (id === serial) {
@@ -296,6 +336,7 @@ export function cameraWheel(onLeave, onReady, onLost) {
           return
         }
         if (data.ready) {
+          retry = false
           begin(id)
           return
         }
@@ -311,9 +352,14 @@ export function cameraWheel(onLeave, onReady, onLost) {
           t,
         )
       }
-      worker.postMessage(payload)
+      worker.postMessage(payload, transfer)
+      loading = null
     } catch (e) {
       if (id !== serial) return
+      if (loading) {
+        retry = true
+        return fail('Could not load hand tracking. Retry or use Object mode.')
+      }
       fail(
         e.name === 'NotAllowedError'
           ? 'Camera permission was declined. You can keep playing with the usual controls.'

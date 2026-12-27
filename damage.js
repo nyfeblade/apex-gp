@@ -10,6 +10,7 @@ export const failures = [
   'Chassis damage',
   'Engine overheated',
   'Out of fuel',
+  'Retired by driver',
 ]
 const sat = (x) => clamp(x, 0, 1)
 // Snapshots and replays share the same immutable list between impacts. Keep

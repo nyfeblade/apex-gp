@@ -1,3 +1,4 @@
+import { localPlay } from './local-play.js'
 import { storyStage } from './story-stage.js'
 import { teamRadio } from './team-radio.js'
 import { director } from './director.js'
@@ -36,6 +37,10 @@ import { weather } from './weather.js'
 import { environment } from './world.js'
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)]
+const compactGPU =
+  matchMedia('(pointer:coarse)').matches ||
+  (navigator.deviceMemory || 8) <= 4 ||
+  (navigator.hardwareConcurrency || 8) <= 4
 let renderer
 try {
   renderer = new T.WebGLRenderer({
@@ -79,8 +84,9 @@ function sizes() {
   nativeRatio = Math.min(
     devicePixelRatio,
     Math.sqrt(
-      [950000, 1750000, 3350000][options.quality] /
-        Math.max(1, innerWidth * innerHeight),
+      (compactGPU ? [510000, 960000, 1880000] : [880000, 1750000, 3350000])[
+        options.quality
+      ] / Math.max(1, innerWidth * innerHeight),
     ),
   )
   scale = 1
@@ -89,22 +95,23 @@ function sizes() {
 function paceFrames(dt) {
   // Ignore first frames, tab changes and isolated hitches. Require sustained
   // headroom before restoring detail so a camera cut can't cause oscillation.
-  if (dt <= 0 || dt >= 0.1 || !options.quality || document.hidden) {
+  if (dt <= 0 || document.hidden) {
     budgetTime = budgetFrames = headroom = 0
     return
   }
   budgetFrames++
-  budgetTime += dt
-  if (budgetTime < 1.8) return
+  budgetTime += Math.min(dt, 0.08)
+  if (budgetTime < 1.4) return
   const mean = budgetTime / budgetFrames
   budgetFrames = budgetTime = 0
   headroom = mean < 0.0172 ? headroom + 1 : 0
   const minScale = Math.min(
     1,
     Math.max(
-      0.71,
+      mean > 0.039 ? 0.52 : 0.65,
       Math.sqrt(
-        920000 / Math.max(1, innerWidth * innerHeight * nativeRatio ** 2),
+        (compactGPU ? 315000 : 525000) /
+          Math.max(1, innerWidth * innerHeight * nativeRatio ** 2),
       ),
     ),
   )
@@ -112,7 +119,7 @@ function paceFrames(dt) {
   // the appropriate level in one step instead of resizing every second.
   const next =
     mean > 0.032
-      ? minScale
+      ? Math.min(scale, minScale)
       : mean > 0.0225
         ? Math.min(scale, Math.max(minScale, 0.82))
         : headroom >= 5
@@ -126,20 +133,51 @@ function paceFrames(dt) {
 addEventListener('resize', sizes)
 sizes()
 async function init() {
-  await Promise.all(
-    Object.keys(DATA)
-      .filter(
-        (k) => typeof DATA[k] === 'string' && DATA[k].startsWith('data:image'),
-      )
-      .map(async (k) => {
+  const images = Object.keys(DATA).filter(
+    (k) =>
+      typeof DATA[k] === 'string' &&
+      (DATA[k].startsWith('data:image') || DATA[k].endsWith('.webp')),
+  )
+  const web = DATA.car.startsWith('./')
+  let loaded = 0
+  const status = $('#loading small')
+  async function prepare(job) {
+    try {
+      await job()
+    } catch (e) {
+      if (!web) throw e
+      await new Promise((resolve) => setTimeout(resolve, 310))
+      await job()
+    }
+    const progress = ++loaded / (images.length + 1)
+    if (web) {
+      status.textContent =
+        progress === 1
+          ? 'Preparing the grid'
+          : 'Loading circuit · ' + Math.floor(progress * 100) + '%'
+      $('.progress').style.setProperty('--ready', progress * 100 + '%')
+    }
+  }
+  await Promise.all([
+    prepare(async () => {
+      if (!web) return
+      const res = await fetch(DATA.car)
+      if (!res.ok) throw new Error('Could not load car. Reload to retry.')
+      DATA.car = new Uint8Array(await res.arrayBuffer())
+    }),
+    ...images.map((k) =>
+      prepare(async () => {
         tex[k] = await loader.loadAsync(DATA[k])
-        tex[k].anisotropy = k === 'sky' ? 1 : 12
-      })
-      .concat(
-        ['barlow', 'inter', 'cond', 'tall'].map((name) =>
-          document.fonts.load('20px ' + name),
-        ),
-      ),
+        tex[k].anisotropy = k === 'sky' ? 1 : [2, 6, 12][options.quality]
+      }),
+    ),
+    ...['barlow', 'inter', 'cond', 'tall'].map((name) =>
+      document.fonts.load('20px ' + name),
+    ),
+  ])
+  // Let the loading screen paint before the first shader compilation.
+  await new Promise((resolve) =>
+    requestAnimationFrame(() => setTimeout(resolve, 0)),
   )
   const env = environment(scene, tex)
   let key = new T.DirectionalLight(0xffe7c8, 2.55),
@@ -158,7 +196,8 @@ async function init() {
     near: 5,
     far: 2000,
   })
-  farSun.shadow.mapSize.set(4096, 4096)
+  const atlas = compactGPU ? 2048 : 4096
+  farSun.shadow.mapSize.set(atlas, atlas)
   farSun.shadow.normalBias = 0.105
   farSun.shadow.bias = -0.00015
   farSun.castShadow = true
@@ -174,7 +213,8 @@ async function init() {
     near: 0.5,
     far: 143,
   })
-  key.shadow.mapSize.set(2048, 2048)
+  const nearShadow = compactGPU ? 1024 : 2048
+  key.shadow.mapSize.set(nearShadow, nearShadow)
   key.shadow.bias = -0.00018
   key.shadow.normalBias = 0.009
   key.shadow.radius = 2
@@ -190,7 +230,7 @@ async function init() {
   hero.root.rotation.y = here.yaw
   shadow(here.p)
   env.update(here.p, 0)
-  let probe = new T.WebGLCubeRenderTarget(384, {
+  let probe = new T.WebGLCubeRenderTarget(compactGPU ? 192 : 384, {
     type: T.HalfFloatType,
     generateMipmaps: true,
     minFilter: T.LinearMipmapLinearFilter,
@@ -213,27 +253,36 @@ async function init() {
   // Draw a nearby rival box as well. Keep one crew active per bay and
   // reuse each rig on replays. The player camera always stays on their stop.
   const rivalRigs = new Map()
-  let otherBox
+  let otherBox, secondBox, factory2, hero2, mirror2
   function endService() {
     box.clear()
+    secondBox?.clear()
     otherBox?.clear()
     otherBox = null
   }
   function animateStops(r) {
-    const p = r.player
+    const p = r.player,
+      q = r.player2
+    const distance = (c) =>
+      Math.min(Math.abs(gap(c, p)), q ? Math.abs(gap(c, q)) : Infinity)
+    if (q) {
+      if (q.pit && !secondBox) secondBox = service(scene, hero2, factory2)
+      secondBox?.work(q)
+    }
     let closest = null
     for (const c of r.cars) {
       if (
         c === p ||
+        c === q ||
         !c.pit ||
         c.pitPos < -20 ||
         c.pitPos > 10 ||
-        Math.abs(gap(c, p)) > 66
+        distance(c) > 66
       )
         continue
       if (c.team === p.team && p.pit && p.pitPos >= c.pitPos - 5) continue
-      if (!closest || Math.abs(gap(c, p)) < Math.abs(gap(closest, p)))
-        closest = c
+      if (q?.pit && c.team === q.team && q.pitPos >= c.pitPos - 5) continue
+      if (!closest || distance(c) < distance(closest)) closest = c
     }
     let next = null
     if (closest && options.quality > 0) {
@@ -247,9 +296,13 @@ async function init() {
     if (otherBox) otherBox.work(closest)
     box.work(p)
     if (otherBox && p.pit === 1 && p.team === closest.team) box.clear()
+    if (otherBox && q?.pit === 1 && q.team === closest.team) secondBox?.clear()
   }
   const mirror = rearView(renderer, scene, hero),
     clips = archive()
+  const audio2 = new AudioDrive(
+    Object.assign(Object.create(options), { music: 0 }),
+  )
   let screening = false,
     camLean = 0,
     heading = 0,
@@ -317,14 +370,21 @@ async function init() {
     scene,
     () => rivals,
     (hit, state) => {
-      if (options.sound && (!paused || screening) && !state.paused)
-        audio.impact(hit, state.player)
+      if (!options.sound || (paused && !screening) || state.paused) return
+      audio.impact(hit, state.player)
+      if (state.player2)
+        audio2.impact(
+          { ...hit, player: hit.player2, playerSide: hit.playerSide2 },
+          state.player2,
+        )
     },
   )
   const unlock = $('#audioFocus')
   const resumeAudio = () => {
-    if (playing && options.sound && audio.ctx?.state === 'suspended')
-      audio.ctx.resume().catch(() => {})
+    if (!playing || paused || !options.sound) return
+    for (const drive of r?.local ? [audio, audio2] : [audio]) {
+      if (drive.ctx?.state === 'suspended') drive.ctx.resume().catch(() => {})
+    }
   }
   unlock.onclick = resumeAudio
   addEventListener('keydown', resumeAudio)
@@ -392,7 +452,89 @@ async function init() {
   }
   $('#skipFilm').onclick = skipScene
   const cinemaStory = storyStage(renderer, factory, options, audio, post)
+  const split = localPlay(options, views, {
+    lobby() {
+      input.releaseCamera()
+      $('#home').hidden = $('.tools').hidden = $('#hud').hidden = true
+      film.stop()
+    },
+    home() {
+      audio2.mute()
+      audio2.ctx?.suspend().catch(() => {})
+      audio.localSeat(null)
+      if (hero2) hero2.root.visible = false
+      factory.livery(colors[options.paint])
+      input.pad.sync()
+      input.home()
+      r = null
+      last = 0
+    },
+    start(race, panes, setup) {
+      film.stop()
+      radio.stop()
+      endService()
+      flags(null)
+      clips.clear()
+      hud.clear()
+      fx.reset()
+      debris.reset()
+      if (!hero2) {
+        factory2 = garage(tex, env.roadY)
+        hero2 = factory2.create()
+        scene.add(hero2.root)
+        mirror2 = rearView(renderer, scene, hero2)
+      }
+      factory.livery(colors[setup.paint])
+      factory2.livery(colors[setup.paint2])
+      factory2.wet(options.weather === 2)
+      for (const o of fleet.values()) o.root.visible = false
+      r = race
+      rivals = []
+      for (const c of r.cars) {
+        rivals[c.id] =
+          c === r.player
+            ? hero
+            : c === r.player2
+              ? hero2
+              : opponent(colors[c.team], c.num)
+      }
+      for (const [i, pane] of panes.entries()) {
+        pane.actor = i ? hero2 : hero
+        pane.mirror = i ? mirror2 : mirror
+        pane.actor.inSeat(false)
+        pane.actor.car.rotation.set(0, 0, 0)
+        pane.actor.car.position.y = 0
+        pane.audio = i ? audio2 : audio
+        if (options.sound) {
+          pane.audio.init()
+          pane.audio.localSeat(i)
+        }
+      }
+      playing = true
+      paused = false
+      redraw = true
+      last = 0
+    },
+    signal(type, seat) {
+      if (!options.sound) return
+      if (seat !== 1) audio.signal(type)
+      if (seat !== 0) audio2.signal(type)
+    },
+    pause() {
+      paused = true
+      audio.mute()
+      audio2.mute()
+      film.stop()
+    },
+    resume() {
+      paused = false
+      last = 0
+      resumeAudio()
+    },
+  })
   const input = controls({
+    openLocal: split.open,
+    inLocal: split.active,
     cinemaStory,
     inScene: film.active,
     skipScene,
@@ -586,18 +728,23 @@ async function init() {
     )
     return distance - 0.3
   }
-  function raceCamera(dt, driver, r) {
-    let player = r.player,
-      track = road(player.s, player.x, 0.012),
-      pos = track.p
+  // Move the grid once per simulation frame, regardless of camera count.
+  function placeGrid(dt, r) {
+    const player = r.player,
+      other = r.player2
     for (let c of r.cars) {
       let actor = rivals[c.id],
         o = actor.root,
-        isHero = c === player
-      let d = isHero ? 0 : gap(c, player)
+        isHero = c === player || c === other
+      let d = isHero
+        ? 0
+        : Math.min(
+            Math.abs(gap(c, player)),
+            other ? Math.abs(gap(c, other)) : Infinity,
+          )
       o.visible = (!c.finish && !c.cleared && Math.abs(d) < 415) || isHero
       if (!o.visible) continue
-      let t = isHero ? track : road(c.s, c.x, 0.01)
+      let t = road(c.s, c.x, isHero ? 0.012 : 0.01)
       o.position.copy(t.p)
       o.rotation.set(t.pitch, t.yaw - c.angle - c.slip - c.rotation, 0, 'YXZ')
       let roll = clamp(c.lateral / 1880, -0.025, 0.025)
@@ -630,6 +777,18 @@ async function init() {
     }
     flags(r)
     animateStops(r)
+    const n = r.countdown > 0 ? Math.floor((4.25 - r.countdown) / 0.635) : 0
+    env.lights.forEach((m, i) => m.color.set(i < n ? 0xff1017 : 0x381215))
+  }
+  function raceCamera(dt, driver, r) {
+    placeGrid(dt, r)
+    aimCamera(dt, driver, r, hero, options.camera)
+  }
+  function aimCamera(dt, driver, r, actor, view, pane) {
+    const player = r.player,
+      track = road(player.s, player.x, 0.012),
+      pos = track.p
+    if (pane) ({ heading, camLean, lookIn, boostView, shake } = pane)
     const motion = options.motion ? 1 : 0.07
     let speed = player.v / 90
     shake = mix(shake, 0, dt * 7)
@@ -644,7 +803,10 @@ async function init() {
       0.003 * speed
     const body = player.angle + player.slip + player.rotation
     const dir = track.f.clone().applyAxisAngle(track.u, -body)
-    if (!screening && player.retired && player.stopped > 0.36) {
+    if (
+      (!screening && player.retired && player.stopped > 0.36) ||
+      (pane && player.finish)
+    ) {
       // Once the wreck settles choose a low three-quarter view inside the
       // barriers. Leave space for the report when it appears.
       const side = player.hitSide || 1,
@@ -668,7 +830,7 @@ async function init() {
       cam.up.set(0, 1, 0)
       cam.fov = r.finished && innerWidth > 640 ? 39 : 31
       cam.lookAt(pos.clone().addScaledVector(track.u, 0.4))
-      if (r.finished) {
+      if (r.finished && !pane) {
         if (innerWidth > 640)
           cam.setViewOffset(
             innerWidth,
@@ -692,7 +854,6 @@ async function init() {
       shadow(pos)
       return
     }
-    const view = options.camera
     const smooth = 1 - Math.exp(-dt * (options.assist ? 9 : 17))
     heading = lerp(heading, player.angle + 0.16 * player.slip, smooth)
     camLean = lerp(camLean, clamp(player.lateral / 570, -0.059, 0.059), smooth)
@@ -768,20 +929,20 @@ async function init() {
         0.785 + 0.01 * (options.seat || 0) - nod * 0.18,
         -0.018 - nod,
       )
-      hero.car.updateWorldMatrix(true, false)
-      cam.position.copy(hero.car.localToWorld(eye.clone()))
+      actor.car.updateWorldMatrix(true, false)
+      cam.position.copy(actor.car.localToWorld(eye.clone()))
       aim.copy(
-        hero.car.localToWorld(eye.clone().add(V(lookIn * 1.9, -1.74, -25))),
+        actor.car.localToWorld(eye.clone().add(V(lookIn * 1.9, -1.74, -25))),
       )
-      cam.up.copy(V(0, 1, 0).transformDirection(hero.car.matrixWorld))
+      cam.up.copy(V(0, 1, 0).transformDirection(actor.car.matrixWorld))
       cam.fov = clamp((360 / Math.PI) * Math.atan(1.43 / cam.aspect), 61, 100)
     } else if (view === 3 && !driver.back) {
       // Glue the optical centre to the roll-hoop mount. Suspension movement
       // moves the entire image, keeping the halo and cockpit fixed in frame.
-      hero.car.updateWorldMatrix(true, false)
-      cam.position.copy(hero.car.localToWorld(V(0.003, 1.165, 0.25)))
-      aim.copy(hero.car.localToWorld(V(0.003, -7.06, -24.75)))
-      cam.up.copy(V(0, 1, 0).transformDirection(hero.car.matrixWorld))
+      actor.car.updateWorldMatrix(true, false)
+      cam.position.copy(actor.car.localToWorld(V(0.003, 1.165, 0.25)))
+      aim.copy(actor.car.localToWorld(V(0.003, -7.06, -24.75)))
+      cam.up.copy(V(0, 1, 0).transformDirection(actor.car.matrixWorld))
       cam.fov = T.MathUtils.clamp(
         (2 * Math.atan(1.148 / cam.aspect) * 180) / Math.PI,
         54,
@@ -792,6 +953,28 @@ async function init() {
       cam.position.x += Math.sin(time * 117) * vibration * 0.34 * motion
       cam.position.y += vibration * Math.cos(time * 139) * motion * 0.7
     }
+    if (pane) {
+      // Keep a normal horizontal lens in a wide half-screen. The chase
+      // dolly steps back enough to keep the whole rear wing in frame.
+      const wide = clamp((cam.aspect - 1.45) / 1.15, 0, 1)
+      if (view === 0 && !driver.back) {
+        cam.position.addScaledVector(track.f, -1.45 * wide)
+        cam.position.addScaledVector(track.u, 0.12 * wide)
+      }
+      cam.fov = lerp(
+        cam.fov,
+        driver.back
+          ? 46
+          : view === 0
+            ? 41 + speed * 4
+            : view === 1
+              ? 52
+              : view === 3
+                ? 45
+                : 43,
+        wide,
+      )
+    }
     cam.lookAt(aim)
     if ((view === 1 || view === 3) && !driver.back) {
       const shock =
@@ -801,19 +984,93 @@ async function init() {
     } else cam.rotateZ(motion * camLean * (view === 0 ? 0.7 : 0.28))
     cam.updateProjectionMatrix()
     shadow(cinema(player) ? pos : pos.clone().addScaledVector(dir, 6))
-    const n = r.countdown > 0 ? Math.floor((4.25 - r.countdown) / 0.635) : 0
-    env.lights.forEach((m, i) => m.color.set(i < n ? 0xff1017 : 0x381215))
+    if (pane)
+      Object.assign(pane, { heading, camLean, lookIn, boostView, shake })
   }
 
   let frozen = false,
     shadowScene = ''
+  function shadowSettings(close, staticPose) {
+    const span = close ? 5 : 15
+    if (key.shadow.camera.right !== span) {
+      Object.assign(key.shadow.camera, {
+        left: -span,
+        right: span,
+        top: span * 0.94,
+        bottom: -span * 0.94,
+      })
+      key.shadow.camera.updateProjectionMatrix()
+      key.shadow.normalBias = close ? 0.0027 : 0.009
+      key.shadow.bias = close ? -0.000043 : -0.00018
+      key.shadow.needsUpdate = true
+    }
+    key.shadow.autoUpdate = !staticPose
+    if (staticPose && staticPose !== shadowScene) key.shadow.needsUpdate = true
+    shadowScene = staticPose
+  }
+  function drawSplit(dt, still) {
+    const panes = split.panes
+    if (!still) {
+      split.update(dt)
+      fx.update(r, dt, options.quality > 0)
+      debris.draw(r, options.quality)
+      if (!paused) film.drive(r, dt)
+      for (const pane of panes) {
+        pane.audio.update(
+          pane.frame,
+          options.sound && !paused && !pane.frame.player.finish,
+        )
+      }
+    }
+    placeGrid(dt, r)
+    shadowSettings(false, '')
+    // Both views share the same WebGL context, animated world and depth
+    // target. Scissor the final pass so it never clears the other driver.
+    const h = innerHeight * 0.5
+    cam.clearViewOffset()
+    cam.aspect = innerWidth / Math.max(1, h)
+    renderer.setScissorTest(true)
+    for (const [i, pane] of panes.entries()) {
+      const { frame, actor, camera, driver } = pane
+      const p = frame.player,
+        other = panes[1 - i]
+      const back = driver.back || p.reverse
+      const mounted =
+        !p.retired && !p.finish && !back && (camera === 1 || camera === 3)
+      const inside = mounted && camera === 1
+      const y = i ? 0 : h
+      renderer.setViewport(0, y, innerWidth, h)
+      renderer.setScissor(0, y, innerWidth, h)
+      actor.root.visible = true
+      other.actor.root.visible =
+        !other.frame.player.finish && !other.frame.player.cleared
+      actor.inSeat(inside)
+      cam.near = inside ? 0.161 : 0.055
+      aimCamera(dt, { back }, frame, actor, camera, pane)
+      hud.guide(p, r, options.line && !back)
+      env.update(cam.position, time)
+      conditions.update(options.weather, cam, frame, time, dt, options.quality)
+      pane.mirror(false, p, mounted && options.quality === 2)
+      const speed =
+        options.motion && !p.finish ? clamp((p.v - 17) / 64, 0, 1) : 0
+      post(0, speed, options.quality, false, true, 0, mounted, scale, null, 0.5)
+      for (const glass of actor.mirrors) glass.visible = false
+      actor.inSeat(false)
+    }
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, innerWidth, innerHeight)
+    cam.aspect = innerWidth / Math.max(1, innerHeight)
+    cam.near = 0.055
+    cam.updateProjectionMatrix()
+  }
   function draw(now) {
     requestAnimationFrame(draw)
-    input.pad.poll(now)
+    if (!split.poll(now)) input.pad.poll(now)
     unlock.hidden = !(
       playing &&
       options.sound &&
-      audio.ctx?.state === 'suspended' &&
+      (audio.ctx?.state === 'suspended' ||
+        (split.onTrack() && audio2.ctx?.state === 'suspended')) &&
       !paused
     )
     let dt = last ? clamp((now - last) * 0.001, 0, 0.1) : 0
@@ -827,10 +1084,11 @@ async function init() {
     if (still && frozen && !redraw) return
     frozen = still
     redraw = false
-    if (playing && !still) paceFrames(dt)
+    if (playing && !still && !film.active()) paceFrames(dt)
     else budgetTime = budgetFrames = headroom = 0
     let lookingBack = false
     if (!paused && !screening) time += dt
+    if (split.onTrack()) return drawSplit(still ? 0 : dt, still)
     let weatherFrame = playing ? r : null
     let focus = 0,
       speed = 0
@@ -937,22 +1195,7 @@ async function init() {
     // Give small details a tighter shadow texel footprint in the garage
     // and during service. On track keep the full width for nearby traffic.
     const close = !playing || (playing && cinema(r.player))
-    const span = close ? 5 : 15
-    if (key.shadow.camera.right !== span) {
-      Object.assign(key.shadow.camera, {
-        left: -span,
-        right: span,
-        top: span * 0.94,
-        bottom: -span * 0.94,
-      })
-      key.shadow.camera.updateProjectionMatrix()
-      key.shadow.normalBias = close ? 0.0027 : 0.009
-      key.shadow.bias = close ? -0.000043 : -0.00018
-      key.shadow.needsUpdate = true
-    }
-    key.shadow.autoUpdate = !staticPose
-    if (staticPose && staticPose !== shadowScene) key.shadow.needsUpdate = true
-    shadowScene = staticPose
+    shadowSettings(close, staticPose)
     mirror(false, r?.player, onboard, reversing)
     // Clip only the inside of the helmet, including during pit entry.
     const near =
@@ -989,10 +1232,16 @@ async function init() {
     if (reversing) mirror(true, r.player, onboard)
   }
   draw(0)
+  if (globalThis.finishPreview) {
+    $('#loading').hidden = true
+    globalThis.finishPreview()
+  }
   $('#loading').style.opacity = 0
   setTimeout(() => ($('#loading').hidden = true), 400)
 }
 init().catch((e) => {
   console.error(e)
-  $('#loading').textContent = 'The circuit could not load. ' + e.message
+  $('#loading').textContent =
+    'The circuit could not load. ' +
+    (e.message || 'Check your connection and reload.')
 })

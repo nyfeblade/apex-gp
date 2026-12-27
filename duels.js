@@ -33,7 +33,12 @@ export function duels(r, options, turns, corner, event) {
     }
     const rivals = near.filter(
       ([a, d]) =>
-        !a.retired && !a.spin && !a.pit && a !== r.player && a.laps === c.laps,
+        !a.retired &&
+        !a.spin &&
+        !a.pit &&
+        a !== r.player &&
+        a !== r.player2 &&
+        a.laps === c.laps,
     )
     const battle = rivals.find(([a]) => a.id === c.opponent)
     if (

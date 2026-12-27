@@ -6,23 +6,35 @@ import { steward } from './steward.js'
 import { pilot, idealLine } from './racecraft.js'
 import { contactPatch } from './driver.js'
 import { handling } from './dynamics.js'
-import { fresh, degrade } from './damage.js'
+import { fresh, degrade, retire } from './damage.js'
 import { resetMotion, collisions } from './collisions.js'
 import { length, mod, clamp, lerp } from './math.js'
 import { colors, numbers, short } from './livery.js'
 // Switch the selected team into the player's existing slot. Every number
 // remains unique, each constructor keeps two cars.
-export function entryList(chosen = 0) {
+export function entryList(chosen = 0, other) {
+  const local = other !== undefined
+  const story = globalThis.APEX_STORY && !local
   const ids = [4, 2, 6, 5, 1, 8, 10, 0, 3, 7, 9, 11]
   // Story driver IDs stay fixed through qualifying, the replay and classification.
-  if (globalThis.APEX_STORY) [ids[4], ids[nico]] = [ids[nico], ids[4]]
+  if (story) [ids[4], ids[nico]] = [ids[nico], ids[4]]
   const slot = ids.indexOf(chosen * 2)
   ;[ids[7], ids[slot]] = [ids[slot], ids[7]]
+  if (local) {
+    const second = ids.indexOf(other * 2)
+    ;[ids[6], ids[second]] = [ids[second], ids[6]]
+  }
   return ids.map((id, i) => {
     let t = id >> 1,
       n = numbers[t][id % 2]
     return [
-      globalThis.APEX_STORY ? cast[i] : i === 7 ? 'You' : short[t] + ' ' + n,
+      story
+        ? cast[i]
+        : local && (i === 7 || i === 6)
+          ? 'Player ' + (8 - i)
+          : i === 7
+            ? 'You'
+            : short[t] + ' ' + n,
       colors[t],
       n,
       t,
@@ -80,50 +92,55 @@ export const stages = [0, 29, 38, 47, 55, 63, 71, 80, 94]
 function accelerate(v) {
   return Math.max(1, 12.95 - 0.048 * v - 0.00101 * v * v)
 }
-export function race(options, emit = () => {}, trialDriver = 7) {
+export function race(options, emit = () => {}, trialDriver = 7, second = null) {
   let classifying = false,
     table
-  const event = (type, data) => {
-    if (!classifying) emit(type, data)
+  const event = (type, data, seat) => {
+    if (classifying) return
+    if (second) emit(type, data, seat)
+    else emit(type, data)
   }
-  let cars = entryList(options.paint).map(([name, color, num, team], id) => ({
-    team,
-    id,
-    name,
-    color,
-    num,
-    s: -8.15 - id * gridSpacing,
-    x: id % 2 ? 2.9 : -2.9,
-    v: 0,
-    a: 0,
-    dx: 0,
-    laps: 0,
-    finish: 0,
-    rank: id + 1,
-    gear: 1,
-    shift: 0,
-    angle: 0,
-    turn: 0,
-    boost: 100,
-    firing: false,
-    throttle: 0,
-    lastHit: -1,
-    lapStart: 0,
-    best: 0,
-    laptimes: [],
-    braking: false,
-    reverse: false,
-    reverseHold: 0,
-    slip: 0,
-    drift: 0,
-    yawRate: 0,
-    lateral: 0,
-    pressure: 0,
-    rack: 0,
-    frontAngle: 0,
-    slipLoad: 0,
-    travel: 0,
-  }))
+  let cars = entryList(options.paint, second?.paint).map(
+    ([name, color, num, team], id) => ({
+      team,
+      id,
+      name,
+      color,
+      num,
+      s: -8.15 - id * gridSpacing,
+      x: id % 2 ? 2.9 : -2.9,
+      v: 0,
+      a: 0,
+      dx: 0,
+      laps: 0,
+      finish: 0,
+      rank: id + 1,
+      gear: 1,
+      shift: 0,
+      angle: 0,
+      turn: 0,
+      boost: 100,
+      firing: false,
+      throttle: 0,
+      lastHit: -1,
+      lapStart: 0,
+      best: 0,
+      laptimes: [],
+      braking: false,
+      reverse: false,
+      reverseHold: 0,
+      slip: 0,
+      drift: 0,
+      yawRate: 0,
+      lateral: 0,
+      pressure: 0,
+      rack: 0,
+      frontAngle: 0,
+      slipLoad: 0,
+      travel: 0,
+    }),
+  )
+  const duel = second && options.duel
   const solo = !!options.solo || !!options.practice
   const free = !options.practice && options.solo === 2
   const qualifying = !options.practice && options.solo === 3
@@ -133,17 +150,26 @@ export function race(options, emit = () => {}, trialDriver = 7) {
     cars = [
       Object.assign(cars[soloId], { s: -4.2, x: 0, rank: 1, gridSlot: 0 }),
     ]
-  const order = solo
-    ? cars.slice()
-    : startingOrder(options).map((id, gridSlot) =>
-        Object.assign(cars[id], {
-          s: -8.15 - gridSlot * gridSpacing,
-          x: gridSlot % 2 ? 2.9 : -2.9,
-          rank: gridSlot + 1,
-          gridSlot,
-        }),
-      )
-  let player = cars[solo ? 0 : 7],
+  // In a heads-up start both drivers have exactly the same distance to
+  // the line. Preserve their permanent IDs even without the AI field.
+  const player2 = second ? cars[6] : null
+  if (duel) {
+    cars = [cars[7], player2]
+    for (const [gridSlot, c] of cars.entries())
+      Object.assign(c, { s: -8.15, rank: gridSlot + 1, gridSlot })
+  }
+  const order =
+    solo || duel
+      ? cars.slice()
+      : startingOrder(options).map((id, gridSlot) =>
+          Object.assign(cars[id], {
+            s: -8.15 - gridSlot * gridSpacing,
+            x: gridSlot % 2 ? 2.9 : -2.9,
+            rank: gridSlot + 1,
+            gridSlot,
+          }),
+        )
+  const player = cars[solo || duel ? 0 : 7],
     state = {
       player,
       cars,
@@ -158,6 +184,14 @@ export function race(options, emit = () => {}, trialDriver = 7) {
       countdown: free ? 0 : 4.25,
       finished: false,
     }
+  if (second) {
+    state.player2 = player2
+    state.players = [player, player2]
+    state.local = true
+    state.duel = !!duel
+    for (const [seat, c] of state.players.entries()) c.seat = seat
+  }
+  const isDriver = (c) => c === player || c === player2
   for (const c of cars) {
     fresh(c)
     resetMotion(c)
@@ -168,31 +202,40 @@ export function race(options, emit = () => {}, trialDriver = 7) {
     event(type, data)
     if (type === 'collision') rc.incident(data)
   })
-  const drive = handling(state, options, corner, gap, accelerate, stages)
+  const drive = handling(
+    state,
+    options,
+    corner,
+    gap,
+    accelerate,
+    stages,
+    second,
+  )
   const pit = pitLane(state, options, event)
-  state.recover = () => {
-    if (player.pit || state.sc) return false
-    if (state.countdown > 0 || state.finished || player.retired) return false
+  state.recover = (seat = 0) => {
+    const driver = seat === 0 ? player : seat === 1 ? player2 : null
+    if (!driver || driver.finish || driver.pit || state.sc) return false
+    if (state.countdown > 0 || state.finished || driver.retired) return false
     const x = [0, 3, -3, 5.5, -5.5].find(
       (lane) =>
         !cars.some(
           (b) =>
-            b !== player &&
+            b !== driver &&
             !b.cleared &&
             !b.finish &&
-            Math.abs(gap(player, b)) < 6 &&
+            Math.abs(gap(driver, b)) < 6 &&
             Math.abs(b.x - lane) < 2.2,
         ),
     )
     if (x === undefined) return false
-    resetMotion(player)
-    Object.assign(player, {
+    resetMotion(driver)
+    Object.assign(driver, {
       x,
       lane: x,
       lastHit: -1,
       reverse: false,
       gear: 1,
-      v: Math.min(player.v, 17),
+      v: Math.min(driver.v, 17),
     })
     for (const key of [
       'turn',
@@ -211,8 +254,8 @@ export function race(options, emit = () => {}, trialDriver = 7) {
       'lateral',
       'a',
     ])
-      player[key] = 0
-    contactPatch(player, corner)
+      driver[key] = 0
+    contactPatch(driver, corner)
     return true
   }
   let hold = 0
@@ -312,7 +355,7 @@ export function race(options, emit = () => {}, trialDriver = 7) {
         c.boost > 14,
     })
   }
-  function step(dt, input) {
+  function step(dt, input, input2) {
     if (state.finished && !classifying) return
     if (state.countdown > 0) {
       let light = Math.floor((4.25 - state.countdown) / 0.635)
@@ -320,6 +363,10 @@ export function race(options, emit = () => {}, trialDriver = 7) {
       let next = Math.floor((4.25 - state.countdown) / 0.635)
       player.throttle = input.throttle || options.auto ? 1 : 0
       player.rpm = player.throttle ? 11700 : 3800
+      if (second) {
+        player2.throttle = input2.throttle || second.auto ? 1 : 0
+        player2.rpm = player2.throttle ? 11700 : 3800
+      }
       if (next !== light && next <= 5) event('light', next)
       if (state.countdown <= 0) event('go')
       return
@@ -327,7 +374,7 @@ export function race(options, emit = () => {}, trialDriver = 7) {
     state.elapsed += dt
     for (let c of cars) {
       if (c.finish) {
-        if (c !== player) c.s += c.v * dt
+        if (!isDriver(c)) c.s += c.v * dt
         continue
       }
       if (c.cleared) continue
@@ -347,7 +394,7 @@ export function race(options, emit = () => {}, trialDriver = 7) {
             c.lateral =
               0
           c.stopped += dt
-          if (c !== player && c.stopped > 10) c.cleared = 1
+          if ((second || c !== player) && c.stopped > 10) c.cleared = 1
           continue
         }
       }
@@ -406,14 +453,15 @@ export function race(options, emit = () => {}, trialDriver = 7) {
           c.bodyRate = 0
           c.lane = c.x
         }
-      } else if (c === player && !automated) drive(c, dt, input)
+      } else if (isDriver(c) && !automated)
+        drive(c, dt, c === player ? input : input2)
       else robot(c, dt)
       c.v = clamp(
         c.v + c.a * dt,
         0,
         c.reverse ? 11.1 : c.firing || c.v > 90.1 ? 97.2 : 90.1,
       )
-      if (c === player) c.peakSpeed = Math.max(c.peakSpeed, c.v)
+      if (isDriver(c)) c.peakSpeed = Math.max(c.peakSpeed, c.v)
       let ds =
         (c.v * Math.cos(c.angle)) / clamp(1 + corner(c.s) * c.x, 0.84, 1.16)
       c.s += (c.reverse ? -1 : 1) * ds * dt
@@ -423,7 +471,7 @@ export function race(options, emit = () => {}, trialDriver = 7) {
         continue
       }
       if (c.shift > 0) c.shift -= dt
-      if (c === player && c.manual) continue
+      if (isDriver(c) && c.manual) continue
       if (c.v > stages[c.gear] + 0.36 && c.gear < 8 && c.shift <= 0) {
         c.gear++
         c.shift = 0.077
@@ -470,12 +518,30 @@ export function race(options, emit = () => {}, trialDriver = 7) {
           if (options.strategy && !state.solo && state.laps > 1 && !c.stops)
             c.penalty = 25
           c.finish = finishTime + c.penalty
-        } else if (c === player) event('lap', lap)
+          if (second && isDriver(c)) event('driverFinish', c.finish, c.seat)
+        } else if (isDriver(c)) event('lap', lap, c.seat)
       }
     order.sort(classify)
     order.forEach((c, i) => (c.rank = i + 1))
     rc.update(dt)
     if (classifying) return
+    if (second) {
+      for (const c of state.players) {
+        if (c.retired && c.retiredAt === undefined) {
+          c.retiredAt = state.elapsed
+          event('driverDNF', c.retired, c.seat)
+        }
+      }
+      // One car may retire or cross the line far ahead of the other.
+      // The other seat keeps racing in real time, even with a penalty.
+      if (
+        !state.players.every((c) => c.finish || (c.retired && c.stopped > 3.4))
+      )
+        return
+      state.finished = true
+      event('finish')
+      return
+    }
     if (
       (player.finish &&
         (state.elapsed >= player.finish ||
@@ -486,6 +552,20 @@ export function race(options, emit = () => {}, trialDriver = 7) {
       event('finish')
     }
   }
+  if (second)
+    state.endRace = () => {
+      if (state.finished) return
+      for (const c of state.players) {
+        if (c.finish || c.retired) continue
+        retire(c, 6)
+        c.retiredAt = state.elapsed
+        event('driverDNF', c.retired, c.seat)
+      }
+      order.sort(classify)
+      order.forEach((c, i) => (c.rank = i + 1))
+      state.finished = true
+      event('finish')
+    }
   // Complete the field on demand. Keep each pilot's reaction timers, its
   // remaining tyre windows and any active safety car. This is only legal
   // after the live run is terminal, so its private controllers never resume.
@@ -493,7 +573,13 @@ export function race(options, emit = () => {}, trialDriver = 7) {
   // error, keeping replay frames, audio and the finish screen untouched.
   state.finishTable = () => {
     if (table) return table
-    if (!state.finished || !player.finish || solo) return order
+    if (!state.finished || solo) return order
+    if (!player.finish && !player2?.finish) {
+      if (!second) return order
+      // No classified human. Preserve the field at the point of withdrawal.
+      table = order.map((c) => ({ ...c, timedOut: false }))
+      return table
+    }
     const frame = { ...state }
     const snapshot = cars.map((c) => ({ ...c }))
     const positions = order.slice()
@@ -505,7 +591,7 @@ export function race(options, emit = () => {}, trialDriver = 7) {
       for (const c of cars) c.laptimes = c.laptimes.slice()
       const idle = {}
       for (let tick = 0; tick < 240 * 120 && cars.some(running); tick++)
-        step(1 / 120, idle)
+        step(1 / 120, idle, idle)
       // An immobilised car must never receive a fabricated finishing time.
       table = order
         .map((c) => ({ ...c, timedOut: running(c) }))
@@ -526,16 +612,16 @@ export function race(options, emit = () => {}, trialDriver = 7) {
     }
     return table
   }
-  state.tick = (input) => {
-    step(1 / 120, input)
+  state.tick = (input, input2) => {
+    step(1 / 120, input, input2)
     // Resolve any finishers within the time penalty at full simulation detail.
-    while (player.finish && player.penalty && !state.finished)
+    while (!second && player.finish && player.penalty && !state.finished)
       step(1 / 120, input)
   }
-  state.update = (dt, input) => {
+  state.update = (dt, input, input2) => {
     hold += Math.min(0.1, dt)
     while (hold >= 1 / 120) {
-      state.tick(input)
+      state.tick(input, input2)
       hold -= 1 / 120
     }
   }

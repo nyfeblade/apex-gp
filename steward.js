@@ -23,7 +23,7 @@ export function steward(r, event, curve, advice) {
     !c.spin &&
     !c.cleared &&
     !(
-      c === r.player &&
+      (c === r.player || c === r.player2) &&
       r.elapsed > 5 &&
       (c.reverse || (c.v < 1 && !c.throttle))
     )
@@ -38,7 +38,7 @@ export function steward(r, event, curve, advice) {
       same.time = Math.max(same.time, time)
     }
     safeAfter = Math.max(safeAfter, time)
-    if (!major || r.player.retired) return
+    if (!major || (r.player.retired && !r.player2)) return
     if (r.sc === 1) return
     if (r.sc === 2 && r.scX === 0) {
       r.sc = 1
@@ -66,7 +66,8 @@ export function steward(r, event, curve, advice) {
   }
   function update(dt) {
     if (r.solo) return
-    const prev = r.player.flag
+    const prev = r.player.flag,
+      prev2 = r.player2?.flag
     r.green = Math.max(0, r.green - dt)
     for (const c of r.cars) {
       if (c.retired && !c.cleared && !c.logged) {
@@ -111,7 +112,9 @@ export function steward(r, event, curve, advice) {
       const toLine = length - mod(r.scS, length)
       const clear =
         r.elapsed > safeAfter &&
-        !r.cars.some((c) => c.retired && !c.cleared && c !== r.player)
+        !r.cars.some(
+          (c) => c.retired && !c.cleared && (r.player2 || c !== r.player),
+        )
       if (
         r.sc === 1 &&
         r.elapsed - deployed > 16 &&
@@ -170,7 +173,11 @@ export function steward(r, event, curve, advice) {
         c.flag = 0
         c.hazard = 0
       }
-    if (prev === 1 && !r.player.flag && !r.sc) r.green = 2.2
+    if (
+      !r.sc &&
+      ((prev === 1 && !r.player.flag) || (prev2 === 1 && !r.player2.flag))
+    )
+      r.green = 2.2
   }
   // The limiter normally builds a buffer with the brakes. When a flag
   // comes out mid-pass, preserve the running order until it is lifted.

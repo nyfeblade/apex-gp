@@ -1,3 +1,4 @@
+import { audioSource, hostedClip, seekClip } from './audio-source.js'
 import { clamp, lerp } from './base.js'
 import { filmCamera } from './film-camera.js'
 import { raceScore } from './race-score.js'
@@ -41,6 +42,16 @@ export function director(options, audio) {
   let replayMusic = false,
     dropUntil = 0
   const gain = () => (options.sound ? options.music / 100 : 0)
+  let seek
+  function playSong() {
+    if (!song || !gain() || hidden) return
+    if (!song.src) song.src = audioSource(DATA.score[track])
+    if (seek != null) {
+      seekClip(song, DATA.score[track], seek)
+      seek = null
+    }
+    song.play().catch(() => {})
+  }
   function choose(id, position, loop = false) {
     if (retiring) {
       retiring.element.pause()
@@ -53,15 +64,14 @@ export function director(options, audio) {
     track = id
     if (!album.has(id)) {
       const sound = new Audio()
-      sound.preload = 'auto'
-      sound.src = 'data:audio/mpeg;base64,' + DATA.score[id]
+      sound.preload = 'none'
       album.set(id, sound)
     }
     song = album.get(id)
     song.loop = loop
-    if (position != null) song.currentTime = position
+    seek = position
     volume = song.volume = 0
-    if (gain()) song.play().catch(() => {})
+    playSong()
   }
   function garage() {
     if (replayMusic || music.active()) return
@@ -70,25 +80,26 @@ export function director(options, audio) {
       return
     }
     if (track !== 'garage' || !song.loop) choose('garage', null, true)
-    else if (song.paused) song.play().catch(() => {})
+    else if (song.paused) playSong()
     destination = 0.42
   }
   function unlock() {
     unlocked = true
     if (replayMusic) return
     if (music.active()) return
-    if (edit && clock >= origin && gain() && song?.paused)
-      song.play().catch(() => {})
+    if (edit && clock >= origin && gain() && song?.paused) playSong()
     else garage()
   }
-  addEventListener('pointerdown', unlock)
-  addEventListener('keydown', unlock)
+  // Wait for the menu action to run. Starting a race or muting sound
+  // should not download the garage track on the way out.
+  addEventListener('click', unlock)
+  addEventListener('keyup', unlock)
   document.addEventListener('visibilitychange', () => {
     hidden = document.hidden
     if (hidden) {
       song?.pause()
       retiring?.element.pause()
-    } else if ((edit || replayMusic) && gain()) song?.play().catch(() => {})
+    } else if ((edit || replayMusic) && gain()) playSong()
     else garage()
   })
   function stop() {
@@ -171,7 +182,14 @@ export function director(options, audio) {
     if (handoff && song && !song.paused)
       handoff.position = Math.max(handoff.position, song.currentTime)
     music.drive(r, dt, handoff)
-    if (music.active()) handoff = null
+    if (music.active()) {
+      handoff = null
+      destination = 0
+    } else if (handoff && hostedClip(DATA.score[handoff.id])) {
+      // Continue streaming the intro until the race deck is ready. Its
+      // sample clock picks up at the live position when decoding completes.
+      destination = options.battleMusic === 2 ? baseGain[handoff.id] : 0
+    }
   }
   function highlights(yes, reel = false) {
     if (!yes) {
@@ -189,7 +207,7 @@ export function director(options, audio) {
       song.pause()
       return
     }
-    if (song.paused && !hidden && gain()) song.play().catch(() => {})
+    if (song.paused && !hidden && gain()) playSong()
     const p = frame.player
     const hit = frame.incidents.some(
       (i) => i.player && Math.abs(i.t - frame.elapsed) < 0.3,
@@ -219,7 +237,7 @@ export function director(options, audio) {
     if (edit) {
       if (clock < origin) {
         clock += dt
-        if (clock >= origin && gain()) song.play().catch(() => {})
+        if (clock >= origin && gain()) playSong()
       } else {
         // Media time can be quantized, especially under GPU load. Always
         // advance the camera and gently correct drift without holding frames.

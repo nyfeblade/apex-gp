@@ -83,7 +83,9 @@ function sweptHalo(source, coarse) {
 
 export function garage(tex, roadY) {
   const { raw, coarse, nodes, materials } = JSON.parse(
-    new TextDecoder().decode(inflateSync(bytes(DATA.car))),
+    new TextDecoder().decode(
+      inflateSync(DATA.car instanceof Uint8Array ? DATA.car : bytes(DATA.car)),
+    ),
   )
   const fitHardware = racingHardware()
   const library = {},

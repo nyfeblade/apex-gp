@@ -9,7 +9,8 @@ const family = (id) =>
       ? 'Xbox'
       : 'Controller'
 export function controller(options, action) {
-  let current = null,
+  let resync = false,
+    current = null,
     known = new Map(),
     used = false,
     lastTime = 0,
@@ -76,7 +77,8 @@ export function controller(options, action) {
         old = known.get(candidate.index) || 0
       if (!pad || (bits & ~old) !== 0) pad = candidate
     }
-    before = known.get(pad.index) || 0
+    before = resync ? mask(pad) : known.get(pad.index) || 0
+    resync = false
     for (let a of list) known.set(a.index, mask(a))
     current = pad
     const label = family(pad.id),
@@ -85,8 +87,10 @@ export function controller(options, action) {
       state.name = label
       banner.hidden = false
       banner.textContent = sony
-        ? 'PS5    ·    ✕ Start     □ Setup     △ Inspect'
-        : ' ' + label + '    ·    A Start     X Setup     Y Inspect'
+        ? 'PS5    ·    ✕ Start     □ Setup     △ Inspect     R3 Split screen'
+        : ' ' +
+          label +
+          '    ·    A Start     X Setup     Y Inspect     R3 Split screen'
       prompt.textContent = sony
         ? 'PS5     R2 Gas    L2 Brake    □ Camera    Options Pause'
         : label + '     RT Gas    LT Brake    X Camera    Menu Pause'
@@ -175,5 +179,14 @@ export function controller(options, action) {
     else if (p.slipLoad > 0.26)
       vibrate(0.04 * p.slipLoad, p.slipLoad * 0.28, 48)
   }
-  return { state, poll, feedback, vibrate }
+  // A held button that closed a local menu must not also start a solo race.
+  return {
+    state,
+    poll,
+    feedback,
+    vibrate,
+    sync() {
+      resync = true
+    },
+  }
 }

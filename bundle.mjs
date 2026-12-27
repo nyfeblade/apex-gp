@@ -58,14 +58,16 @@ export async function bundleGame({
       impact: song('impact-score'),
     },
     grandstand:
-      'data:image/png;base64,' + read('media/grandstand.png').toString('base64'),
+      'data:image/png;base64,' +
+      read('media/grandstand.png').toString('base64'),
     leaves:
       'data:image/webp;base64,' + read('media/leaves.webp').toString('base64'),
   }
   Object.assign(resources, extras)
   for (const [k, f] of Object.entries(inputs))
     resources[k] =
-      (k === 'car' ? '' : 'data:image/jpeg;base64,') + read(f).toString('base64')
+      (k === 'car' ? '' : 'data:image/jpeg;base64,') +
+      read(f).toString('base64')
   for (let name of [
     'crowd',
     'motor',
@@ -136,14 +138,18 @@ export async function bundleGame({
         '\n' +
         read('championship.css', 'utf8') +
         '\n' +
-        read('story.css', 'utf8'),
+        read('story.css', 'utf8') +
+        '\n' +
+        read('lobby.css', 'utf8') +
+        '\n' +
+        read('local-hud.css', 'utf8'),
     )
     .replace('/*script*/', () =>
       (
         "globalThis.APEX_LAYOUT=1;globalThis.APEX_STORY=/^#story-[0-5]$/.test(location.hash);try{const which=new URL(location.href).hash.slice(1).replace(/^story-/,'')||localStorage.getItem('apex-circuit');if(['0','1','2','3','4','5'].includes(which))globalThis.APEX_LAYOUT=Number(which)}catch{};" +
         'const DATA=' +
         JSON.stringify(resources) +
-        ';' +
+        ';/*end-data*/' +
         result.outputFiles[0].text
       ).replaceAll('</script', '<\\/script'),
     )

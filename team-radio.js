@@ -1,5 +1,5 @@
 import { radioCues } from './radio-cues.js'
-import { bytes } from './base.js'
+import { decodeClip } from './audio-source.js'
 import { length } from './course-data.js'
 import { nico, park, objective, two } from './campaign.js'
 import { $ } from './ui.js'
@@ -27,10 +27,11 @@ export function teamRadio(audio, options) {
     caption.hidden = true
   }
   function load() {
-    if (audio.ctx && !decoding)
-      decoding = audio.ctx
-        .decodeAudioData(bytes(DATA.story.radio).buffer)
-        .catch(() => null)
+    if (audio.ctx && options.sound && options.effects && !decoding)
+      decoding = decodeClip(audio.ctx, DATA.story.radio).catch(() => {
+        decoding = null
+        return null
+      })
   }
   function reset(r) {
     stop()
