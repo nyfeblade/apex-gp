@@ -47,6 +47,7 @@ export function controller(options, action) {
     prompt.textContent = ''
   }
   window.addEventListener('gamepaddisconnected', (e) => {
+    known.delete(e.gamepad.index)
     if (current?.index === e.gamepad.index) reset()
   })
   function poll(now) {
@@ -71,13 +72,15 @@ export function controller(options, action) {
       )
     const dt = clamp((now - lastTime) * 0.001, 0, 0.08)
     lastTime = now
-    let before = 0
+    // A browser can expose the pad while its wake button is still held.
+    // Use that first sample as the baseline for each device. A new pad
+    // must neither steal the active seat nor launch a race on connection.
     for (let candidate of list) {
       const bits = mask(candidate),
-        old = known.get(candidate.index) || 0
+        old = known.get(candidate.index) ?? bits
       if (!pad || (bits & ~old) !== 0) pad = candidate
     }
-    before = resync ? mask(pad) : known.get(pad.index) || 0
+    const before = resync ? mask(pad) : (known.get(pad.index) ?? mask(pad))
     resync = false
     for (let a of list) known.set(a.index, mask(a))
     current = pad

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { controller } from './pads.js'
 import { localInputs } from './local-input.js'
 
 // Exercise the same binding and edge detection path as the browser, with
@@ -288,3 +289,65 @@ assert.deepEqual(blocked.devices(), [wasd, arrows])
 console.log(
   'Local keyboard, Xbox and DualSense bindings, analogue isolation, disconnects and reconnects verified',
 )
+
+// A controller can already have Start or A held on the first frame.
+// Accept held analogue input immediately, but launch only on a new press.
+{
+  let list = []
+  const startEdges = []
+  const saved = Object.fromEntries(
+    ['document', 'window', 'navigator'].map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  )
+  const install = (key, value) =>
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+  try {
+    install('window', { addEventListener() {} })
+    install('document', {
+      getElementById: () => ({}),
+      hasFocus: () => true,
+    })
+    install('navigator', { getGamepads: () => list })
+    const menu = controller({}, (event, data) => {
+      if (event === 'poll' && (data.edge(0) || data.edge(9)))
+        startEdges.push(data.edge(0) ? 0 : 9)
+    })
+    const xbox = pad(0),
+      ps5 = pad(1, sony)
+    button(xbox, 0)
+    button(xbox, 7, 0.73)
+    list = [xbox]
+    menu.poll(0)
+    assert.ok(menu.state.throttle > 0.7)
+    menu.poll(16)
+    button(ps5, 9)
+    list = [xbox, ps5]
+    menu.poll(32)
+    assert.deepEqual(startEdges, [])
+    button(ps5, 9, 0)
+    button(xbox, 0, 0)
+    menu.poll(48)
+    button(ps5, 9)
+    menu.poll(64)
+    menu.poll(80)
+    button(xbox, 0)
+    menu.poll(96)
+    assert.deepEqual(startEdges, [9, 0])
+    list = []
+    menu.poll(112)
+    list = [xbox]
+    menu.poll(128)
+    button(xbox, 0, 0)
+    menu.poll(144)
+    button(xbox, 0)
+    menu.poll(160)
+    assert.deepEqual(startEdges, [9, 0, 0])
+  } finally {
+    for (const [key, desc] of Object.entries(saved))
+      if (desc) Object.defineProperty(globalThis, key, desc)
+      else delete globalThis[key]
+  }
+  console.log('Pre-held launch buttons ignored, fresh presses verified')
+}
