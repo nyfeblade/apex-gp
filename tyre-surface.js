@@ -1,6 +1,7 @@
 // The source lathe closes at +Z. Atan2's default cut is on the opposite
 // side, which used to squeeze an entire circumference into one strip.
 import * as T from 'three'
+import { rainTread } from './rain-tread.js'
 import { clamp } from './base.js'
 export function unwrapTyre(g, half) {
   const { position: p, uv } = g.attributes
@@ -119,6 +120,7 @@ function granules() {
 const texture = `
   uniform vec4 contactState;
   uniform float wetFilm;
+  uniform sampler2D treadMap;
   uniform sampler2D grains;
   uniform sampler2D wear;
 `
@@ -153,7 +155,14 @@ const surface = `
   float bloom = (crumb.a-.5)*stationary*crown;
   vec2 tread = chart*vec2(.79,3.);
   vec2 lanes = vec2(chart.x,chart.y*2.);
-  float lines = texture2D(wear,lanes).r-.72;
+  vec2 polished = texture2D(wear,lanes).rg;
+  float lines = polished.r-.72;
+  // The leading shoulder and the polished tracks on either side of the
+  // loaded band are fixed across the width even at racing speeds.
+  float path = polished.g-.5;
+  float rolling = crown*spinBlur*path;
+  float loaded = smoothstep(.31,.64,side)*(1.-smoothstep(.78,.96,side));
+  lines=mix(lines,path,spinBlur);
   float grain = texture2D(map,tread).g;
   float grit = clamp((grain-.027)*11.,-.26,.42);
   float shoulder = smoothstep(.44,.72,side) * (1.-smoothstep(.81,.985,side));
@@ -167,6 +176,27 @@ const surface = `
   float seam = 1.-smoothstep(.001,.0027+fwidth(side),abs(side-.305));
   shade += seam * max(0.,.19-2.8*used);
   float water = wetFilm * (.31+.65*crown);
+  float groove = 0.;
+  vec2 blockNormal = vec2(0.);
+  if(wetFilm>.5) {
+    vec2 pitch = vec2(chart.x,chart.y*14.);
+    vec4 block = texture2D(treadMap,pitch);
+    // Integrate each column along the entire circumference at speed.
+    // Main channels survive even when the cross cuts run together.
+    float blur = smoothstep(.001,.66,spinBlur);
+    // Under partial exposure soften the flanks with samples along roll.
+    // Sharp edges return when a locked front stops turning.
+    if (spinBlur>.001 && spinBlur<.66) {
+      vec2 sweep = vec2(0.,.029*sqrt(spinBlur));
+      block = .48*block+.26*(texture2D(treadMap,pitch-sweep)+texture2D(treadMap,pitch+sweep));
+    }
+    groove=mix(block.r,block.a,blur);
+    blockNormal=(block.gb-128./255.)*2.*(1.-blur);
+  }
+  // A fast slick carries longitudinal pickup and a circumferential
+  // contact band where the loaded shoulder polishes the compound.
+  shade += rolling*1.84 + spinBlur*loaded*(.047+.54*used);
+  shade *= 1.-.88*groove;
   diffuseColor.rgb *= max(.35,shade) * (1.-.28*water);
   diffuseColor.rgb += vec3(.005,.0043,.0032)*max(0.,abrasion);
 `
@@ -175,7 +205,8 @@ const finish = `
   float scatter = clamp(.422 + (mapped-.56)*(.55-.46*spinBlur)
       + lines*.083 + .088*polish + .074*abrasion -.052*heat*crown
       - .115*wall - .208*bloom - .094*vent + .104*lip, .244,.81);
-  float roughnessFactor = mix(scatter,.209+.061*lines+.10*abrasion,water);
+  float roughnessFactor = mix(scatter,.25+.061*lines+.10*abrasion,water);
+  roughnessFactor = clamp(roughnessFactor-.29*rolling-.052*spinBlur*loaded+.38*groove,.18,.89);
 `
 const normal = `
   vec3 mapN=texture2D(normalMap,tread).xyz*2.-1.;
@@ -186,6 +217,7 @@ const normal = `
   mapN.x += sign(vMapUv.x-.5)*(border*lip*.62 - bevel*.095);
   mapN.y -= mark*vent*.58;
   mapN.xy *= 1.-.47*water;
+  mapN.xy += 1.64*blockNormal*(1.-.26*used);
   normal=normalize(tbn*mapN);
 `
 // Split-screen garages can safely share the immutable sheet. Wetness
@@ -193,7 +225,8 @@ const normal = `
 let sheet
 export function slicks(wear) {
   const grains = { value: (sheet ??= granules()) },
-    wetFilm = { value: 0 }
+    wetFilm = { value: 0 },
+    treadMap = { value: null }
   function fit(base, offset) {
     const m = base.clone()
     m.ior = 1.575
@@ -202,6 +235,7 @@ export function slicks(wear) {
       Object.assign(shader.uniforms, {
         contactState,
         wetFilm,
+        treadMap,
         grains,
         wear: { value: wear },
       })
@@ -211,8 +245,15 @@ export function slicks(wear) {
           .replace('#include <map_fragment>', surface)
           .replace('#include <roughnessmap_fragment>', finish)
           .replace('#include <normal_fragment_maps>', normal)
+          .replace(
+            '#include <opaque_fragment>',
+            `
+            outgoingLight *= 1. - .815*groove;
+            #include <opaque_fragment>
+          `,
+          )
     }
-    m.customProgramCacheKey = () => 'gp-slick-v2'
+    m.customProgramCacheKey = () => 'gp-rubber-v3'
     return {
       material: m,
       update(worn, temp, speed) {
@@ -227,8 +268,10 @@ export function slicks(wear) {
   }
   return {
     fit,
+    wetFilm,
     wet: (on) => {
       wetFilm.value = +on
+      if (on) treadMap.value = rainTread()
     },
   }
 }

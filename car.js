@@ -8,6 +8,7 @@ import { coatings } from './car-finish.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
 import { suspension, bindUprights } from './suspension.js'
+import { rimDetails, coatDisc } from './wheel-cover.js'
 import { slicks, unwrapTyre } from './tyre-surface.js'
 import { frontSpeed, rearSpeed } from './wheel-motion.js'
 import { racingHardware, bindFrontWing } from './race-hardware.js'
@@ -194,6 +195,7 @@ export function garage(tex, roadY) {
           (j * PI) / 4 + (j % 2 ? 0.16 : 0.452),
           (j * PI) / 4 + (j % 2 ? 0.333 : 0.625),
         )
+      rimDetails(c, arc, compound)
       arc(455, 3, '#313337')
       if (racing) {
         const m = tex.tyre.image,
@@ -279,9 +281,17 @@ export function garage(tex, roadY) {
         for (let x = 0; x < w; x++) {
           let k =
             rnd() * 60 + 150 + 27 * Math.sin(x * 0.25) * Math.cos(x * 0.24)
+          // Reuse the second channel of the abrasion chart for the
+          // circumferential average. No extra map or random calls.
+          const stripe = Math.round(
+            128 +
+              (k - 180) * 0.82 +
+              17 * Math.sin(0.126 * x) * Math.cos(0.088 * x) +
+              16 * Math.sin(0.043 * x),
+          )
           for (let y = 0; y < h; y += 2) {
             let b = k + rnd() * 62 - (rnd() < 0.06 ? 72 : 0)
-            c.fillStyle = 'rgb(' + b + ',' + b + ',' + b + ')'
+            c.fillStyle = 'rgb(' + b + ',' + stripe + ',' + b + ')'
             c.fillRect(x, y, 1, 2)
           }
         }
@@ -691,7 +701,9 @@ export function garage(tex, roadY) {
       })
       return turning
     }
-    return [decals, swept(0.143, 11), swept(0.664, 37)]
+    const poses = [decals, swept(0.143, 11), swept(0.664, 37)]
+    for (const face of poses) coatDisc(face, surface.wetFilm)
+    return poses
   }
   const tyres = colors.map((_, i) => wheelsFor(createRim(i)))
   const compounds = new Map()

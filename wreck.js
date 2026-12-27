@@ -270,13 +270,15 @@ function xyz(p) {
 // face normals in index order as Three, but only triangles adjoining a
 // reshaded vertex need to contribute. The authored normal is still used
 // on every uncrushed seam, including the packed normal on OpenWeld meshes.
-function blendNormals(g, original, crush) {
+// Detached wings omit the pressure mask and rebuild the entire surface.
+export function impactNormals(g, crush = null) {
   const p = g.attributes.position
+  const original = g.attributes.normal
+  const blend = original && crush
   g.deleteAttribute('normal')
   const pos = xyz(p)
-  if (!g.index || !original || !pos) {
+  if (!g.index || !pos) {
     g.computeVertexNormals()
-    if (!original) return
   } else {
     const ix = g.index.array
     const n = new Float32Array(pos.length)
@@ -284,7 +286,8 @@ function blendNormals(g, original, crush) {
       const i = ix[t],
         j = ix[t + 1],
         k = ix[t + 2]
-      if (crush[i] <= 0.004 && crush[j] <= 0.004 && crush[k] <= 0.004) continue
+      if (blend && crush[i] <= 0.004 && crush[j] <= 0.004 && crush[k] <= 0.004)
+        continue
       const a = i * 3,
         b = j * 3,
         c = k * 3
@@ -311,7 +314,7 @@ function blendNormals(g, original, crush) {
       n[c + 2] += z
     }
     for (let i = 0; i < n.length; i += 3) {
-      if (crush[i / 3] <= 0.004) continue
+      if (blend && crush[i / 3] <= 0.004) continue
       const x = n[i],
         y = n[i + 1],
         z = n[i + 2]
@@ -322,6 +325,7 @@ function blendNormals(g, original, crush) {
     }
     g.setAttribute('normal', new T.BufferAttribute(n, 3))
   }
+  if (!blend) return
   const out = g.attributes.normal.array
   const packed =
     original.normalized &&
@@ -522,7 +526,7 @@ function bend(src, d, link, panel, fields, shifts) {
   g.setAttribute('crush', new T.BufferAttribute(crush, 1))
   g.setAttribute('rupture', new T.BufferAttribute(fault, 2))
   g.setAttribute('scrapeUV', new T.BufferAttribute(uv, 2))
-  blendNormals(g, src.attributes.normal, crush)
+  impactNormals(g, crush)
   g.computeBoundingSphere()
   return g
 }

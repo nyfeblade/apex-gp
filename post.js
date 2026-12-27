@@ -151,16 +151,18 @@ export function finish(renderer, raceScene, raceCam) {
   // output color space defines from rendering directly to the display.
   render.prepare = (objects, quality, shadow) => {
     const previous = renderer.getRenderTarget()
+    let materials
     try {
       renderer.setRenderTarget(quality === 0 ? null : target)
-      renderer.compile(objects, raceCam, raceScene)
+      materials = renderer.compile(objects, raceCam, raceScene)
       if (shadow && quality !== 0) {
         // WebGLShadowMap draws against an empty fog state. Compiling
         // with race fog produces a second program on first contact.
         const fog = raceScene.fog
         try {
           raceScene.fog = null
-          renderer.compile(shadow, raceCam, raceScene)
+          for (const m of renderer.compile(shadow, raceCam, raceScene))
+            materials.add(m)
         } finally {
           raceScene.fog = fog
         }
@@ -168,6 +170,52 @@ export function finish(renderer, raceScene, raceCam) {
     } finally {
       renderer.setRenderTarget(previous)
     }
+
+    // Link status and active attribute/uniform lookups still happen at
+    // first draw after compile(). Resolve them in idle slices along with
+    // the procedural scrape and smoke textures used only at contact.
+    // Three r180 caches these handles per material. Skip stale handles
+    // if the renderer restores its WebGL context between slices.
+    const cache = renderer.properties
+    const programs = new Set(),
+      textures = new Set()
+    for (const m of materials) {
+      const { currentProgram, uniforms } = cache.get(m)
+      if (currentProgram?.isReady && currentProgram.getUniforms)
+        programs.add(currentProgram)
+      for (const map of [uniforms?.scarMap?.value, uniforms?.field?.value])
+        if (map?.isTexture) textures.add(map)
+    }
+    function schedule() {
+      if (window.requestIdleCallback)
+        window.requestIdleCallback(warm, { timeout: 80 })
+      else setTimeout(warm, 32)
+    }
+    function warm() {
+      if (
+        renderer.properties !== cache ||
+        renderer.getContext().isContextLost()
+      )
+        return
+      if (textures.size) {
+        const map = textures.values().next().value
+        textures.delete(map)
+        renderer.initTexture(map)
+      } else {
+        for (const entry of programs) {
+          if (!entry.program) {
+            programs.delete(entry)
+            continue
+          }
+          if (!entry.isReady()) continue
+          programs.delete(entry)
+          entry.getUniforms()
+          break
+        }
+      }
+      if (textures.size || programs.size) schedule()
+    }
+    schedule()
   }
   return render
   function render(

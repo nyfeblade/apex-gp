@@ -27,27 +27,39 @@ const gutter = `
   diffuseColor.rgb=mix(diffuseColor.rgb,gutterColour,concrete*(1.-smoothstep(.07,.29,pixelM)));
 `
 
-export function grassShoulder(shader) {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <map_fragment>',
-    `
+// Lawn, dusty shoulder and concrete drain share a height mesh. Keep
+// fine blades out of the drain and break up the edge of the cut grass.
+export function grassShoulder(shader, film, blades) {
+  shader.uniforms.fibreMap = { value: blades }
+  shader.uniforms.lawn = { value: film }
+  shader.fragmentShader =
+    'uniform sampler2D lawn;uniform sampler2D fibreMap;\n' +
+    shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
     vec3 stone=texture2D(map,vMapUv).rgb;
     vec2 track=vMapUv*(3.68/1.18);
     float courseX=abs(track.x)-${edge.toFixed(3)};
     float courseZ=track.y;
-    float fold=texture2D(map,track*.076).r;
-    float clumps=texture2D(map,track*.873).r;
-    float strip=smoothstep(-.24,.23,sin(track.y*.95+track.x*.27));
-    float seedBed=smoothstep(.141,.237,fold+.32*(clumps-.154));
     float wall=12.35-abs(track.x);
-    float lawn=smoothstep(1.57,2.06,courseX+.91*clumps)*smoothstep(.1,.63,wall+.83*clumps);
-    vec3 grass=stone*mix(vec3(.436,.988,.71),vec3(.794,.87,.62),seedBed);
-    grass*=(.82+.126*strip+1.91*(clumps-.145));
-    vec3 dirt=stone*vec3(.87,.63,.48);
-    diffuseColor.rgb=mix(dirt,grass,lawn)*(.44+.56*smoothstep(.0,.53,wall));
+    vec4 clumps=texture2D(lawn,vec2(track.x*.829,track.y*.337))-.5;
+    vec4 bunch=texture2D(lawn,track*2.254)-.5;
+    vec4 growth=texture2D(lawn,vec2(track.x*.255,track.y*.081))-.5;
+    float lawnEdge=courseX-.088*clumps.r-.049*bunch.a;
+    float grass=smoothstep(1.68,1.827,lawnEdge)*smoothstep(.07,.48,wall+.47*clumps.r);
+    float stems=texture2D(fibreMap,track.yx*.381).r;
+    float seedBed=1.-smoothstep(.37,.68,.49+.49*growth.r+.32*clumps.r+.44*bunch.a+.3*(stems-.566));
+    float stripe=smoothstep(-.37,.43,sin(courseX*5.17+.3*growth.r));
+    vec3 green=mix(vec3(.065,.112,.033),vec3(.148,.163,.059),seedBed);
+    float fibre=texture2D(fibreMap,vec2(track.x*.735+track.y*.186,track.y*.769)).r;
+    float stipple=clamp(.294+5.2*stone.g+.29*growth.r+.32*clumps.g+.77*bunch.a+.69*bunch.b+1.273*(fibre-.566)+.82*(stems-.566),.21,2.11);
+    green*=stipple*(.868+.224*stripe);
+    vec3 dirt=vec3(.89,.673,.443)*stone*(.77+.51*bunch.a+.37*clumps.r);
+    float contact=(.45+.55*smoothstep(.0,.51,wall));
+    diffuseColor.rgb=mix(dirt,green,grass)*contact;
     ${gutter}
     `,
-  )
+    )
 }
 
 // Apply wear in the material so it follows both the lighting and the
@@ -229,48 +241,65 @@ export function scrubTexture() {
   return m
 }
 
-// Trackside barriers use the distance along each panel, independent of
-// the sponsor atlas. Derivative filtering keeps bolt heads from sparkling.
-export function barrierMaterial(mat, advert) {
-  mat.customProgramCacheKey = () =>
-    advert ? 'retaining-panels' : 'armco-steel'
+// Distance along each three-strip bay is independent of the sponsor atlas.
+// Age varies over a whole bay, while the finer zinc and rubber layers
+// continue across its edges. All three use the existing surface wear map.
+export function barrierMaterial(mat, kind, film) {
+  const advert = kind === 'panel',
+    steel = kind === 'steel'
+  mat.customProgramCacheKey = () => 'trackside-' + kind
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.patina = { value: film }
     shader.vertexShader =
       'attribute vec2 panelUV; varying vec2 panel;\n' +
       shader.vertexShader.replace(
         '#include <uv_vertex>',
         `#include <uv_vertex>
-      panel=panelUV;`,
+          panel=panelUV;
+          ${advert ? '' : steel ? 'vNormalMapUv=vec2(4.68*panel.x,panel.y);' : 'vMapUv=vec2(4.68*panel.x,panel.y)*.27;vNormalMapUv=vMapUv;'}
+        `,
       )
-    shader.fragmentShader = 'varying vec2 panel;\n' + shader.fragmentShader
+    shader.fragmentShader =
+      'varying vec2 panel;uniform sampler2D patina;\n' + shader.fragmentShader
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-    float along=panel.x;
-    float heightM=panel.y;
-    float pixelM=clamp(fwidth(along),.001,.14);
-    float pixelH=clamp(fwidth(heightM),.001,.14);
-    float jointDist=abs(fract(along+.5)-.5)*4.68;
-    float vertical=${advert ? 'heightM' : 'fract((heightM-.05)/.31)'};
-    float sidelap=1.-smoothstep(.004,.012+pixelM*3.,jointDist);
-    float boltX=jointDist-${advert ? '.046' : '.078'};
-    float boltY=(min(vertical,1.-vertical)-${advert ? '.057' : '.33'})*${advert ? '1.' : '.31'};
-    float bolt=length(vec2(boltX,boltY));
-    float head=${advert ? '.0085' : '.0195'};
-    float fade=1.-smoothstep(.002,.025,pixelM+.6*pixelH);
-    float nut=1.-smoothstep(head*.68,head+pixelM,bolt);
-    float recess=1.-smoothstep(head,head*1.34+pixelM,bolt);
-    float grime=(1.-smoothstep(.0,.18,heightM));
-    float seed=fract(sin(floor(along)*11.872+0.256)*383.48);
-    float skips=sin(24.*heightM+6.*along)+.36*sin(89.*heightM-3.*along);
-    float mark=exp(-pow(abs(heightM-.354-.047*sin(along*7.)-.012*skips)*13.,2.));
-    float smudge=mark*smoothstep(.76,.93,seed)*smoothstep(.4,.82,cos(5.7*along+1.25)+.12*skips);
-    float horizontal=1.-smoothstep(0.,.036+pixelH,min(vertical,1.-vertical));
-    diffuseColor.rgb*=.955+.065*seed-.31*grime-.46*smudge-.28*sidelap*min(1.,.016/pixelM)-.28*horizontal;
-    diffuseColor.rgb*=1.-.72*recess*fade;
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23+.18*clamp(boltY/head,-1.,1.)),nut*fade);
+    float along=4.68*panel.x;
+    float y=panel.y;
+    float dx=clamp(fwidth(along),.0001,.21);
+    float dy=clamp(fwidth(y),.0001,.17);
+    float lapM=(fract(panel.x+.5)-.5)*4.68;
+    float edgeM=abs(lapM);
+    float fade=1.-smoothstep(.008,.054,dx+.43*dy);
+    float bay=fract(floor(panel.x)*.76877);
+    vec4 stain=texture2D(patina,vec2(along*.319,y*.78))-.5;
+    vec4 grain=texture2D(patina,vec2(along,y)*1.92)-.5;
+    float line=(1.-smoothstep(.002,.007+dx,edgeM))*min(1.,.014/dx);
+    float toe=1.-smoothstep(.012,.28,y+stain.r*.11);
+    ${kind === 'concrete' ? concrete : fasteners(steel)}
+    ${steel ? zinc : advert ? printed : ''}
     `,
     )
+    if (steel) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <normal_fragment_maps>',
+          `// Each bend is rounded over the last few millimetres of
+           // the sloping sheet. The actual three-facet profile still
+           // supplies the silhouette and casts the barrier shadow.
+           float ramp=-.673*(1.-smoothstep(.079,.119,rise))+.578*smoothstep(.169,.209,rise);
+           float upDot=dot(normal,viewMatrix[1].xyz);
+           float face=upDot<-.28?-.673:(upDot>.28?.578:0.);
+           vec2 bendN=vec2(.045*grain.b+.042*stain.g,ramp-face+.034*grain.a+.061*score.g);
+           bendN=mix(bendN,vec2(.49,.44)*offset/radius,head*fade);
+           normal=normalize(tbn*vec3(bendN,1.));`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           roughnessFactor=clamp(.449+.22*stain.r+.12*grain.a+.23*rub+.094*toe-.136*head*fade,.28,.76);`,
+        )
+    }
     if (advert)
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <roughnessmap_fragment>',
@@ -279,4 +308,257 @@ export function barrierMaterial(mat, advert) {
       )
   }
   return mat
+}
+
+// The cap's outer 36 cm map to the heights above 1.06. Contact
+// shading follows the plates at the bottom of every screen post.
+const concrete = `
+  float cap=smoothstep(1.057,1.071,y);
+  float exposed=1.-smoothstep(.0,.024+dy,abs(y-1.06));
+  float foot=length(max(abs(vec2(lapM,y-1.27))-vec2(.129,.107),vec2(0.)));
+  float footing=1.-smoothstep(.0,.074,foot);
+  float runoff=(1.-smoothstep(.052,.214,edgeM))*(.32+.43*stain.g+.21*grain.g);
+  float grit=.91+.33*stain.r+.43*grain.a+.25*grain.r+.16*bay;
+  diffuseColor.rgb*=grit*(1.-.51*toe-.24*line-.42*footing*cap-.53*runoff);
+  diffuseColor.rgb*=mix(vec3(1.,.945,.88),vec3(1.),cap)*(1.+.15*exposed);
+`
+
+// A raised cap, lock washer, hex socket and a narrow contact shadow.
+// Filtration turns the subpixel fittings into a single soft impression.
+const fasteners = (steel) => `
+  float rise=${steel ? 'fract((y-.05)/.31)*.31' : 'y'};
+  float radius=${steel ? '.0145' : '.009'};
+  vec2 offset=vec2(sign(lapM)*(edgeM-${steel ? '.071' : '.045'}),${steel ? 'rise-(rise>.145?.174:.115)' : 'y-(y>.49?.941:.052)'});
+  float r=length(offset);
+  float blur=min(radius,.44*(dx+dy));
+  float head=1.-smoothstep(radius*.69,radius+blur,r);
+  float washer=1.-smoothstep(radius*1.07,radius*1.48+blur,r);
+  float seat=1.-smoothstep(radius*1.17,radius*1.78+blur,length(offset+vec2(.0,.37*radius)));
+  vec2 hex=abs(offset)/radius;
+  float socket=1.-smoothstep(.2,.33+blur/radius,max(hex.y,dot(hex,vec2(.866,.5))));
+  float dome=clamp(.38+.34*offset.y/radius-.14*offset.x/radius,.06,.61);
+  vec3 hardware=mix(vec3(.11,.13,.145),vec3(.93,.976,1.)*dome,head)*(1.-.84*socket);
+  float rubHeight=(y-.367-.075*sin(along*.89)-.012*stain.r);
+  vec4 score=texture2D(patina,vec2(y*1.63,along*.19))-.5;
+  float stroke=1.-smoothstep(.038,.182,abs(rubHeight)+score.b*.086);
+  float rub=stroke*smoothstep(.41,.89,.23*sin(1.47*along)+.26*sin(.717*along)+.42+stain.r)*clamp(.51+1.27*score.g+1.32*score.b,.0,1.);
+`
+
+const zinc = `
+  float crease=min(rise,.31-rise);
+  float collar=1.-smoothstep(.005,.051+dy,crease);
+  float drift=clamp(.19+.94*stain.g+.61*stain.r,0.,.78);
+  float dirt=clamp(.27*toe+.31*collar+.21*drift+.17*grain.g,0.,.48);
+  float splice=(1.-smoothstep(.109,.115+dx,edgeM))*(1.-line);
+  float polishing=smoothstep(.5,.97,.5+score.b+.64*grain.r)*smoothstep(.017,.054,crease);
+  float glaze=1.018+.37*stain.r+.42*grain.a+.24*grain.g+.23*score.b+.129*bay;
+  vec3 sheet=mix(vec3(.94,.977,1.),vec3(.70,.551,.415),dirt);
+  diffuseColor.rgb*=sheet*glaze*(1.-dirt)*(1.-.42*collar)*(1.-.52*line-.091*splice+.13*polishing);
+  diffuseColor.rgb*=1.-.76*rub;
+  diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.72*seat*fade),hardware,washer*fade);
+`
+const printed = `
+  float frame=1.-smoothstep(.003,.024+dy,min(y,.985-y));
+  float strip=.984+.062*bay+.093*stain.r+.114*grain.a;
+  diffuseColor.rgb*=strip*(1.-.18*toe-.52*line-.19*frame)*(1.-.48*rub);
+  diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.65*seat*fade),hardware,washer*fade);
+`
+
+// The fence courses are measured in metres. Fade the diamond mesh to
+// its mean coverage below a pixel rather than letting repeated knots
+// flicker against the sky. More widely spaced steel cables stay visible.
+export function catchFence() {
+  const mat = new T.MeshBasicMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    forceSinglePass: true,
+  })
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'varying vec2 meshM;\n' +
+      shader.vertexShader.replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\nmeshM=uv;',
+      )
+    shader.fragmentShader =
+      'varying vec2 meshM;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+      float s=meshM.x, h=meshM.y;
+      float u=fract(s);
+      float sag=4.*u*(1.-u);
+      float x=s*4.68;
+      float y=h+.024*sag;
+      vec2 net=vec2(x+y,x-y)/.13;
+      vec2 box=max(fwidth(net),vec2(.001));
+      vec2 knot=abs(fract(net)-.5);
+      vec2 wire=1.-smoothstep(vec2(.023)-.51*box,vec2(.033)+.51*box,knot);
+      wire*=min(vec2(1.),vec2(.093)/box);
+      wire=mix(wire,vec2(.055),smoothstep(.16,.83,box));
+      float mesh=wire.x+wire.y-wire.x*wire.y;
+      float px=max(.0001,fwidth(y));
+      float slot=(fract((y-.102)*2.+.5)-.5)*.5;
+      float joint=min(abs(slot),abs(h-.005));
+      float strut=(1.-smoothstep(.003,.007+px*.74,joint))*min(1.,.013/px);
+      float lace=abs(fract(x/.39+.5)-.5)*.39;
+      float clip=(1.-smoothstep(.004,.007+.6*px,lace))*(1.-smoothstep(.009,.014+.7*px,joint))*min(1.,.013/px);
+      float glare=clamp(slot*168.+.39,.0,1.);
+      float cable=max(clip,strut);
+      vec3 strand=mix(vec3(.019,.023,.026),vec3(.054,.062,.067),wire.x);
+      diffuseColor.rgb=mix(strand,vec3(.82,.908,1.)*(.016+.05*glare+.044*clip),cable);
+      diffuseColor.a=clamp(mesh*.94+cable*(1.-mesh*.94),.0,1.);`,
+      )
+  }
+  return mat
+}
+
+// Short, cut grass on the verge. Sink it below the ground before
+// individual blades would alias. The mapped turf remains at all distances.
+export function vergeFibre(Buff, paint, tile) {
+  let seed = 373
+  const rand = () =>
+    (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  const map = tile(
+    paint(1024, 96, (ctx, w, h) => {
+      const palette = [
+        '#9aae57',
+        '#a8b760',
+        '#657440',
+        '#5c8143',
+        '#5a7636',
+        '#77883e',
+        '#597638',
+        '#b8ad62',
+        '#769a43',
+      ]
+      for (let j = 0; j < 630; j++) {
+        const x = rand() * w,
+          y = h * (0.17 + 0.79 * rand()) * (0.69 + 0.28 * Math.sin(x * 0.084))
+        const dx = rand() * 31 - 16 + 7 * Math.sin(x * 0.073)
+        const stem = 2.6 + rand() * 3.1
+        ctx.fillStyle = palette[Math.floor(rand() * palette.length)]
+        ctx.beginPath()
+        ctx.moveTo(x, h)
+        ctx.lineTo(x + 0.23 * dx, h - y * 0.59)
+        ctx.lineTo(x + dx, h - y)
+        ctx.lineTo(x + stem, h)
+        ctx.closePath()
+        ctx.fill()
+      }
+    }),
+  )
+  map.wrapT = T.ClampToEdgeWrapping
+  map.anisotropy = 2
+  const mat = new T.MeshLambertMaterial({
+    map,
+    side: T.DoubleSide,
+    alphaTest: 0.45,
+    vertexColors: true,
+  })
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace(
+        '#include <beginnormal_vertex>',
+        'vec3 objectNormal=vec3(0.,1.,0.);',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        transformed.y-=.11*smoothstep(8.,28.,distance(cameraPosition,position));`,
+      )
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <normal_fragment_begin>',
+        'vec3 normal=normalize(vNormal);',
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.099,.16,.058),.64);`,
+      )
+  }
+  const buf = new Buff(mat, false)
+  const runs = []
+  function run(a, b, w, i) {
+    const inner = edge + 1.41
+    const base = (t, x) => {
+      const y = -0.008 - (0.025 * (x - inner)) / (12.6 - inner)
+      return a(w(x), y).lerp(b(w(x), y), t)
+    }
+    const add = (p, q, h, w, col) => {
+      const u = rand()
+      const top = p.clone(),
+        tip = q.clone()
+      top.y += h
+      tip.y += h * (0.68 + 0.44 * rand())
+      buf.quad(p, q, tip, top, col, [u, 0, u + w, 1], 0.87)
+    }
+    const low = base(0, edge + 1.73 + 0.04 * rand())
+    const hi = base(1, edge + 1.73 + 0.04 * rand())
+    const back = base(0, 12.18 + 0.08 * rand())
+    const far = base(1, 12.18 + 0.08 * rand())
+    const key = i >> 4
+    let range = runs.at(-1)
+    if (!range || range.key !== key) {
+      range = { key, box: new T.Box3(), first: buf.ix.length }
+      runs.push(range)
+    }
+    range.box
+      .expandByPoint(low)
+      .expandByPoint(hi)
+      .expandByPoint(back)
+      .expandByPoint(far)
+    add(back, far, 0.066 + 0.024 * rand(), 1.62, 0xe7e6bb)
+    add(low, hi, 0.042 + 0.014 * rand(), 1.5, 0xffffff)
+    range.end = buf.ix.length
+  }
+  // A wrapping value field of short stalks gives the surface texture
+  // direction in the gap between the two taller bands.
+  const n = 512,
+    bytes = new Uint8Array(n * n)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = rand() * 144
+  for (let j = 0; j < 27000; j++) {
+    const x = rand() * n,
+      y = rand() * n,
+      dx = rand() * 1.82 - 0.79,
+      dy = rand() * 1.19 - 0.595
+    const shade = 105 * rand() + 150
+    for (let k = 0; k < 10; k++) {
+      const a = (x + k * dx) & 511,
+        b = ((y + k * dy) & 511) * 512
+      bytes[b + a] = shade
+      bytes[b + ((a + 1) & 511)] = 0.79 * shade
+    }
+  }
+  const blades = tile(new T.DataTexture(bytes, n, n, T.RedFormat))
+  blades.magFilter = T.LinearFilter
+  blades.minFilter = T.LinearMipmapLinearFilter
+  blades.generateMipmaps = true
+  blades.anisotropy = 4
+  blades.needsUpdate = true
+  return {
+    blades,
+    run,
+    finish(scene) {
+      const bank = buf.finish(scene)
+      if (!bank) return
+      bank.name = 'Mown verge'
+      bank.receiveShadow = true
+      const p = new T.Vector3(),
+        g = bank.geometry
+      // Keep the one draw, but trim off distant grass for each view.
+      bank.onBeforeRender = (_, scene, camera) => {
+        p.setFromMatrixPosition(camera.matrixWorld)
+        let start = 0,
+          end = runs.length - 1
+        while (start <= end && runs[start].box.distanceToPoint(p) > 29) start++
+        if (start > end) return g.setDrawRange(0, 0)
+        while (end > start && runs[end].box.distanceToPoint(p) > 29) end--
+        g.setDrawRange(runs[start].first, runs[end].end - runs[start].first)
+      }
+      bank.onAfterRender = () => g.setDrawRange(0, Infinity)
+    },
+  }
 }

@@ -119,6 +119,12 @@ function inspect(r, t, seek = false, q = 2) {
       const normals = child.geometry.attributes.normal.array
       assert(normals instanceof Float32Array)
       assert(normals.every(Number.isFinite))
+      // Check the full, unmasked path on every detached wing against Three.
+      const reference = child.geometry.clone()
+      reference.deleteAttribute('normal')
+      reference.computeVertexNormals()
+      assert.deepEqual(normals, reference.attributes.normal.array)
+      reference.dispose()
     })
     const state = [...o.position.toArray(), ...o.quaternion.toArray()]
     assert(state.every(Number.isFinite))

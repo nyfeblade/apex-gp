@@ -1,3 +1,4 @@
+import { impactNormals } from './wreck.js'
 import { swatch } from './livery.js'
 import * as T from 'three'
 import { V, clamp, road, TAU, sun } from './base.js'
@@ -132,8 +133,7 @@ export function destruction(scene, cars, notify) {
         }
         // The packed normals are normalized bytes. Rebuild in floats so
         // the tiny triangles at a torn edge retain their specular lighting.
-        g.deleteAttribute('normal')
-        g.computeVertexNormals()
+        impactNormals(g)
         g.computeBoundingBox()
         g.computeBoundingSphere()
       })

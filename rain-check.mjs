@@ -17,7 +17,79 @@ export function checkRain(factory) {
   }
   const film = (actor) => read(actor.helmet.children[0])
   assert.equal(film(player).damp.value, 0)
+  const rubber = (unit) => read(unit.getObjectByName('Slick'))
+  const cover = (unit) =>
+    unit.children.find((m) => m.geometry?.type === 'PlaneGeometry')
+  const model = rubber(player.wheels.FrontL)
+  assert.equal(model.wetFilm.value, 0)
+  assert.equal(
+    model.treadMap.value,
+    null,
+    'no tread allocation for dry weather',
+  )
   factory.wet(true)
+  const sheet = model.treadMap.value
+  const { width, height, data } = sheet.image
+  assert.ok(sheet.generateMipmaps)
+  // Each column of the spin exposure must be the angular mean of the
+  // stationary block depth. Four circumferential grooves remain at speed.
+  let channels = 0,
+    channel = false
+  for (let x = 0; x < width; x++) {
+    let sum = 0
+    const blur = data[4 * x + 3]
+    for (let y = 0; y < height; y++) {
+      const n = 4 * (x + y * width)
+      sum += data[n]
+      assert.equal(data[n + 3], blur)
+    }
+    assert(Math.abs(blur - sum / height) < 1)
+    if (blur > 233 && !channel) channels++
+    channel = blur > 233
+  }
+  assert.equal(channels, 4)
+  for (const actor of [player, rival]) {
+    const spin = (lock) =>
+      actor.move(
+        52,
+        0,
+        0,
+        actor === player ? 1 : 46,
+        { ...driver, lock, compound: 1 },
+        7,
+      )
+    spin(1)
+    const pose = cover(actor.wheels.FrontL).material
+    for (const [name, unit] of Object.entries(actor.wheels)) {
+      const rubberState = rubber(unit)
+      assert.equal(rubberState.treadMap.value, sheet)
+      assert.equal(
+        rubberState.contactState.value.z,
+        name.startsWith('Front') ? 0 : 1,
+      )
+      assert.equal(read(cover(unit)).wetFilm, model.wetFilm)
+    }
+    spin(0)
+    assert.notEqual(cover(actor.wheels.FrontL).material, pose)
+    spin(1)
+    assert.equal(cover(actor.wheels.FrontL).material, pose)
+    assert.equal(rubber(actor.wheels.FrontL).contactState.value.z, 0)
+  }
+  // Service uses removable wheel copies. Their temperature and wear are
+  // independent, while grade markings and weather follow the active garage.
+  const spare = player.wheels.FrontL.clone(true)
+  const install = factory.dress(spare, 'FrontL')
+  const used = factory.tyre(0, 1),
+    freshFace = factory.tyre(0, 0)
+  assert.notEqual(used.map, freshFace.map)
+  assert.equal(cover(player.wheels.FrontL).material, used)
+  cover(spare).material = freshFace
+  install(0, 78, 0)
+  assert.equal(read(cover(spare)).wetFilm, model.wetFilm)
+  assert.equal(rubber(spare).treadMap.value, sheet)
+  assert.notEqual(rubber(spare).contactState, model.contactState)
+  player.move(0, 0, 0, 0, { ...driver, compound: 0, pit: 2, service: 1 }, 9)
+  assert.equal(cover(player.wheels.FrontL).material, freshFace)
   for (const [actor, num, distance] of [
     [player, 27, 0],
     [rival, 12, 40],
@@ -62,6 +134,11 @@ export function checkRain(factory) {
   assert.equal(film(player).showerMap.value, film(rival).showerMap.value)
   assert.notEqual(film(player).runoff, film(rival).runoff)
   factory.wet(false)
+  assert.equal(rubber(spare).wetFilm.value, 0)
+  assert.equal(read(cover(spare)).wetFilm.value, 0)
+  console.log(
+    'Four wet channels, lock and replay, service tyre handoff and dry reset verified',
+  )
   for (const actor of [player, rival]) {
     actor.move(0, 0, 0, 0, driver, 1)
     assert.equal(film(actor).damp.value, 0)
