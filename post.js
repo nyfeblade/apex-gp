@@ -1,3 +1,4 @@
+import { visorFilm, wetLens } from './rain-optics.js'
 import * as T from 'three'
 import { V, sun } from './base.js'
 export function finish(renderer, raceScene, raceCam) {
@@ -9,7 +10,10 @@ export function finish(renderer, raceScene, raceCam) {
   })
   const pass = new T.Scene(),
     pCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2)
+  let visor
   const u = {
+    waterFilm: { value: null },
+    wet: { value: 0 },
     nearPlane: { value: 0.055 },
     src: { value: target.texture },
     depth: { value: depth },
@@ -33,7 +37,7 @@ export function finish(renderer, raceScene, raceCam) {
     vertexShader:
       'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
- uniform sampler2D src,depth;
+ uniform sampler2D src,depth,waterFilm; uniform float wet;
  uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,speed,sunny,pixel,strong,taps;
  varying vec2 screenUV;
  float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
@@ -120,6 +124,7 @@ export function finish(renderer, raceScene, raceCam) {
    c.b=mix(c.b,texture2D(src,v-edge).b,.23);
    c*=vec3(1.03,1.032,1.065);
  }
+ ${wetLens}
  c*=1.-(.51+.08*mount)*dot(q,q);
  if(drama>.5){c*=vec3(1.04,1.01,.99)*(1.08-.30*dot(q,q));}
  if(drama>.5){
@@ -186,6 +191,12 @@ export function finish(renderer, raceScene, raceCam) {
     u.taps.value =
       shot && quality > 0 ? 28 : scale < 0.8 ? 8 : scale < 0.95 ? 11 : 14
     u.pixel.value = 0.5 / Math.tan(cam.fov * 0.008726646)
+    const rain = mount && !shot && playing && scene.userData.rainLens
+    u.wet.value = rain ? 1 : 0
+    if (rain) {
+      visor ??= visorFilm(renderer)
+      u.waterFilm.value = visor(rain, cam.aspect, quality)
+    }
     renderer.render(pass, pCam)
   }
 }

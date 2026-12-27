@@ -455,8 +455,16 @@ for (const [i, color] of colors.entries()) {
   assert(player.helmet.visible)
   validate(player.root, 'driver ' + i)
   const other = factory.create(color)
+  const steering = other.root.getObjectByName('Race steering')
+  assert(steering)
+  for (const angle of [-0.21, 0.21]) {
+    other.move(42, angle, 0.02, 5)
+    assert.equal(steering.rotation.z, angle * 7.5)
+    validate(other.root, 'close steering ' + i)
+  }
   for (const distance of [6, 40]) {
     other.move(55, 0, 0.02, distance)
+    assert.equal(steering.parent.parent.visible, distance === 6)
     validate(other.root, 'rival ' + i)
     if (i === 0)
       for (const [name, wheel] of Object.entries(other.wheels))

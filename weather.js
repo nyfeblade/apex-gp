@@ -1,3 +1,4 @@
+import { fitBackdrop, followSun } from './sunlight.js'
 import * as T from 'three'
 import { V, sun, road, paint, tile } from './base.js'
 
@@ -185,6 +186,119 @@ function glass(scene, renderer, hidden) {
   return { render, matrix, texture, amount }
 }
 
+// The low, directional sheets are separate from the billows. The contact
+// patches are the same four OpenWeld stations used by the suspension. A
+// wheel throws a fan along the surface and a second one up the tread.
+// The diffuser entrains the water between the rear wheels.
+function roosterTails(group, uniforms) {
+  const geo = new T.InstancedBufferGeometry().copy(
+    new T.PlaneGeometry(1, 1, 17, 2),
+  )
+  const lane = () =>
+    new T.InstancedBufferAttribute(
+      new Float32Array(32 * 4),
+      4,
+      false,
+      14,
+    ).setUsage(T.DynamicDrawUsage)
+  const source = lane(),
+    direction = lane()
+  geo.setAttribute('source', source)
+  geo.setAttribute('direction', direction)
+  const mesh = new T.Mesh(
+    geo,
+    new T.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      forceSinglePass: true,
+      vertexShader: `
+      attribute vec4 source,direction;
+      uniform float clock;
+      varying vec2 strip;
+      varying vec3 params;
+      varying float opacity;
+      void main(){
+        // One per-car station is repeated for all 14 strips using
+        // the instance divisor. Both wheels have a distinct flow phase.
+        int index=gl_InstanceID%14;
+        float side=index%2==0?-1.:1.;
+        bool front=index<6;
+        bool centre=index>=12;
+        int layer=(index/2)%3;
+        vec3 aft=direction.xyz;
+        vec3 across=normalize(vec3(aft.z,0.,-aft.x));
+        vec3 up=cross(aft,across);
+        float flow=smoothstep(3.,49.,source.w);
+        float seed=direction.w+float(index)*.372;
+        float u=uv.x, v=uv.y*2.-1.;
+        float reach=(front?1.97:4.62)*(.18+.64*clamp(source.w/63.,0.,1.));
+        float trail=u*reach;
+        float turn=clock*(2.9+fract(21.18*seed)*.79);
+        float wobble=sin(21.*seed+trail*1.27-turn)*.011+.002*cos(trail*6.-turn*1.8);
+        float width=mix(.119,.29+u*.13,u);
+        float spread=layer==1?.18:.126;
+        float lift=(layer==1?.07:.21)*(front?.88:1.);
+        float lateral=layer==0?.14:(layer==1?.82:.55);
+        float height=layer==0?.87:(layer==1?.16:.58);
+        float x=(front?.835:.808)+.055+trail*(spread+wobble);
+        float y=.041+trail*lift*(1.-.33*u);
+        x+=v*width*lateral*1.65;
+        y+=v*height*(.067+trail*.238);
+        if(centre){
+          x=.254+.17*trail+v*(.31+.18*trail);
+          y=.144+trail*(.23+wobble)+v*(.1+trail*.149);
+        }
+        float z=(front?-1.721:(centre?2.34:1.804))+.098+trail;
+        vec3 p=source.xyz+aft*z+across*x*side+up*y;
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+        strip=vec2(u,v);
+        params=vec3(seed,turn,y);
+        opacity=flow*(front?.65:1.)*(centre?.46:1.);
+      }
+    `,
+      fragmentShader: `
+      uniform sampler2D mistNoise;
+      varying vec2 strip;
+      varying vec3 params;
+      varying float opacity;
+      void main(){
+        float u=strip.x,v=strip.y;
+        float f=params.x, t=params.y;
+        vec2 uv=vec2(u-.69*t,v+.085*sin(f*33.+t-u*6.));
+        float sheet=texture2D(mistNoise,uv*vec2(.71,.41)+f).r;
+        float thread=texture2D(mistNoise,uv*vec2(.72,1.54)+f).r;
+        vec2 eddy=texture2D(mistNoise,uv*vec2(1.63,.88)-f).rg;
+        float fine=eddy.g;
+        float fineEdge=1.-smoothstep(.0,.99,abs(v)+(.55-sheet)*.83);
+        float jet=.18+.72*smoothstep(.37,.81,thread)+1.15*smoothstep(.50,.79,fine);
+        jet*=.56+.68*smoothstep(.28,.66,eddy.r);
+        float fade=(1.-smoothstep(.14,1.,u))*smoothstep(.0,.079,u);
+        float height=smoothstep(.003,.049,params.z);
+        float weight=opacity*fade*height*fineEdge*jet*(.052+.148*sheet);
+        gl_FragColor=vec4(mix(vec3(.38,.43,.48),vec3(.81,.87,.94),thread),weight);
+        #include <colorspace_fragment>
+      }
+    `,
+    }),
+  )
+
+  mesh.frustumCulled = false
+  mesh.renderOrder = 1
+  group.add(mesh)
+  return {
+    car(i, p, f, v, id) {
+      source.setXYZW(i, p.x, p.y, p.z, v)
+      direction.setXYZW(i, f.x, f.y, f.z, id * 0.721)
+    },
+    commit(n) {
+      geo.instanceCount = n * 14
+      source.needsUpdate = direction.needsUpdate = true
+    },
+  }
+}
+
 function showers(scene) {
   let seed = 728
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
@@ -228,10 +342,10 @@ function showers(scene) {
       vec3 d=mod(position*span+wind*clock-cameraPosition+span*.5,span)-span*.5;
       vec3 drop=cameraPosition+d;
       float distanceRain=length(d);
-      opacity=(.16+.15*position.x)*(.25+.75*end)
+      opacity=(.13+.14*position.x)*(.25+.75*end)
         *smoothstep(.85,2.2,distanceRain)*(1.-smoothstep(8.,17.,distanceRain))
         *smoothstep(ground,ground+.26,drop.y);
-      drop+=(.5-end)*(wind-motion)*(.006+.007*position.y);
+      drop+=(.5-end)*(wind-motion)*(.0039+.0047*position.y);
       gl_Position=projectionMatrix*viewMatrix*vec4(drop,1.);
     }`,
       fragmentShader: `varying float opacity;void main(){
@@ -248,6 +362,10 @@ function showers(scene) {
   const geo = new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1, 1))
   const trailSeeds = new Float32Array(32 * 70 * 4)
   for (let i = 0; i < trailSeeds.length; i++) trailSeeds[i] = rand()
+  const identities = new T.InstancedBufferAttribute(
+    new Float32Array(trailSeeds.length),
+    4,
+  ).setUsage(T.DynamicDrawUsage)
   const positions = new T.InstancedBufferAttribute(
     new Float32Array(trailSeeds.length),
     4,
@@ -256,7 +374,7 @@ function showers(scene) {
     new Float32Array(trailSeeds.length),
     4,
   ).setUsage(T.DynamicDrawUsage)
-  geo.setAttribute('spray', new T.InstancedBufferAttribute(trailSeeds, 4))
+  geo.setAttribute('spray', identities)
   geo.setAttribute('source', positions)
   geo.setAttribute('wake', wakes)
   // Several overlapping scales of turbulence break up the sheet into mist.
@@ -285,13 +403,17 @@ function showers(scene) {
               pix.data[k + 3] = 255
             }
         }
+        for (let i = 1; i < pix.data.length; i += 4) pix.data[i] = rand() * 255
         c.putImageData(pix, 0, 0)
       },
       true,
     ),
   )
+  turbulence.anisotropy = 2
   uniforms.mistNoise = { value: turbulence }
-  const spray = new T.Mesh(
+  const spray = new T.Group()
+  const fans = roosterTails(spray, uniforms)
+  const mist = new T.Mesh(
     geo,
     new T.ShaderMaterial({
       uniforms,
@@ -302,39 +424,54 @@ function showers(scene) {
       vertexShader: `
       attribute vec4 spray,source,wake;
       uniform float clock;
-      varying vec2 local;varying vec2 cloudUV;
-      varying float strength;
+      varying vec2 local,cloudUV;
+      varying float strength,elevation,sourceGlow;
       void main(){
-        float age=fract(spray.x+clock*(1.24+spray.y*.41));
+        float age=fract(spray.x+clock*(1.37+spray.y*.35));
         float speed=source.w;
-        vec3 pos=source.xyz;
-        pos+=wake.xyz*(1.77+speed*age*(.20+.28*spray.z));
-        float spread=.8+(spray.y-.58)*age*4.87;
-        pos+=vec3(-wake.z,0.,wake.x)*sign(wake.w)*spread;
-        pos.y+=.21+age*(.54+spray.w*2.05)*min(1.,speed/39.);
-        float size=(.51+age*(2.2+spray.y*3.1));
+        float flow=smoothstep(3.,50.,speed);
+        float trail=age*speed*(.17+.29*spray.z);
+        vec3 pos=source.xyz+wake.xyz*(2.19+trail);
+        float width=.77+age*(spray.y-.52)*4.96+.075*sin(36.*spray.w+trail);
+        pos+=vec3(-wake.z,0.,wake.x)*sign(wake.w)*width;
+        float height=.23+flow*age*(.59+spray.w*2.9);
+        pos.y+=height;
+        float size=.58+age*(2.1+spray.y*3.48);
         vec4 projected=viewMatrix*vec4(pos,1.);
-        projected.xy+=position.xy*size*vec2(.84,1.12);
+        vec2 offset=position.xy*size*vec2(1.15,1.06);
+        projected.xy+=offset;
         gl_Position=projectionMatrix*projected;
         local=position.xy*2.;
-        cloudUV=position.xy*.61+spray.zw*2.+vec2(.11*age,.62*age);
-        strength=.142*abs(wake.w)*smoothstep(3.,54.,speed)*(1.-age*age)*smoothstep(.6,3.5,-projected.z);
+        elevation=height+offset.y;
+        cloudUV=position.xy*.54+spray.zw*2.+vec2(.093*age,.31*age);
+        strength=.12*abs(wake.w)*flow*smoothstep(.0,.019,age)
+          *(1.-smoothstep(.35,1.,age))*smoothstep(.92,3.8,-projected.z);
+        sourceGlow=exp(-.65*trail)*max(0.,1.-abs(width)*.68);
       }`,
       fragmentShader: `
-      varying vec2 local;varying vec2 cloudUV;uniform sampler2D mistNoise;varying float strength;
+      varying vec2 local,cloudUV;
+      varying float strength,elevation,sourceGlow;
+      uniform sampler2D mistNoise;
       void main(){
         float d=dot(local,local);
-        if(d>1.)discard;
-        float density=smoothstep(.36,.81,texture2D(mistNoise,cloudUV).r);
-        float a=(1.-smoothstep(0.,1.,d))*strength*(.26+1.05*density);
-        gl_FragColor=vec4(.59,.64,.71,a);
+        if(d>1.||elevation<0.)discard;
+        vec2 n=texture2D(mistNoise,cloudUV).rg;
+        float density=smoothstep(.24,.75,n.r+.16*(n.g-.5));
+        float a=(1.-smoothstep(.02,1.,d))*strength*(.32+1.01*density);
+        a*=smoothstep(.0,.23,elevation);
+        vec3 col=mix(vec3(.356,.40,.45),vec3(.624,.692,.782),density);
+        col+=vec3(.44,-.024,-.035)*sourceGlow;
+        gl_FragColor=vec4(col,a);
         #include <colorspace_fragment>
       }`,
     }),
   )
-  spray.frustumCulled = false
-  spray.renderOrder = 2
+  mist.frustumCulled = false
+  mist.renderOrder = 2
+  spray.add(mist)
   scene.add(spray)
+  const lens = { time: 0, speed: 0, seat: 0, exposure: 0 }
+  const tangent = V()
   const motion = [0, 1].map(() => ({ prior: V(), velocity: V(), time: -1 }))
   const speed = V()
   function animate(cam, r, time, dt, quality) {
@@ -353,24 +490,75 @@ function showers(scene) {
     uniforms.ground.value = road(r?.player?.s ?? 0).p.y
     cloud.setDrawRange(0, [6000, 10500, count][quality] * 2)
     const particles = [34, 50, 70][quality]
-    let n = 0
+    let n = 0,
+      close = 0,
+      exposure = 0
     for (const c of r?.cars || []) {
-      if (c.cleared || c.finish || c.v < 4) continue
+      if (c.cleared || c.finish || c.v < 4 || n + particles > positions.count)
+        continue
       const { p, f, u } = road(c.s, c.x)
-      if (p.distanceToSquared(cam.position) > 118 * 118) continue
+      const distance = p.distanceToSquared(cam.position)
+      if (distance > 118 * 118) continue
       f.negate().applyAxisAngle(
         u,
         -(c.angle || 0) - (c.slip || 0) - (c.rotation || 0),
       )
+      if (distance < 61 * 61 && close < 32)
+        fans.car(close++, p, f, c.v, c.id ?? 0)
+      if (c !== r.player && distance < 38 * 38) {
+        const dx = p.x - cam.position.x,
+          dz = p.z - cam.position.z
+        const rear = -(dx * f.x + dz * f.z),
+          side = Math.abs(dx * f.z - dz * f.x)
+        if (rear > 0)
+          exposure = Math.max(
+            exposure,
+            (1 - T.MathUtils.smoothstep(rear, 6, 36)) *
+              (1 - T.MathUtils.smoothstep(side, 1, 2.75 + rear * 0.075)),
+          )
+      }
+      // Match the car's seed across split-screen, culling and replay
+      // cuts. Follow the recent arc of road, not just the nose angle.
+      const start = ((c.id ?? 0) % 32) * 70 * 4
+      identities.array.set(
+        trailSeeds.subarray(start, start + particles * 4),
+        n * 4,
+      )
+      const behind = road(c.s - 13, c.x)
+        .p.sub(p)
+        .multiplyScalar(1 / 13)
       // Wake sign selects the tyre. Its magnitude normalizes the spray
       // density across particle budgets.
-      for (let j = 0; j < particles && n < positions.count; j++) {
+      for (let j = 0; j < particles; j++) {
         positions.setXYZW(n, p.x, p.y, p.z, c.v)
-        wakes.setXYZW(n++, f.x, f.y, f.z, (j % 2 ? 1 : -1) * (30 / particles))
+        tangent.lerpVectors(
+          f,
+          behind,
+          0.41 + trailSeeds[start + j * 4 + 2] * 0.56,
+        )
+        wakes.setXYZW(
+          n++,
+          tangent.x,
+          tangent.y,
+          tangent.z,
+          (j % 2 ? 1 : -1) * (30 / particles),
+        )
       }
     }
+    fans.commit(close)
+    lens.time = time
+    lens.speed = r?.player?.v || 0
+    lens.seat = r?.player?.seat || 0
+    lens.exposure = exposure
+    scene.userData.rainLens = lens
     geo.instanceCount = n
-    positions.needsUpdate = wakes.needsUpdate = true
+    if (n) {
+      for (const attribute of [identities, positions, wakes]) {
+        attribute.clearUpdateRanges()
+        attribute.addUpdateRange(0, n * 4)
+        attribute.needsUpdate = true
+      }
+    }
   }
   return { lines, spray, animate }
 }
@@ -412,7 +600,6 @@ export function weather(
 ) {
   const lights = [key, farSun, fill, bounce]
   const day = {
-    farPosition: farSun.position.clone(),
     source: sun.clone(),
     light: lights.map((m) => [m.color.clone(), m.intensity]),
     ground: fill.groundColor.clone(),
@@ -454,8 +641,8 @@ export function weather(
       if (water) water.amount.value = 0
       key.shadow.autoUpdate = false
       key.shadow.needsUpdate = farSun.shadow.needsUpdate = true
-      key.target.position.copy(eyes.position)
-      key.position.copy(eyes.position).addScaledVector(sun, 73)
+      fitBackdrop(farSun)
+      followSun(key, eyes.position)
       scene.environment = null
       eyes.update(renderer, scene)
     } finally {
@@ -496,6 +683,7 @@ export function weather(
         m.color.multiplyScalar(0.75)
       }
     }
+    if (!storm) scene.userData.rainLens = null
     if (rain) rain.spray.visible = rain.lines.visible = storm
     for (const record of [...roads, ...stripes])
       record[0].material = record[storm ? 2 : 1]
@@ -555,12 +743,7 @@ export function weather(
       scene.fog.density = storm ? 0.0054 : 0.00248
       scene.fog.color.set(storm ? 0x969fae : 0xfac195)
     }
-    key.position.copy(key.target.position).addScaledVector(sun, 73)
-    if (!mode) farSun.position.copy(day.farPosition)
-    else
-      farSun.position
-        .copy(farSun.target.position)
-        .addScaledVector(sun, 1100 / sun.length())
+    followSun(key, key.target.position.clone())
     capture()
   }
   function update(mode, cam, r, time, dt, quality = 2) {

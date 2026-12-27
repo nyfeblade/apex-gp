@@ -1,3 +1,4 @@
+import { rivalBatches, chassisMaterial, rivalDriver } from './car-rivals.js'
 import { coatings } from './car-finish.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
@@ -10,7 +11,6 @@ import { damageVisuals, refreshFinish } from './wreck.js'
 import * as T from 'three'
 import { inflateSync } from 'fflate'
 import { V, bytes, paint, mesh, label, PI, TAU, rnd, tile } from './base.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { colors, names, swatch, numbers, tyreName, artwork } from './livery.js'
 import { panels } from './collisions.js'
 import { instruments } from './cockpit.js'
@@ -507,6 +507,55 @@ export function garage(tex, roadY) {
     bindUprights(level)
     bindFrontWing(level)
   }
+  for (const [key, g] of Object.entries(library)) {
+    const [name, t] = key.split('_')
+    // Open the driver's leg well in the otherwise solid display model.
+    // Retain the original sills and leave the distant model intact.
+    if (
+      name === 'Body' &&
+      ['Pits', 'Scarlet', 'Nose', 'Side', 'Ink'].includes(t)
+    ) {
+      const p = g.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = p.getZ(i)
+        if (
+          z < -0.655 ||
+          z > 0.505 ||
+          y < 0.345 ||
+          y > 0.613 ||
+          Math.abs(x) > 0.344
+        )
+          continue
+        if (t === 'Ink') {
+          // The spine has no intermediate station between the forward
+          // bulkhead and engine. Drop its internal crown below the seat.
+          if (Math.abs(z + 0.62) < 0.0001) p.setY(i, Math.min(y, 0.305))
+          continue
+        }
+        if (t === 'Side') {
+          p.setX(
+            i,
+            x + Math.sign(x) * 0.021 * T.MathUtils.smoothstep(y, 0.341, 0.519),
+          )
+          continue
+        }
+        const taper =
+          (1 - T.MathUtils.smoothstep(Math.abs(x), 0.213, 0.31)) *
+          T.MathUtils.smoothstep(z, -0.635, -0.445) *
+          (1 - T.MathUtils.smoothstep(z, 0.18, 0.47))
+        p.setY(i, y - Math.max(0, y - (t === 'Pits' ? 0.353 : 0.344)) * taper)
+      }
+      p.needsUpdate = true
+    }
+  }
+  const traffic = new Map()
+  const sharedPaint = new Map()
+  const compact =
+    globalThis.matchMedia?.('(pointer:coarse)').matches ||
+    (globalThis.navigator?.deviceMemory || 8) <= 4 ||
+    (globalThis.navigator?.hardwareConcurrency || 8) <= 4
   const surface = slicks(wear)
   const matt = {},
     vinyl = {}
@@ -522,7 +571,18 @@ export function garage(tex, roadY) {
     }
     function surface(n, w, h, draw) {
       if (n === 'Crown') return
-      const scale = small ? 0.33 : 1
+      // Preserve small lettering on the curved cockpit rim and endplates.
+      // The large body maps still use less than a quarter of the hero pixels.
+      const scale = !small ? 1 : compact ? 0.33 : w * h > 800000 ? 0.42 : 0.51
+      // Only the nose and engine cover carry individual numbers on
+      // Original Teams. Never share the changeable player artwork.
+      const shared =
+        small && (cinema || artwork === teamArt) && n !== 'Cowl' && n !== 'Nose'
+      const key = team + '_' + n
+      if (shared && sharedPaint.has(key)) {
+        vinylSet[n] = sharedPaint.get(key)
+        return
+      }
       const tx = paint(
         Math.ceil(w * scale),
         Math.ceil(h * scale),
@@ -533,15 +593,15 @@ export function garage(tex, roadY) {
         },
       )
       if (!vinylSet[n]) {
-        vinylSet[n] = new (
-          small ? T.MeshStandardMaterial : T.MeshPhysicalMaterial
-        )({
-          ...(small ? { roughness: 0.29, metalness: 0.24 } : materials[n]),
+        vinylSet[n] = new T.MeshPhysicalMaterial({
+          ...materials[n],
           map: tx,
           color: 0xffffff,
           vertexColors: true,
           envMapIntensity: n === 'Halo' ? 0.53 : 1.16,
         })
+        if (small) finish.paint(vinylSet[n], n)
+        if (shared) sharedPaint.set(key, vinylSet[n])
       } else {
         vinylSet[n].map.dispose()
         vinylSet[n].map = tx
@@ -665,7 +725,7 @@ export function garage(tex, roadY) {
         ? null
         : instruments(car, woven, art.badges, () => current)
     const shopTires = cinema ? wheelsFor(createRim(0, 1, true)) : null
-    let pillar, eyeMaterial
+    let pillar, eyeMaterial, pilot
     const decals = (shopTires ?? tyres[fixed < 0 ? current : fixed])[0]
     root.add(car)
     for (const name of panels) {
@@ -701,54 +761,6 @@ export function garage(tex, roadY) {
       for (let [k, g] of Object.entries(library)) {
         let [name, t] = k.split('_')
         if (t === 'Hands' || t === 'Yoke') continue
-        // Open the driver's leg well in the otherwise solid display model.
-        // Keep the original sills outside the arm envelope, and preserve
-        // low-detail opponents, for which this pocket is never visible.
-        if (
-          name === 'Body' &&
-          ['Pits', 'Scarlet', 'Nose', 'Side', 'Ink'].includes(t)
-        ) {
-          g = g.clone()
-          const p = g.attributes.position
-          for (let i = 0; i < p.count; i++) {
-            const x = p.getX(i),
-              y = p.getY(i),
-              z = p.getZ(i)
-            if (
-              z < -0.655 ||
-              z > 0.505 ||
-              y < 0.345 ||
-              y > 0.613 ||
-              Math.abs(x) > 0.344
-            )
-              continue
-            if (t === 'Ink') {
-              // The spine has no intermediate station between the forward
-              // bulkhead and engine. Drop its internal crown below the seat.
-              if (Math.abs(z + 0.62) < 0.0001) p.setY(i, Math.min(y, 0.305))
-              continue
-            }
-            if (t === 'Side') {
-              p.setX(
-                i,
-                x +
-                  Math.sign(x) *
-                    0.021 *
-                    T.MathUtils.smoothstep(y, 0.341, 0.519),
-              )
-              continue
-            }
-            const taper =
-              (1 - T.MathUtils.smoothstep(Math.abs(x), 0.213, 0.31)) *
-              T.MathUtils.smoothstep(z, -0.635, -0.445) *
-              (1 - T.MathUtils.smoothstep(z, 0.18, 0.47))
-            p.setY(
-              i,
-              y - Math.max(0, y - (t === 'Pits' ? 0.353 : 0.344)) * taper,
-            )
-          }
-          p.needsUpdate = true
-        }
         let o = mesh(parent(name), g, matt[t])
         if (t === 'Rubber') o.name = 'Slick'
         if (k === 'Body_Aero_Centre') {
@@ -764,53 +776,32 @@ export function garage(tex, roadY) {
         o.castShadow = o.receiveShadow = true
       }
     else {
-      // Rivals use batched vertex paint and one set of common tyre meshes.
       const team = {}
       livery(paintCode, number, team, cinema)
-      const groups = new Map()
-      for (let parts of [smallParts, library]) {
-        const bulk = {},
-          red = new T.Color(swatch[fixed])
-        for (let [k, geom] of Object.entries(parts)) {
-          let [name, t] = k.split('_')
-          if (team[t] || t === 'Rubber' || t === 'Tail') {
-            if (parts === smallParts) groups.set(k, geom)
-            else {
-              let o = mesh(parent(name), geom, team[t] || matt[t])
-              if (t === 'Rubber') o.name = 'Slick'
-              o.castShadow = o.receiveShadow = true
-              levels.push([o, groups.get(k), geom])
-            }
-            continue
-          }
-          let g = geom.clone(),
-            c = g.attributes.color,
-            p = g.attributes.position
-          let col = t === 'Scarlet' ? red : new T.Color(materials[t].color)
-          for (let i = 0; i < c.count; i++) {
-            const v = c.getX(i)
-            c.setXYZ(i, v * col.r, v * col.g, v * col.b)
-          }
-          ;(bulk[name] ??= []).push(g)
-        }
-        for (let [name, arr] of Object.entries(bulk)) {
-          if (parts === smallParts) {
-            groups.set(name, mergeGeometries(arr))
-            continue
-          }
-          const o = mesh(
-            parent(name),
-            mergeGeometries(arr),
-            new T.MeshStandardMaterial({
-              roughness: name === 'Body' ? 0.398 : 0.68,
-              metalness: 0.29,
-              vertexColors: true,
-            }),
-          )
-          o.castShadow = o.receiveShadow = true
-          levels.push([o, groups.get(name), o.geometry])
-        }
+      const layout = Object.keys(team).join('/')
+      if (!traffic.has(layout))
+        traffic.set(layout, [
+          rivalBatches(library, matt, team, true),
+          rivalBatches(smallParts, matt, team, false),
+        ])
+      const [nearby, distant] = traffic.get(layout)
+      const finish = chassisMaterial(swatch[fixed], matt.Carbon)
+      for (const [key, { name, type, g }] of nearby) {
+        const o = mesh(
+          parent(name),
+          g,
+          type ? team[type] || matt[type] : finish,
+        )
+        if (type === 'Rubber') o.name = 'Slick'
+        o.castShadow = o.receiveShadow = true
+        levels.push([o, distant.get(key).g, g])
       }
+      pilot = rivalDriver(
+        car,
+        fixed,
+        cinema ? teamArt().badges : art.badges,
+        number,
+      )
     }
     if (!paintCode) for (const s of [-1, 1]) mirrors.push(wingMirror(car, s))
     const shade = footprint(root, patches)
@@ -879,6 +870,7 @@ export function garage(tex, roadY) {
       )
       shade.begin(driver?.broken || 0, groundOffset)
       if (control) control.update(driver, dt, angle)
+      if (pilot) pilot(driver, angle, distance)
       for (const [o, low, high] of rigid)
         o.geometry = distance > 26 ? low : high
       damage.damage(driver, distance > 26, elapsed)

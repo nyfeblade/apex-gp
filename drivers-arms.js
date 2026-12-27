@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, TAU, paint, mesh, clamp, label, mix, tile } from './base.js'
 import { swatch, short, numbers, colors } from './livery.js'
 
-function gloveTexture(team, badges) {
+function gloveTexture(team, badges, size = 1024, number = numbers[team][0]) {
   const accent = [
     '#fafafa',
     '#ff3135',
@@ -18,7 +18,10 @@ function gloveTexture(team, badges) {
   ][team]
   const colour = swatch[team],
     dark = '#14151b'
-  return paint(1024, 1024, (c, w, h) => {
+  return paint(size, size, (c) => {
+    const w = 1024,
+      h = 1024
+    c.scale(size / w, size / h)
     c.fillStyle = dark
     c.fillRect(0, 0, w, h)
     c.fillStyle = colour
@@ -147,7 +150,7 @@ function gloveTexture(team, badges) {
       c.fillRect(360 + j * 14, 474, 6, 46)
       c.fillRect(588 + j * 14, 474, 6, 46)
     }
-    label(c, numbers[team][0], 512, 494, 79, 'white', 'barlow', 110)
+    label(c, number, 512, 494, 79, 'white', 'barlow', 110)
     label(
       c,
       swatch === colors ? 'APEX' : short[team],
@@ -201,6 +204,7 @@ function gloveTexture(team, badges) {
       c.fillStyle = shade
       c.fillRect(0, y - 9, w, 19)
     }
+    if (size < 1024) return
     // A fine piqué grain. No use of the shared track random stream.
     const pix = c.getImageData(0, 0, w, h),
       data = pix.data
@@ -222,8 +226,7 @@ function gloveTexture(team, badges) {
 
 // One continuous surface covering the back of the hand, wrist, cuff and
 // sleeve. Each ring describes a cross section normal to the arm at that point.
-const N = 48
-const profile = [
+const fullProfile = [
   // x, y, z, half breadth, half height, angle of grain, UV row
   [164, 0, -17, 1, 6, 0, 0],
   [165, 0, -14, 9, 34, 0, 13],
@@ -280,7 +283,13 @@ const profile = [
   [212, -110, 452, 58, 59, 0, 1015],
   [212, -110, 497, 59, 60, 0, 1024],
 ]
-function forearm(mount, s, mat) {
+// Preserve the grip rings and cuff transitions for trackside views. The
+// long fabric sections can use fewer stations and radial samples.
+const trackProfile = fullProfile.filter(
+  (row, i) =>
+    i <= 8 || i % 2 === 0 || row[2] === 112 || i === fullProfile.length - 1,
+)
+function forearm(mount, s, mat, profile = fullProfile, N = 48) {
   const ease = T.MathUtils.smoothstep
   const geometry = new T.BufferGeometry()
   const p = new T.Float32BufferAttribute(
@@ -349,7 +358,9 @@ function forearm(mount, s, mat) {
           145 + Math.sqrt(Math.max(0, 18.1 ** 2 - ((z - 3) / 1.28) ** 2))
         dx = s * Math.max(dx * s, outside - x)
       }
-      ring.push([dx, dy, z > 144 ? 4 * Math.sin(a * 2 + j * 0.42) : 0])
+      const point = [dx, dy, z > 144 ? 4 * Math.sin(a * 2 + j * 0.42) : 0]
+      if (profile === trackProfile) point.push(Math.sin(a), Math.cos(a))
+      ring.push(point)
       uv.push(i / N, 1 - row / 1024)
       if (i < N && j > 0) {
         const k = j * (N + 1) + i,
@@ -363,9 +374,19 @@ function forearm(mount, s, mat) {
   geometry.setAttribute('color', new T.Float32BufferAttribute(ambient, 3))
   geometry.setAttribute('position', p)
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  // A rival's glove receives the smooth surface normal of the ring
+  // instead of walking every triangle again for each steering sample.
+  const track = profile === trackProfile
+  const radial = track
+    ? new T.BufferAttribute(new Float32Array(p.count * 3), 3).setUsage(
+        T.DynamicDrawUsage,
+      )
+    : null
+  if (radial) geometry.setAttribute('normal', radial)
   const suit = mesh(mount, geometry, mat)
   suit.name = s < 0 ? 'Left sleeve' : 'Right sleeve'
-  suit.frustumCulled = false
+  if (track) geometry.boundingSphere = new T.Sphere(V(0, -90, 185), 450)
+  else suit.frustumCulled = false
   suit.castShadow = suit.receiveShadow = true
   const mid = profile.map(() => V())
   const axial = V(),
@@ -470,9 +491,23 @@ function forearm(mount, s, mat) {
       up.crossVectors(axial, across).normalize()
       across.crossVectors(up, axial)
       for (let i = 0; i <= N; i++) {
-        const [a, b, c] = cross[j][i]
+        const point = cross[j][i],
+          index = j * (N + 1) + i
+        const a = point[0],
+          b = point[1],
+          c = point[2]
+        if (radial) {
+          const x = point[3],
+            y = point[4]
+          radial.setXYZ(
+            index,
+            across.x * x + up.x * y,
+            across.y * x + up.y * y,
+            across.z * x + up.z * y,
+          )
+        }
         p.setXYZ(
-          j * (N + 1) + i,
+          index,
           m.x + across.x * a + up.x * b + axial.x * c,
           m.y + across.y * a + up.y * b + axial.y * c,
           m.z + across.z * a + up.z * b + axial.z * c,
@@ -480,6 +515,10 @@ function forearm(mount, s, mat) {
       }
     }
     p.needsUpdate = true
+    if (radial) {
+      radial.needsUpdate = true
+      return
+    }
     geometry.computeVertexNormals()
     const normals = geometry.attributes.normal
     for (let i = 0; i < p.count; i += N + 1) {
@@ -494,14 +533,14 @@ function forearm(mount, s, mat) {
 }
 
 // Finger centres trace the grip all the way around to the rear paddles.
-function digit(points, s, thumb = false) {
+function digit(points, s, thumb = false, detail = 4) {
   const center = new T.CatmullRomCurve3(
     points.map(([x, y, z]) => V(s * x, y, z)),
   )
   // Sample in joint space. Using fractional length for width as well as
   // position stretched the last 2 mm into a spike on each fingertip.
-  const n = (points.length - 1) * 4,
-    k = 24
+  const n = (points.length - 1) * detail,
+    k = detail === 1 ? 7 : 24
   const pos = [],
     uv = [],
     ix = [],
@@ -586,6 +625,84 @@ function digit(points, s, thumb = false) {
   }
   return geo
 }
+
+function finger(s, j, detail = 4) {
+  const y = [32, 10.7, -10.5, -30.3][j]
+  const end = [121, 119, 122, 128][j]
+  const slim = j === 3 ? 0.88 : 1
+  return digit(
+    [
+      [169, y * 0.92, 24, 5],
+      [174, y, 12, 10.8],
+      [174.6, y, 3, 11.1],
+      [173, y, -6, 10.85],
+      [166, y, -16, 10.9],
+      [157, y, -23, 10.5],
+      [146, y, -24, 10.25],
+      [end + 10, y, -21, 9.5],
+      [end + 6, y, -18.8, 8.4],
+      [end + 2.6, y, -16.8, 6.3],
+      [end + 0.7, y, -16.1, 3.7],
+      [end, y, -15.9, 0],
+    ].map(([x, y, z, r]) => [x, y, z, r * slim]),
+    s,
+    false,
+    detail,
+  )
+}
+function thumbPad(s, detail = 4) {
+  return digit(
+    [
+      [159, -11, 51, 10],
+      [149, -2, 52, 17],
+      [137, 10, 51, 17.3],
+      [124, 21, 47, 15],
+      [117, 26, 39, 13],
+      [114, 28, 32, 12],
+      [114, 28, 26, 10],
+      [114, 28, 23, 8.1],
+      [114, 28, 21, 5.7],
+      [114, 28, 20, 3.2],
+      [114, 28, 19.7, 0],
+    ],
+    s,
+    true,
+    detail,
+  )
+}
+
+// The two deforming sleeves keep their own vertex buffers. Fingertips
+// stay in the wheel frame, so every car can share the same mould.
+export function gripPads() {
+  const pads = []
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 4; j++) pads.push(finger(side, j, 1))
+    pads.push(thumbPad(side, 1))
+  }
+  const hand = mergeGeometries(pads)
+  const tint = hand.attributes.color
+  for (let i = 0; i < tint.count; i++) {
+    const v = tint.getX(i)
+    tint.setXYZ(i, 0.034 * v, 0.043 * v, 0.059 * v)
+  }
+  return hand
+}
+
+export function racingSleeves(mount, team, badges, number) {
+  const mat = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    envMapIntensity: 0.56,
+    map: gloveTexture(team, badges, 256, number),
+  })
+  const left = forearm(mount, -1, mat, trackProfile, 12)
+  const right = forearm(mount, 1, mat, trackProfile, 12)
+  return (angle) => {
+    left(angle)
+    right(angle)
+  }
+}
+
 export function driversArms(mount, pivot, badges, getTeam) {
   const knit = tile(
     paint(
@@ -677,26 +794,7 @@ export function driversArms(mount, pivot, badges, getTeam) {
     hand.name = s < 0 ? 'Downshift' : 'Upshift'
     pivot.add(hand)
     for (let j = 0; j < 4; j++) {
-      const y = [32, 10.7, -10.5, -30.3][j]
-      const end = [121, 119, 122, 128][j]
-      const slim = j === 3 ? 0.88 : 1
-      const d = digit(
-        [
-          [169, y * 0.92, 24, 5],
-          [174, y, 12, 10.8],
-          [174.6, y, 3, 11.1],
-          [173, y, -6, 10.85],
-          [166, y, -16, 10.9],
-          [157, y, -23, 10.5],
-          [146, y, -24, 10.25],
-          [end + 10, y, -21, 9.5],
-          [end + 6, y, -18.8, 8.4],
-          [end + 2.6, y, -16.8, 6.3],
-          [end + 0.7, y, -16.1, 3.7],
-          [end, y, -15.9, 0],
-        ].map(([x, y, z, r]) => [x, y, z, r * slim]),
-        s,
-      )
+      const d = finger(s, j)
       if (j === 0) {
         d.translate(-142 * s, -18, 22)
         mesh(hand, d, thumb).name = 'Index glove'
@@ -711,25 +809,7 @@ export function driversArms(mount, pivot, badges, getTeam) {
     ).name = 'Shift blade'
     // The heel is nested in the palm, then the thumb bends inward and
     // relaxes onto the inner lip beside the wheel controls.
-    panels.push(
-      digit(
-        [
-          [159, -11, 51, 10],
-          [149, -2, 52, 17],
-          [137, 10, 51, 17.3],
-          [124, 21, 47, 15],
-          [117, 26, 39, 13],
-          [114, 28, 32, 12],
-          [114, 28, 26, 10],
-          [114, 28, 23, 8.1],
-          [114, 28, 21, 5.7],
-          [114, 28, 20, 3.2],
-          [114, 28, 19.7, 0],
-        ],
-        s,
-        true,
-      ),
-    )
+    panels.push(thumbPad(s))
   }
   for (const [parts, mat] of [
     [fingers, thumb],

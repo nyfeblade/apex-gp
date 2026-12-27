@@ -45,7 +45,7 @@ The optional `desktop/` folder contains an Electron project for Original Teams. 
 - **Championship** starts a six-round season with one-lap qualifying, a required stop, a 12-driver points table and two entries per team. Select a team on the home screen before starting. Choose 3, 5 or 12 laps per round. Your qualifying grid and completed results save automatically in the same browser when storage is available. Return to Championship to continue. An unfinished race resumes from its grid. Resetting the championship requires confirmation.
 - **Grand Prix** supports quick starts in P8 and one-lap qualifying against eleven simulations on clear track. Race setup offers 1, 3, 5 or 12 laps. The five longer layouts add full distance. In races of at least 12 laps, fuel mass, consumption, stint length and tire wear affect strategy. Pit stops do not add fuel.
 - **Free drive** starts on an empty circuit with no countdown or lap limit. Use **Pause → Lap analysis** to review three sectors and your best clean lap. Service, recovery and barrier-contact laps are flagged. **Time trial** is a separate standing-start medal challenge.
-- Open **Race setup** for a circuit map and clear, sunset or rainy conditions. Rain reduces tire grip, cools tires faster and makes painted curbs slippery for the whole field. Ultra adds reflections. Conditions stay fixed during a session.
+- Open **Race setup** for a circuit map and clear, sunset or rainy conditions. Rain reduces tire grip, cools tires faster and makes painted curbs slippery for the whole field. Tyre spray and diffuser mist follow moving cars. High and Ultra show refracted droplets on the cockpit and onboard cameras, with a separate view for each local driver. Ultra adds track reflections. Conditions stay fixed during a session.
 
 | Round | Layout | Length | Weather | Full-distance GP |
 | --- | --- | --- | --- | --- |
@@ -228,7 +228,8 @@ The bake writes **media/car.dat** with vertex ambient occlusion and two levels o
 
 - **model.mjs** builds and bakes the OpenWeld car.
 - **circuits.js** and **course-data.js** define the layouts. **base.js**, **world.js** and **weather.js** render the venue and conditions.
-- **main.js**, **car.js**, **broadcast.js**, **post.js** and **particles.js** render the field, cameras and effects.
+- **main.js**, **car.js**, **broadcast.js**, **post.js** and **particles.js** render the field, cameras and effects. **car-rivals.js** batches the field by mechanical assembly and animates nearby drivers.
+- **sunlight.js** blends the moving and stationary shadow maps. **track-finish.js** and **pit-exterior.js** shade the track edges and garage bays. **rain-optics.js** refracts the mounted camera views in rain.
 - **helmet.js** builds and animates the driver’s helmet. **cockpit.js** and **drivers-arms.js** handle the moving gloves, steering wheel and dashboard display.
 - **originals.js** and **custom.js** define the fictional teams, colors, decals and driver numbers.
 - **session.js** exchanges control and telemetry packets with the fixed-step simulation in **race.js**, **dynamics.js**, **driver.js**, **racecraft.js**, **damage.js** and **collisions.js**. **corner-log.js** records corner comparisons from telemetry. **wreck.js** deforms the model and adds torn surfaces. **impact.js** renders the breakaway wing parts, smoke, sparks and debris.

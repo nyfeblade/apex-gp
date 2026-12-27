@@ -3,6 +3,53 @@
 import * as T from 'three'
 import { edge } from './course-data.js'
 
+// Recessed slot drains follow the inside edge of the service strip.
+// Fade the bars to their average metal coverage below a pixel in width.
+const gutter = `
+  float channelX=courseX-1.56;
+  float channel=abs(channelX);
+  float pixelM=min(.13,fwidth(courseX));
+  float pixelZ=min(1.,fwidth(courseZ));
+  float concrete=1.-smoothstep(.137,.153+pixelM,channel);
+  float drainZ=abs(fract(courseZ*.08333+.23)-.5)*12.;
+  float apron=1.-smoothstep(.51,.53+pixelZ,drainZ);
+  float slot=1.-smoothstep(.089,.103+pixelM,channel);
+  float bars=smoothstep(.244,.382,abs(fract(courseZ*24.)-.5));
+  bars=mix(bars,.39,smoothstep(.007,.023,pixelZ));
+  float ribs=1.-smoothstep(.006,.013+pixelM,channel);
+  float joint=abs(fract(courseZ*.5)-.5)*2.;
+  float scored=(1.-smoothstep(.003,.012+pixelZ,joint))*min(1.,.029/max(.002,pixelZ));
+  vec3 stoneColour=vec3(.235,.222,.206)*clamp(.45+stone.g*6.45,.41,1.19)*(1.-.51*scored);
+  float cover=mix(.018,.132,max(ribs,bars));
+  float frame=smoothstep(.078,.119+pixelM,channel);
+  vec3 metalColour=vec3(.916,.96,1.)*mix(cover,.162,frame)*clamp(.59+stone.g*5.5,.52,1.13);
+  vec3 gutterColour=mix(stoneColour,metalColour,apron*max(slot,1.-frame));
+  diffuseColor.rgb=mix(diffuseColor.rgb,gutterColour,concrete*(1.-smoothstep(.07,.29,pixelM)));
+`
+
+export function grassShoulder(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <map_fragment>',
+    `
+    vec3 stone=texture2D(map,vMapUv).rgb;
+    vec2 track=vMapUv*(3.68/1.18);
+    float courseX=abs(track.x)-${edge.toFixed(3)};
+    float courseZ=track.y;
+    float fold=texture2D(map,track*.076).r;
+    float clumps=texture2D(map,track*.873).r;
+    float strip=smoothstep(-.24,.23,sin(track.y*.95+track.x*.27));
+    float seedBed=smoothstep(.141,.237,fold+.32*(clumps-.154));
+    float wall=12.35-abs(track.x);
+    float lawn=smoothstep(1.57,2.06,courseX+.91*clumps)*smoothstep(.1,.63,wall+.83*clumps);
+    vec3 grass=stone*mix(vec3(.436,.988,.71),vec3(.794,.87,.62),seedBed);
+    grass*=(.82+.126*strip+1.91*(clumps-.145));
+    vec3 dirt=stone*vec3(.87,.63,.48);
+    diffuseColor.rgb=mix(dirt,grass,lawn)*(.44+.56*smoothstep(.0,.53,wall));
+    ${gutter}
+    `,
+  )
+}
+
 // Apply wear in the material so it follows both the lighting and the
 // changing slope of each kerb block. Includes the white lines in the pit.
 export function roadPaint(shader) {
@@ -24,6 +71,17 @@ export function roadPaint(shader) {
   float courseZ=vMapUv.y*3.68;
   float pickup=0.;
   float wear=0.;
+  if(zone.x<.5&&zone.z>.5){
+    // Grid and pit paint sink into the stone. Coarse, directional
+    // tyre residue continues across consecutive checks on the line.
+    float stress=exp(-pow(abs((courseX+${edge.toFixed(3)})-2.9)*.65,2.));
+    float tread=texture2D(map,vec2(vMapUv.x*3.14,vMapUv.y*.19)).g;
+    float flakes=texture2D(map,vMapUv*3.8).g;
+    float dash=clamp(.14+(.047-tread)*7.6,.0,.54);
+    float chip=1.-smoothstep(.014,.037,flakes*.58+stone.g*.42);
+    wear=clamp(.73*chip+.08+.6*dash*stress,.02,.82);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.073,.075,.077),wear);
+  }
   if(zone.x>.5){
     // Tyre film from cars clipping the inside of a bend, air gaps at
     // the ends of cast slabs and embedded grit in the white paint.
@@ -34,9 +92,9 @@ export function roadPaint(shader) {
     float grit=texture2D(map,vMapUv*5.32).g;
     float ridge=texture2D(map,vec2(groove*.29,courseZ*.007)).r;
     float contact=1.-smoothstep(.13,.89,abs(groove-.49-.16*slow));
-    float traffic=.44+.56*zone.z;
+    float traffic=.44+.56*max(0.,zone.z);
     float deposit=clamp(1.38-grain.y*12.-ridge*5.,.22,1.);
-    float footprint=.22+.78*contact;
+    float footprint=.28+.72*contact;
     pickup=footprint*traffic*deposit*(.53+.22*slow);
     wear=footprint*traffic*(1.-smoothstep(.016,.042,mix(grit,grain.x,.38)))*scaleFade;
     vec3 binder=vec3(.154,.137,.124)*clamp(stone.g*18.,.27,1.6);
@@ -55,8 +113,11 @@ export function roadPaint(shader) {
       float chipped=corner*(1.-smoothstep(.025,.083,grit))*scaleFade;
       diffuseColor.rgb=mix(diffuseColor.rgb,binder,.82*chipped);
     }else if(zone.x>2.5){
-      float edgeGrime=smoothstep(3.42,4.88,courseX);
-      diffuseColor.rgb*=1.-.29*edgeGrime;
+      float edgeGrime=smoothstep(3.63,4.98,courseX)*(1.-smoothstep(5.0,6.1,courseX));
+      diffuseColor.rgb*=1.-.39*edgeGrime;
+      if(zone.z>=0.){
+        ${gutter}
+      }
     }
   }
   `,

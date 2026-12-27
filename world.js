@@ -1,5 +1,11 @@
+import { garageColor, pitExterior, sheet } from './pit-exterior.js'
 import { contactSurface } from './road-contact.js'
-import { barrierMaterial, roadPaint, scrubTexture } from './track-finish.js'
+import {
+  barrierMaterial,
+  roadPaint,
+  grassShoulder,
+  scrubTexture,
+} from './track-finish.js'
 import {
   layout,
   station,
@@ -465,12 +471,12 @@ function roadMat(tex) {
   })
   mat.onBeforeCompile = (s) => {
     s.vertexShader =
-      'varying float lane;\n' +
+      'varying vec3 run;\n' +
       s.vertexShader.replace(
         '#include <color_vertex>',
-        'lane=color.r;vColor=vec3(1.);',
+        'run=color;vColor=vec3(1.);',
       )
-    s.fragmentShader = 'varying float lane;\n' + s.fragmentShader
+    s.fragmentShader = 'varying vec3 run;\n' + s.fragmentShader
     s.uniforms.raceAsphalt = { value: tex.track }
     s.uniforms.raceN = { value: tex.trackNormal }
     s.fragmentShader =
@@ -486,7 +492,7 @@ function roadMat(tex) {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor=clamp(roughnessFactor-.118*build+.73*(lines-.05)+side*.055-.21*tar,.44,.95);`,
+    roughnessFactor=clamp(roughnessFactor-.108*build-.071*polish+.82*(lines-.05)+side*.055-.19*tar+.073*launch,.41,.95);`,
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <map_fragment>',
@@ -494,12 +500,14 @@ function roadMat(tex) {
  vec4 t = texture2D(map,vMapUv);
  float x=(vMapUv.x*3.68);
  float z=vMapUv.y*3.68;
- float racepath = x-lane;
+ float racepath=x-run.x;
+ float pressure=run.y;
+ float trackM=run.z;
  float striation=texture2D(map,vec2(racepath*.23,z*.014)).g;
  float build=1.-smoothstep(1.6,3.7,abs(racepath)+2.*striation);
  // Wheel paths follow the racing line. Coarse and fine layers use
  // different scales so small stone clusters survive at the driver's feet.
- float side=smoothstep(5.55,7.5,abs(x));
+ float side=smoothstep(${(edge - 1.82).toFixed(3)},${edge.toFixed(3)},abs(x));
  float lines=texture2D(map,vec2(x*.81,z*.018)).r;
  float patches=texture2D(map,vMapUv*.113).r;
  float aggregate=texture2D(raceAsphalt,vMapUv*.88).r;
@@ -507,20 +515,43 @@ function roadMat(tex) {
  float longGrain=texture2D(map,vec2(x*.257,z*.027)).g;
  float traffic=clamp(1.11+.92*(rubber-.023)-2.99*(longGrain-.061)-4.46*(striation-.06),.43,1.29);
  float band=(abs(racepath)-.85+.029*sin(.24*z));
- float burn=1.-traffic*(.223*build+.187*exp(-band*band*4.2));
+ float polish=exp(-band*band*3.4);
+ float burn=1.-traffic*(.191*build+.164*polish)*(.84+.73*pressure);
+ // Paired launch marks behind the paint, aligned to the rear contact
+ // patches. Vary slip duration and exit angle independently per grid row.
+ float launch=0.;
+ if(trackM>-157. && trackM<5.){
+    float slot=(trackM+9.91+(x>0.?${gridSpacing.toFixed(2)}:0.))/(2.*${gridSpacing.toFixed(2)});
+    float row=floor(slot+.1);
+    float travel=(slot-row)*2.*${gridSpacing.toFixed(2)};
+    float seed=fract(5.127*row+sign(x)*.34+.14);
+    float pull=travel*(seed-.46)*.042;
+    float slip=abs(abs(abs(x)-2.9+pull)-.816);
+    float tracks=1.-smoothstep(.11,.246,slip+clamp(lines-.06,-.05,.05));
+    float tail=1.-smoothstep(1.04,4.7+6.2*seed,travel);
+    float film=clamp(.47+3.*(patches-.056)-8.9*(lines-.055),.065,.87);
+    launch=tracks*tail*smoothstep(-.48,.18,travel)*film*step(-8.5,row)*step(row,.5);
+ }
+ // Fine parallel scoring and broad discolouration from paver runs.
+ float runTint=clamp(4.9*(longGrain-.061)+3.54*(patches-.061)+.46,.0,1.);
+ float textureBand=.84+.16*clamp((.126-lines)*15.,.22,1.36);
  vec3 surface=vec3(.989,.992,1.)*(t.g*.77+aggregate*1.23);
  float macro=texture2D(map,vMapUv*.042+vec2(.527,.21)).g;
  float contrast=clamp(.164+patches*3.45+lines*2.2+rubber*3.4+striation*1.72+longGrain*3.35+macro*2.95,.5,1.59);
  // Worn construction seams in the asphalt, interrupted by resurfacing.
  float offset=.014*sin(z*.92)+.018*sin(z*.27)+.137*(lines-.06);
  float joint=fract((x+offset)*.239+.54);
- float seamWidth=clamp(fwidth(joint),.0008,.1);
+ float seamWidth=clamp(fwidth(x)*.239,.0008,.1);
  float seam=1.-smoothstep(.0006,.0036+seamWidth,min(joint,1.-joint));
  float tar=seam*clamp(.85+4.5*(patches-.06)-.43*sin(z*.087),.06,1.)*min(.32,.0012/seamWidth);
  float scar=abs(fract(z*.027+.003*sin(x*2.)+.015*(aggregate-.02))-.52);
  float repair=(1.-smoothstep(.0007,.0025,scar))*(1.-smoothstep(.004,.027,fwidth(scar)));
- float shoulder=smoothstep(5.81,7.72,abs(x));
- diffuseColor.rgb*=surface*contrast*burn*(1.+.076*side)*(1.-tar-.128*repair)*(1.-shoulder*.23);
+ float course=fract((x+.14*sin(.04*z))*.239+.54);
+ float paving=mix(.932,1.051,smoothstep(.0,.017,course)*(1.-smoothstep(.78,1.,course)));
+ float fine=clamp(aggregate*12.-.22,-.13,.28);
+ vec3 tint=mix(vec3(1.058,1.008,.966),vec3(.925,.964,1.024),clamp(runTint+side*.22,.0,1.));
+ diffuseColor.rgb*=surface*contrast*burn*tint*paving*(1.-.68*launch);
+ diffuseColor.rgb*=textureBand*(1.+fine)*(1.-.47*side*side)*(1.-tar-.16*repair);
 
  `,
     )
@@ -595,6 +626,7 @@ function circuit(scene, tex) {
     beams = new Buff(barrierMaterial(rails.clone(), false)),
     metal = new Buff(rails),
     fence = new Buff(chain, false)
+  grass.mat.onBeforeCompile = grassShoulder
   const zones = [],
     panels = [],
     laps = []
@@ -632,6 +664,15 @@ function circuit(scene, tex) {
   const surfaceZone = (tag, stress) => {
     for (const along of [0, 0, 1, 1]) zones.push(tag, along, stress)
   }
+  const barrierOffset = (s, side) => {
+    if (side > 0) {
+      if (s < 147 || s > length - 133) return 9.1
+      if (s < 213 || s > length - 229) return 21
+    }
+    return 12.35
+  }
+  const stress = (m) => clamp(Math.abs(bend(m, 16)) * 89, 0, 1)
+  let here = stress(0)
   for (let i = 0; i < steps; i++) {
     const s = i * h,
       next = road(s + h),
@@ -667,8 +708,16 @@ function circuit(scene, tex) {
     strip(tarmac, -edge - 0.4, edge + 0.4, 0, 0, white)
     const path = lineAt(s),
       pathEnd = lineAt(s + h)
-    for (let j = 0; j < 4; j++)
-      tarmac.col[tarmac.col.length - 12 + j * 3] = j >= 2 ? pathEnd : path
+    // Recover physical metres at the start/finish seam independently
+    // of the texture tiling. Carry lateral load across adjacent patches.
+    const there = stress(s + h)
+    const distance = s > length / 2 ? s - length : s
+    for (let j = 0; j < 4; j++) {
+      const n = tarmac.col.length - 12 + j * 3
+      tarmac.col[n] = j >= 2 ? pathEnd : path
+      tarmac.col[n + 1] = j >= 2 ? there : here
+      tarmac.col[n + 2] = j >= 2 ? distance + h : distance
+    }
     for (let l of [-1, 1]) {
       let w = (x) => l * (x >= 7.2 && x <= 8.61 ? x + edge - 7.2 : x)
       const hasKerb = (index) =>
@@ -751,8 +800,9 @@ function circuit(scene, tex) {
           kerbEnd(a(lipX, crest - 0.009), a(w(8.61), 0), a(lipX, lip - 0.009))
         }
       } else strip(lines, w(7.39), w(8.61), 0.002, 0, 0x686b72, 1, load)
-      const pit = l === 1 && (s < 147 || s > length - 133)
-      const gate = l === 1 && !pit && (s < 213 || s > length - 229)
+      const wall = barrierOffset(s, l)
+      const pit = wall === 9.1
+      const gate = wall === 21
       strip(
         pit || gate || kerb ? lines : grass,
         w(8.61),
@@ -762,22 +812,31 @@ function circuit(scene, tex) {
         pit || gate ? 0 : -0.025,
         pit || gate ? 0x62666e : kerb ? 0x22746a : 0xffffff,
         3,
-        load,
+        pit || gate ? -1 : load,
       )
-      if (kerb && !pit)
+      if (kerb && !pit && !gate)
         for (let j = 0; j < 2; j++)
           strip(
             lines,
-            w(8.94 + j * 0.37),
-            w(9.16 + j * 0.37),
+            l * (edge + 1.84 + j * 0.36),
+            l * (edge + 2.04 + j * 0.36),
             0.006,
             0.006,
             0xf0ede5,
             3,
-            load,
+            -1,
           )
-      const wall = pit ? 9.1 : gate ? 21 : 12.35
-      let board = s < 185 || s > length - 198 || Math.floor(s / 115) % 3 === 1
+      // Switch between Armco and signs only on complete three-panel
+      // bays. Restart the atlas at the timing line after the final bay.
+      const bay = i - (i % 3)
+      const acrossGate =
+        barrierOffset(bay * h, l) !== barrierOffset((bay + 2) * h, l)
+      const board =
+        !acrossGate &&
+        bay + 3 <= steps &&
+        (bay * h < 185 ||
+          bay * h > length - 198 ||
+          Math.floor((bay * h) / 115) % 3 === 1)
       strip(walls, w(wall), w(wall), -4.15, 1.06, 0x929499)
       strip(walls, w(wall), w(wall + 0.36), 1.06, 1.06, cream)
       if (!board) {
@@ -816,7 +875,7 @@ function circuit(scene, tex) {
           b(x, 3.57),
           a(x, 3.57),
           white,
-          [0, 0, 1.04, 1.87],
+          [0, 0, 1, 1.87],
         )
         // Join the return of the debris screen to the upper cable.
         fence.quad(
@@ -825,7 +884,7 @@ function circuit(scene, tex) {
           b(w(12.04), 4.16),
           a(w(12.04), 4.16),
           white,
-          [0, 0, 1.04, 0.56],
+          [0, 1.87, 1, 2.43],
         )
         if (i % 3 === 0) {
           pole(metal, a(x, 1), a(x, 3.61), 0.047, 0x53565b, 4)
@@ -840,6 +899,7 @@ function circuit(scene, tex) {
     grassStart[i + 1] = grass.ix.length
     paintStart[i + 1] = lines.ix.length
     current = next
+    here = there
   }
   for (let s = -132; s < 147; s += 6) {
     for (let y of [1.51, 1.92])
@@ -854,8 +914,9 @@ function circuit(scene, tex) {
       at(s + d, x + w / 2, y),
       at(s + d, x - w / 2, y),
       c,
-      [0, 0, w, d],
+      [(x - w / 2) / 3.68, s / 3.68, (x + w / 2) / 3.68, (s + d) / 3.68],
     )
+    surfaceZone(0, 1)
   }
   for (let s = -131; s < 147; s += 3) {
     rect(s, 12, 0.13, 3, white, 0.002)
@@ -873,8 +934,9 @@ function circuit(scene, tex) {
         at(s + side, x(i + 1) + 0.16, 0.003),
         at(s + side, x(i + 1), 0.003),
         white,
-        [0, 0, 0.1, 1],
+        [x(i) / 3.68, s / 3.68, (x(i) + 0.16) / 3.68, (s + side) / 3.68],
       )
+      surfaceZone(0, 1)
     }
   for (let j = 0; j < 18; j++) {
     let x = j % 2 ? 2.9 : -2.9,
@@ -883,9 +945,16 @@ function circuit(scene, tex) {
     for (let l of [-1, 1]) rect(s - 1.85, x + l * 1.435, 0.111, 1.85, white)
     rect(s - 1.23, x, 1.3, 0.11, 0xf3bf0d)
   }
+  const square = edge / 18
   for (let j = 0; j < 36; j++)
     for (let i = 0; i < 3; i++)
-      rect(i * 0.4, j * 0.4 - 7, 0.4, 0.4, (i + j) % 2 ? white : 0x161516)
+      rect(
+        i * square,
+        (j + 0.5) * square - edge,
+        square,
+        square,
+        (i + j) % 2 ? white : 0x161516,
+      )
   for (let j = 0; j < 16; j++) rect(-123 + j * 18, 6.29, 0.14, 10, white)
   const rubberStrips = new Buff(
     new T.MeshBasicMaterial({
@@ -1015,13 +1084,9 @@ function circuit(scene, tex) {
   )
   paintMesh.receiveShadow = true
   paintMesh.name = 'Kerbs and markings'
-  const surfaceData = new Float32Array(
-    paintMesh.geometry.attributes.position.count * 3,
-  )
-  surfaceData.set(zones)
   paintMesh.geometry.setAttribute(
     'finishZone',
-    new T.BufferAttribute(surfaceData, 3),
+    new T.Float32BufferAttribute(zones, 3),
   )
   sectors(paintMesh)
   const panelMesh = (buffer, data, label) => {
@@ -1425,12 +1490,65 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
             undefined,
             0.32,
           )
-          pole(bars, a(z, 2.42, -0.72), a(z, top + 1.1, depth), 0.044, cream)
+          // Close the end rake with a continuous guardrail and struts.
+          for (const rail of [0.58, 1.08])
+            pole(
+              bars,
+              a(z, 1.34 + rail, -0.72),
+              a(z, top - 0.1 + rail, depth),
+              0.044,
+              cream,
+            )
+          for (let k = 1; k < rows; k += 2) {
+            const y = lerp(1.34, top - 0.1, k / rows),
+              w = lerp(-0.72, depth, k / rows)
+            pole(bars, a(z, y - 0.38, w), a(z, y + 1.08, w), 0.037, cream, 4)
+          }
+          // The underside and outside fascia meet along the two truss
+          // chords, including the triangular return at the eaves.
+          mass.quad(
+            q(0, 0),
+            q(8, 0),
+            q(8, 1),
+            q(0, 1),
+            0x647282,
+            undefined,
+            0.68,
+          )
+          mass.quad(
+            q(0, 0),
+            q(8, 0),
+            a(z, top + 3.48, depth + 0.9),
+            a(z, top + 2.19, -2.8),
+            0xc6cbd1,
+          )
+          pole(
+            bars,
+            a(z, top + 2.19, -2.8),
+            a(z, top + 3.48, depth + 0.9),
+            0.06,
+            cream,
+            5,
+          )
         }
       }
       surface(top + 2.19, -2.8, top + 3.48, depth + 0.9, 0xa9b4be)
       surface(top + 1.76, -2.8, top + 2.3, -2.8, j % 4 ? 0xc5ccd4 : red)
-      surface(top + 1.74, -2.8, top + 1.82, -2.8, 0x333d49)
+      // Drip edge, rear gutter and the longitudinal beam across the
+      // back row keep the canopy closed from trackside cameras.
+      surface(top + 1.74, -2.806, top + 1.82, -2.806, 0x333d49)
+      surface(top + 1.74, -2.806, top + 1.74, -2.52, 0x414855)
+      surface(top + 3.48, depth + 0.9, top + 3.26, depth + 0.9, 0x8796a2)
+      surface(top + 3.26, depth + 0.9, top + 3.25, depth + 0.03, 0x454b58)
+      surface(top + 2.85, depth + 0.06, top + 3.32, depth + 0.06, 0x4b5261)
+      pole(
+        bars,
+        a(-4.1, top + 1.07, depth),
+        a(4.1, top + 1.07, depth),
+        0.041,
+        cream,
+        4,
+      )
       for (const u of [0.1, 0.37, 0.65, 0.91]) {
         const w = lerp(-2.8, depth + 0.9, u),
           h = top + 2.16 + u * 1.29
@@ -1504,6 +1622,15 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
     }),
     false,
   )
+
+  const bayPanel = new Buff(
+    makeMat({ map: pitExterior(), roughness: 0.42, metalness: 0.2 }),
+    false,
+  )
+  const drawers = sheet(512, 1344, 256, 256),
+    grille = sheet(768, 1344, 256, 256)
+  const flightCases = sheet(512, 1600, 512, 256),
+    cladding = sheet(0, 1856, 1024, 192)
   for (let i = 0; i < 26; i++) {
     const { p, r, f } = road(-93 + i * 8, 22)
     const z = (x, y, t = 0) =>
@@ -1516,98 +1643,329 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
       cube(buf, z(x, y, t), w, h, l, c, r, f)
     footprints.push([z(4, 0), 8])
     const open = i >= 3 && i <= 20
-    const group = Math.floor((i - 3) / 3)
-    const accent = open
-      ? [0xdc2137, 0x396abd, 0xeda21f, 0x068275, 0x3e9fd7, 0x963854][group]
-      : 0x697581
+
+    const accent = garageColor(i)
+    const duty = i % 3
+    const service = open && duty === 1
+    const panel = (x, y, t, w, h, uv, tint = white, bounce = 0.84) =>
+      bayPanel.quad(
+        z(x, y - h / 2, t + w / 2),
+        z(x, y - h / 2, t - w / 2),
+        z(x, y + h / 2, t - w / 2),
+        z(x, y + h / 2, t + w / 2),
+        tint,
+        uv,
+        bounce,
+      )
+
+    // The fascia flashings abut the next bay. Draw the visible folds
+    // only, without five hidden faces on every continuous metal band.
+    function trim(x, y, height, tint, l = 8) {
+      const h = height * 0.5,
+        t = l * 0.5
+      bars.quad(
+        z(x, y - h, t),
+        z(x, y - h, -t),
+        z(x, y + h, -t),
+        z(x, y + h, t),
+        tint,
+        undefined,
+        0.68,
+      )
+    }
     // Depth, concrete apron and a continuous lintel behind the sign band.
     part(mass, 7, -1.62, 0, 15, 3.19, 8.01, 0x67707a)
     part(mass, 8.2, 1.97, 0, 4.5, 4.1, 8, 0x30343f)
+
     part(mass, 1.67, 3.66, 0, 8.8, 0.63, 8, 0x434852)
-    part(bars, -2.71, 3.39, 0, 0.26, 0.63, 8, 0x242b38)
-    part(bars, -0.085, 3.12, 0, 0.17, 0.52, 7.65, accent)
+    part(bars, -2.705, 3.41, 0, 0.282, 0.86, 8, 0x1e2530)
+    // Recessed LED number band, keyed to the team on the opposite pit wall.
+    panel(
+      -2.89,
+      3.36,
+      0,
+      6.39,
+      0.73,
+      sheet((i % 2) * 512, (i >> 1) * 64, 512, 64),
+    )
+    part(bars, -2.84, 2.99, 0, 0.156, 0.062, 7.96, accent)
+    part(bars, -0.085, 3.12, 0, 0.17, 0.52, 7.65, 0x242c38)
+    trim(-0.19, 2.93, 0.1, accent, 7.65)
     for (const d of [-1, 1]) {
-      part(mass, 2.96, 1.75, 3.89 * d, 6.17, 3.61, 0.22, 0x939aa3)
-      part(bars, -0.23, 1.44, 3.78 * d, 0.52, 2.96, 0.18, 0x404756)
+      part(mass, 2.96, 1.75, 3.89 * d, 6.17, 3.61, 0.22, 0x525962)
+      part(bars, -0.23, 1.44, 3.78 * d, 0.52, 2.96, 0.18, 0x303745)
+      // Keep all structural feet behind the working area of the crew.
+      const t = 3.835 * d
+      part(bars, -1.34, 1.79, t, 0.32, 3.72, 0.327, 0x53606b)
+      part(bars, -1.36, 0.22, t, 0.445, 0.49, 0.326, 0x1d222a)
+      part(bars, -1.35, 0.52, t, 0.394, 0.105, 0.322, open ? accent : 0xecad32)
+      part(bars, -1.34, 2.46, t, 0.35, 0.14, 0.346, 0xd2d2cb)
+      bars.quad(
+        z(-1.513, 0.66, t + 0.079),
+        z(-1.513, 0.66, t - 0.079),
+        z(-1.513, 2.36, t - 0.079),
+        z(-1.513, 2.36, t + 0.079),
+        ink,
+      )
     }
+    // Reveal from the pit apron into the garage. The darkened outer
+    // threshold also grounds the front pillars outside shadow coverage.
+    mass.quad(
+      z(0, 0.018, 4),
+      z(0, 0.018, -4),
+      z(-2.13, 0.044, -4),
+      z(-2.13, 0.044, 4),
+      0x525664,
+      undefined,
+      0.12,
+    )
+    // Bevel the outside edge down onto the service slab.
+    mass.quad(
+      z(-2.13, 0.044, 4),
+      z(-2.13, 0.044, -4),
+      z(-2.29, 0, -4),
+      z(-2.29, 0, 4),
+      0x525664,
+    )
     if (!open) {
-      part(mass, 0.02, 1.54, 0, 0.16, 3.11, 7.53, 0x3f454c)
-      for (let j = 1; j < 11; j++)
-        part(bars, -0.078, j * 0.28, 0, 0.068, 0.045, 7.5, grey)
+      part(bars, 0.02, 1.54, 0, 0.16, 3.11, 7.53, 0x3f454c)
+      panel(
+        -0.079,
+        1.402,
+        0,
+        7.41,
+        2.85,
+        sheet(0, 1344, 512, 256),
+        [0xc0c6cf, 0xa6acb1, 0xc8c5c1][duty],
+      )
+      for (const t of [-3.48, 3.48])
+        part(bars, -0.108, 1.44, t, 0.078, 2.86, 0.054, grey)
     } else {
-      part(bars, 3, 0.008, 0, 6.01, 0.028, 7.57, 0x46525e)
-      part(mass, 5.48, 1.53, 0, 1.19, 3.14, 7.43, 0x151b25)
-      part(bars, 4.85, 2.58, 0, 0.084, 0.22, 7.45, accent)
+      bayPanel.quad(
+        z(-0.04, 0.023, 3.78),
+        z(-0.04, 0.023, -3.78),
+        z(5, 0.023, -3.78),
+        z(5, 0.023, 3.78),
+        white,
+        sheet(0, 1600, 512, 256),
+      )
+      part(bars, -0.052, 0.012, 0, 0.055, 0.03, 7.6, grey)
+      part(mass, 5.48, 1.53, 0, 1.19, 3.14, 7.43, 0x111722)
+      trim(4.836, 2.58, 0.12, accent, 7.45)
       for (const d of [-1, 1]) {
-        part(mass, 2.13, 1.02, 3.27 * d, 4.41, 2.08, 0.85, 0x292e33)
+        part(bars, 2.13, 1.02, 3.27 * d, 4.41, 2.08, 0.85, 0x3f464d)
         part(bars, 2.13, 1.08, 3.27 * d, 4.58, 0.086, 1.04, 0xa3acb7)
         part(bars, 2.13, 1.89, 2.82 * d, 4.39, 0.094, 0.058, accent)
+        panel(-0.087, 0.56, 3.27 * d, 0.81, 0.92, drawers)
+        panel(-0.087, 1.6, 3.27 * d, 0.81, 0.89, grille)
+        for (let k = 0; k < 4; k++) {
+          const a = 0.03 + k * 1.06
+          const p = (x, y) => z(x, y, 2.838 * d)
+          bayPanel.quad(
+            p(a, 0.12),
+            p(a + 1.048, 0.12),
+            p(a + 1.048, 1),
+            p(a, 1),
+            white,
+            drawers,
+          )
+        }
         for (const depth of [1.17, 3.78]) {
           part(luminaires, depth, 3.29, d * 1.79, 0.164, 0.087, 3.37, white)
           part(bars, depth, 3.33, d * 1.79, 0.32, 0.042, 3.61, ink)
         }
       }
-      for (let j = 0; j < 3; j++) {
-        const u = 2.41 * j - 2.41
-        const off = (i + j) % 4
+      // Overhead hose bridge and tubular hangers in each working box.
+      if (service) {
+        for (const d of [-1, 1]) {
+          const t = d * 2.09
+          part(bars, 1.01, 2.999, t, 0.062, 0.66, 0.062, grey)
+          part(bars, 1.01, 2.68, t, 0.37, 0.21, 0.52, ink)
+          pole(bars, z(1, 2.6, t), z(1.57, 0.26, t + 0.36 * d), 0.028, ink)
+          pole(
+            bars,
+            z(1.57, 0.26, t + 0.36 * d),
+            z(2.02, 0.06, t + 0.31 * d),
+            0.027,
+            ink,
+          )
+          part(luminaires, 0.816, 2.68, t, 0.025, 0.074, 0.43, white)
+        }
+        part(bars, 1, 2.73, 0, 0.272, 0.18, 4.65, 0x5d6773)
+        part(bars, 0.864, 2.74, 0, 0.03, 0.078, 3.59, accent)
+        part(luminaires, 1, 2.63, 0, 0.18, 0.04, 3.26, white)
+      }
+      const monitor = (x, y, t, w, h, j) => {
+        const v = ((i + j) % 4) * 0.25
+        part(bars, x + 0.059, y, t, 0.1, h + 0.084, w + 0.084, 0x0b1018)
         equipment.quad(
-          z(4.79, 1.04, u + 1.115),
-          z(4.79, 1.04, u - 1.115),
-          z(4.79, 2.18, u - 1.115),
-          z(4.79, 2.18, u + 1.115),
+          z(x, y - h / 2, t + w / 2),
+          z(x, y - h / 2, t - w / 2),
+          z(x, y + h / 2, t - w / 2),
+          z(x, y + h / 2, t + w / 2),
           white,
-          [0, 0.25 * off + 0.006, 1, 0.25 * off + 0.244],
+          [0, v + 0.006, 1, v + 0.244],
         )
-        part(luminaires, 4.76, 2.38, u, 0.084, 0.044, 1.91, white)
+      }
+      for (let j = 0; j < 3; j++) {
+        const u = 1.81 * j - 1.81
+        if (!duty || (service && j === 1))
+          monitor(4.754, 1.73, u, 1.61, 0.81, j)
+        else panel(4.789, 1.73, u, 1.67, 1.23, flightCases)
+        panel(4.788, 0.537, u, 1.76, 0.91, flightCases)
+        part(luminaires, 4.76, 2.38, u, 0.084, 0.045, 1.62, white)
+      }
+      // Alternate instrumentation benches and mobile cases with the
+      // tyre racks. The middle door remains clear for car service.
+      const chest = (t, n, height, monitors) => {
+        const x = service ? -0.23 : -0.47,
+          w = n * 0.89
+        part(bars, x, 0.093, t, 1.04, 0.15, w - 0.12, 0x0a111a)
+        part(bars, x, height * 0.5 + 0.071, t, 0.91, height - 0.12, w, 0x212837)
+        part(bars, x, height + 0.035, t, 0.986, 0.07, w + 0.039, 0x98a2ae)
+        part(bars, x - 0.465, height - 0.044, t, 0.065, 0.054, w, accent)
+        for (let j = 0; j < n; j++) {
+          const u = t + 0.89 * (j - (n - 1) * 0.5)
+          panel(
+            x - 0.466,
+            height * 0.5 + 0.026,
+            u,
+            0.86,
+            height - 0.25,
+            drawers,
+          )
+          if (monitors) {
+            part(bars, x + 0.05, height + 0.16, u, 0.09, 0.28, 0.108, ink)
+            monitor(x - 0.08, height + 0.446, u, 0.759, 0.436, j)
+            part(bars, x - 0.285, height + 0.084, u, 0.18, 0.033, 0.49, ink)
+          }
+        }
+      }
+      chest(-2.05, service ? 1 : 2, 0.95, duty !== 2)
+      if (!duty) {
+        chest(1.53, 3, 1.04, true)
+      } else if (service) {
+        chest(2.08, 1, 1.31, false)
+        part(bars, -0.21, 1.72, 2.08, 0.84, 0.734, 0.86, ink)
+        panel(-0.646, 1.713, 2.08, 0.79, 0.676, grille)
+      } else {
+        for (let j = 0; j < 2; j++) {
+          const t = 0.76 + j * 1.51
+          part(bars, -0.275, 0.574, t, 0.93, 1.11, 1.458, 0x23303d)
+          for (let k = 0; k < 2; k++)
+            panel(-0.756, 0.316 + 0.513 * k, t, 1.401, 0.471, flightCases)
+          part(bars, -0.275, 1.112, t, 0.94, 0.054, 1.46, accent)
+          for (let k = 0; k < 4; k++) {
+            const u = t - 0.534 + 0.351 * k
+            // The unseen inner faces of the compound stripes are omitted.
+            pole(
+              bars,
+              z(-0.275, 1.477, u - 0.171),
+              z(-0.275, 1.477, u + 0.171),
+              0.349,
+              0x1b1c21,
+              16,
+            )
+            const edge = (a, s) =>
+              z(
+                -0.275 - 0.352 * Math.cos(a),
+                1.477 + 0.352 * Math.sin(a),
+                u + 0.019 * s,
+              )
+            for (let m = -4; m < 6; m++) {
+              const a = (m * PI) / 8,
+                b = a + PI / 8
+              bars.quad(
+                edge(a, 1),
+                edge(a, -1),
+                edge(b, -1),
+                edge(b, 1),
+                [red, 0xedbb32, white][(i + j) % 3],
+                undefined,
+                0.8,
+              )
+            }
+          }
+          // Side protection plates over the wheel ends.
+          for (const d of [-1, 1])
+            part(
+              bars,
+              -0.275,
+              1.48,
+              t + 0.708 * d,
+              0.76,
+              0.716,
+              0.043,
+              0x373f4b,
+            )
+        }
       }
     }
-    for (let y of [4.1, 7.94, 11.4])
-      part(mass, 4, y, 0, 13.6, 0.47, 8.01, cream)
-    for (let y of [5.96, 9.71]) {
+    for (const y of [4.1, 7.94, 11.4])
+      part(mass, 4, y, 0, 13.6, 0.47, 8.01, 0x767e86)
+    for (const y of [5.96, 9.71]) {
       part(glass, 4.85, y, 0, 12.43, 3.34, 7.995, white)
-      for (let t of [-4, -2, 0, 2])
-        part(bars, -1.43, y, t, 0.13, 3.6, 0.092, grey)
-      part(bars, -1.43, y + 0.93, 0, 0.122, 0.078, 8, 0x5e6870)
-      part(
-        mass,
-        -2.66,
-        y - 1.26,
+      const k = (i + (y > 7 ? 2 : 0)) % 4
+      panel(
+        -1.387,
+        y,
         0,
-        0.18,
-        0.63,
         8,
-        i % 5 === 0 ? red : 0xdededf,
+        3.38,
+        sheet((k % 2) * 512, 832 + (k >> 1) * 256, 512, 256),
       )
+      for (const t of [-4, -2, 0, 2])
+        part(bars, -1.464, y, t, 0.14, 3.6, 0.079, 0x313842)
+      part(bars, -1.463, y + 0.934, 0, 0.166, 0.068, 8, 0x343a43)
+      part(bars, -2.66, y - 1.26, 0, 0.18, 0.63, 8, 0x3c4754)
+      part(bars, -2.52, y + 1.644, 0, 0.499, 0.235, 8, 0x343d48)
+      trim(-2.782, y + 1.538, 0.04, 0xd6d7cf, 6.7)
+      // Deep aluminium solar fins at the divisions between hospitality suites.
+      if (!duty)
+        for (const t of [-3.9, -3.58, -3.26])
+          part(bars, -1.74, y, t, 0.681, 3.39, 0.076, 0x90999e)
     }
     const n = Math.floor(i / 3) % 8
-    ads.quad(
-      z(-2.87, 3.71, 4),
-      z(-2.87, 3.71, -4),
-      z(-2.87, 4.93, -4),
-      z(-2.87, 4.93, 4),
-      white,
-      [0, 1 - (n + 0.98) / 8, 1, 1 - (n + 0.02) / 8],
-    )
-    // Folded sheet-metal canopy, posts under the edge and a cable stay.
-    const high = i % 2 ? 14.06 : 14.77
+    if (duty === 1)
+      ads.quad(
+        z(-2.875, 3.744, 4),
+        z(-2.875, 3.744, -4),
+        z(-2.875, 4.913, -4),
+        z(-2.875, 4.913, 4),
+        white,
+        [0, 1 - (n + 0.98) / 8, 1, 1 - (n + 0.02) / 8],
+      )
+    else panel(-2.875, 4.329, 0, 8, 1.17, cladding)
+    panel(-2.82, 8.205, 0, 8, 1.042, cladding, 0xcecbc8)
+    for (const y of [3.742, 4.93, 7.717, 8.742, 11.322])
+      trim(-2.913, y, 0.079, 0xb4bec1)
+    // Continuous folded canopy. Adjacent slopes share their ridge height.
+    const ridge = (k) => 14.23 + 0.47 * Math.cos((k * Math.PI) / 3)
+    const high = ridge(i === 25 ? i + 1 : i),
+      mid = (ridge(i) + ridge(i + 1)) * 0.5
     pole(bars, z(-2.13, 11.54), z(-2.13, 12.23), 0.081, white)
-    pole(bars, z(5, 11.48), z(5, high), 0.089, white)
-    pole(bars, z(5, high), z(9.6, 11.48), 0.076, white)
-    mass.quad(
-      z(-2.96, 11.96, -4),
-      z(-2.96, 11.96, 4),
-      z(5, high, 4),
-      z(5, high, -4),
-      0xd8dad9,
-    )
-    mass.quad(
-      z(5, high, -4),
-      z(5, high, 4),
-      z(10.3, 11.59, 4),
-      z(10.3, 11.59, -4),
-      0x7a858f,
-    )
-    part(bars, -2.96, 11.94, 0, 0.068, 0.22, 8, 0xaebdcc)
+    pole(bars, z(5, 11.48), z(5, mid), 0.089, white)
+    pole(bars, z(5, mid), z(9.6, 11.48), 0.076, white)
+    for (const [x, y] of [
+      [-2.96, 11.96],
+      [10.3, 11.59],
+    ]) {
+      mass.quad(
+        z(x, y, -4),
+        z(x, y, 4),
+        z(5, ridge(i + 1), 4),
+        z(5, ridge(i), -4),
+        x < 0 ? 0xb6babd : 0x78848d,
+      )
+      pole(
+        bars,
+        z(x, y + 0.025, -4),
+        z(5, ridge(i) + 0.025, -4),
+        0.058,
+        0x4e5a64,
+      )
+    }
+    part(bars, -2.96, 11.94, 0, 0.068, 0.22, 8, 0x97a6b1)
     // Wrap the front elevation around both ends. These are also in
     // direct view when the broadcast camera follows a pit entry.
     if (i === 0 || i === 25) {
@@ -1740,123 +2098,16 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
       }
     }
   }
-  const bayPanel = new Buff(
-    makeMat({
-      map: paint(512, 3328, (c, w, h) => {
-        for (let i = 0; i < 26; i++) {
-          let y = i * 128
-          c.fillStyle = '#14171d'
-          c.fillRect(0, y, w, 128)
-          c.fillStyle = signColors[i % 8]
-          c.fillRect(0, y, 30, 128)
-          label(
-            c,
-            String(i + 1).padStart(2, '0'),
-            116,
-            y + 61,
-            110,
-            'white',
-            'cond',
-          )
-          label(
-            c,
-            i >= 3 && i <= 20
-              ? 'BOX ' + String(1 + Math.floor((i - 3) / 3)).padStart(2, '0')
-              : 'PIT LANE',
-            331,
-            y + 63,
-            54,
-            '#c8d9ed',
-            'barlow',
-          )
-          c.fillStyle = '#697381'
-          c.fillRect(198, y + 19, 3, 90)
-        }
-      }),
-    }),
-  )
-  // Balcony railings, pit garages and the upper gallery.
+
+  // Balcony railings and upper gallery.
   for (let i = 0; i < 26; i++) {
-    let s = -93 + i * 8,
-      { p, r, f } = road(s, 22)
+    const { p, r, f } = road(-93 + i * 8, 22)
     const a = (x, y, t = 0) =>
       p
         .clone()
         .addScaledVector(r, x)
         .addScaledVector(up, y)
         .addScaledVector(f, t)
-    let k = i
-    bayPanel.quad(
-      a(-2.94, 2.88, 3.87),
-      a(-2.94, 2.88, 0.12),
-      a(-2.94, 3.68, 0.12),
-      a(-2.94, 3.68, 3.87),
-      white,
-      [0, 1 - (k + 0.981) / 26, 1, 1 - (k + 0.012) / 26],
-    )
-    for (let j of [-3.84, 3.84]) {
-      cube(bars, a(-1.34, 1.82, j), 0.31, 3.79, 0.32, 0xb3bac1, r, f)
-      cube(
-        mass,
-        a(-1.38, 1.24, j),
-        0.39,
-        2.51,
-        0.37,
-        i % 2 ? red : 0x353b41,
-        r,
-        f,
-      )
-    }
-    cube(luminaires, a(-1.3, 3.46), 0.12, 0.07, 6.8, white, r, f)
-    if (i >= 3 && i <= 20) {
-      cube(mass, a(-0.29, 1.21, 2.35), 0.5, 2.69, 1.9, 0x252933, r, f)
-      for (let j = 0; j < 3; j++) {
-        cube(
-          glass,
-          a(-0.675, 1.33, j * 0.87 - 2.48),
-          0.142,
-          0.54,
-          0.78,
-          j === 0 ? 0x709afa : 0xb9bccc,
-          r,
-          f,
-        )
-        cube(
-          mass,
-          a(-0.611, 0.474, j * 0.87 - 2.48),
-          0.99,
-          0.98,
-          0.83,
-          j === 1 ? grey : 0x525862,
-          r,
-          f,
-        )
-      }
-      for (let j = 0; j < 4; j++)
-        cube(
-          bars,
-          a(-0.568, 0.62 + 0.37 * j, 2.4),
-          0.066,
-          0.27,
-          1.45,
-          0x424750,
-          r,
-          f,
-        )
-      for (let j = 0; j < 3; j++) {
-        const u = j * 0.87 - 2.48,
-          v = 0.25 * ((i + j) % 4)
-        cube(bars, a(-0.675, 1.024, u), 0.097, 0.16, 0.098, ink, r, f)
-        equipment.quad(
-          a(-0.754, 1.088, u + 0.36),
-          a(-0.754, 1.088, u - 0.36),
-          a(-0.754, 1.579, u - 0.36),
-          a(-0.754, 1.579, u + 0.36),
-          white,
-          [0, v + 0.006, 1, v + 0.244],
-        )
-      }
-    }
     for (let y of [4.8, 8.54]) {
       cube(bars, a(-2.625, y + 0.67), 0.044, 0.072, 8.18, grey, r, f)
       for (let j = -4; j < 4; j += 1.34)
@@ -1871,11 +2122,11 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
         true,
       )
     }
-    for (let j = -4; j < 4; j += 1.28)
-      cube(bars, a(-2.13, 11.98, j), 0.112, 0.862, 0.28, 0x677780, r, f)
+    for (const j of [-4, 0])
+      cube(bars, a(-2.81, 11.757, j), 0.112, 0.394, 0.104, 0x667480, r, f)
   }
   equipment.finish(scene).receiveShadow = true
-  bayPanel.finish(scene)
+  bayPanel.finish(scene).receiveShadow = true
   luminaires.finish(scene)
   // Race control and timing tower
   for (let i = 0; i < 6; i++) {
@@ -1935,7 +2186,26 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
       }
   })
   let lights = []
-  const ledMat = new T.MeshBasicMaterial({ color: 0xfce5bd })
+  const ledMat = new T.MeshBasicMaterial({
+    color: new T.Color(1.47, 1.42, 1.31),
+    map: paint(128, 128, (c) => {
+      c.fillStyle = '#28333e'
+      c.fillRect(0, 0, 128, 128)
+      c.fillStyle = '#718197'
+      c.fillRect(4, 4, 120, 120)
+      for (let i = 0; i < 5; i++)
+        for (let j = 0; j < 6; j++) {
+          const x = 20 + 22 * i,
+            y = 19 + 18 * j
+          const light = c.createRadialGradient(x, y, 2, x, y, 12)
+          light.addColorStop(0, '#fffef1')
+          light.addColorStop(0.55, '#fff7d7')
+          light.addColorStop(1, '#a7acac')
+          c.fillStyle = light
+          c.fillRect(x - 10, y - 8.5, 20, 17)
+        }
+    }),
+  })
   const leds = new Buff(ledMat, false)
   for (let [s, n] of [
     [4, 0],
@@ -2131,22 +2401,63 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
       b = at(s, x, 18),
       { r, f } = road(s)
     pole(bars, a, b, 0.218, grey, 6, 0.093)
-    cube(bars, b, 3.87, 1.8, 0.18, 0x434550, r, f)
-    for (let i = -2; i <= 2; i++)
-      for (let k of [-1, 1])
-        cube(
-          leds,
-          b
-            .clone()
-            .addScaledVector(r, i * 0.737)
-            .addScaledVector(up, k * 0.41),
-          0.618,
-          0.689,
-          0.24,
-          white,
-          r,
-          f,
+    // Bank of ten lamps on a cross-braced yoke. Angle the reflectors
+    // down and in towards the road, with a sealed back and top visor.
+    const inward = Math.sign(x)
+    const face = f
+      .clone()
+      .negate()
+      .addScaledVector(r, -0.46 * inward)
+      .normalize()
+    const rail = r
+      .clone()
+      .addScaledVector(f, -0.46 * inward)
+      .normalize()
+    const rise = up.clone().addScaledVector(face, 0.32).normalize()
+    const normal = face.clone().addScaledVector(up, -0.32).normalize()
+    const lamp = (dx, dy, dz) =>
+      b
+        .clone()
+        .addScaledVector(rail, dx)
+        .addScaledVector(rise, dy)
+        .addScaledVector(normal, dz)
+    cube(bars, b, 3.87, 1.8, 0.32, 0x343d47, rail, normal, rise)
+    cube(
+      bars,
+      lamp(0, 0.928, 0.084),
+      3.94,
+      0.064,
+      0.6,
+      0x434e59,
+      rail,
+      normal,
+      rise,
+    )
+    for (const k of [-1, 1]) {
+      const foot = b.clone().addScaledVector(up, -1.75)
+      pole(bars, foot, lamp(k * 1.33, -0.89, 0), 0.062, 0x77848c, 5)
+      cube(
+        bars,
+        lamp(0, k * 0.527, -0.248),
+        3.44,
+        0.098,
+        0.188,
+        0x4a5162,
+        rail,
+        normal,
+        rise,
+      )
+      for (let i = -2; i <= 2; i++) {
+        const h = i * 0.759,
+          v = k * 0.434
+        leds.quad(
+          lamp(h - 0.357, v - 0.403, 0.164),
+          lamp(h + 0.357, v - 0.403, 0.164),
+          lamp(h + 0.357, v + 0.403, 0.164),
+          lamp(h - 0.357, v + 0.403, 0.164),
         )
+      }
+    }
   }
   const dist = paint(256, 512, (c, w, h) => {
     c.fillStyle = '#ecebe3'

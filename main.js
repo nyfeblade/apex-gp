@@ -1,3 +1,4 @@
+import { circuitSun, followSun } from './sunlight.js'
 import { lightStage, frameCar } from './studio.js'
 import { localPlay } from './local-play.js'
 import { storyStage } from './story-stage.js'
@@ -21,7 +22,6 @@ import * as T from 'three'
 import {
   V,
   PI,
-  sun,
   road,
   at,
   length,
@@ -180,6 +180,7 @@ async function init() {
   await new Promise((resolve) =>
     requestAnimationFrame(() => setTimeout(resolve, 0)),
   )
+  circuitSun()
   const env = environment(scene, tex)
   let key = new T.DirectionalLight(0xffe7c8, 2.55),
     fill = new T.HemisphereLight(0xc9deff, 0xf1e8d9, 1.02)
@@ -188,15 +189,6 @@ async function init() {
   scene.add(fill, key, key.target, bounce)
   const farSun = new T.DirectionalLight(0xffe7c8, 3.12)
   farSun.target.position.set(338 * worldScale, 8, 29 * worldScale)
-  farSun.position.copy(farSun.target.position).addScaledVector(sun, 1100)
-  Object.assign(farSun.shadow.camera, {
-    left: -585 * worldScale,
-    right: 585 * worldScale,
-    top: 480 * worldScale,
-    bottom: -480 * worldScale,
-    near: 5,
-    far: 2000,
-  })
   const atlas = compactGPU ? 2048 : 4096
   farSun.shadow.mapSize.set(atlas, atlas)
   farSun.shadow.normalBias = 0.105
@@ -212,16 +204,15 @@ async function init() {
     top: 14,
     bottom: -14,
     near: 0.5,
-    far: 143,
+    far: 246,
   })
   const nearShadow = compactGPU ? 1024 : 2048
   key.shadow.mapSize.set(nearShadow, nearShadow)
-  key.shadow.bias = -0.00018
+  key.shadow.bias = -0.00009
   key.shadow.normalBias = 0.009
   key.shadow.radius = 2
   function shadow(p) {
-    key.target.position.copy(p)
-    key.position.copy(p).addScaledVector(sun, 73)
+    followSun(key, p)
   }
   const factory = garage(tex, env.roadY),
     hero = factory.create()
@@ -986,7 +977,7 @@ async function init() {
       })
       key.shadow.camera.updateProjectionMatrix()
       key.shadow.normalBias = close ? 0.0027 : 0.009
-      key.shadow.bias = close ? -0.000043 : -0.00018
+      key.shadow.bias = close ? -0.000024 : -0.00009
       key.shadow.needsUpdate = true
     }
     key.shadow.autoUpdate = !staticPose

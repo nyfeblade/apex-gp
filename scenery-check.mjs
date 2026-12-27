@@ -12,7 +12,7 @@ if (!process.argv[2]) {
     })
 } else {
   globalThis.APEX_LAYOUT = +process.argv[2]
-  const { road, length, V } = await import('./base.js')
+  const { road, length, V, sun } = await import('./base.js')
   const { station, edge } = await import('./course-data.js')
   const { environment } = await import('./world.js')
   const context = new Proxy({}, { get: () => () => context })
@@ -24,6 +24,77 @@ if (!process.argv[2]) {
   const scene = new T.Scene()
   const world = environment(scene, textures)
   assertPitWall(scene, world, { V, road })
+  // Test the actual light matrices, including the compressed projection
+  // used at sunset. The racing surface and the pit boxes must all fit.
+  const { fitBackdrop, followSun, circuitSun } = await import('./sunlight.js')
+  const { worldScale } = await import('./course-data.js')
+  const day = sun.clone()
+  const far = new T.DirectionalLight()
+  const key = new T.DirectionalLight()
+  far.target.position.set(338 * worldScale, 8, 29 * worldScale)
+  key.shadow.mapSize.set(2048, 2048)
+  const project = (light) => {
+    light.target.updateMatrixWorld(true)
+    light.updateMatrixWorld(true)
+    light.shadow.updateMatrices(light)
+    return light.shadow.matrix
+  }
+  const volume = new T.Box3(V(0, 0, 0), V(1, 1, 1))
+  circuitSun()
+  for (const source of [day, V(-0.292, 0.174, -1), V(0.16, 0.49, 0.19)]) {
+    sun.copy(source)
+    fitBackdrop(far)
+    const matrix = project(far)
+    for (let i = 0; i < 256; i++)
+      for (const x of [-13, 0, 22]) {
+        const point = road((i * length) / 256, x, 1.8).p
+        assert(
+          volume.containsPoint(point.applyMatrix4(matrix)),
+          'Sun coverage ' + [i, x],
+        )
+      }
+    const p = road(43, 1.75).p
+    followSun(key, p)
+    const origin = V().applyMatrix4(project(key))
+    for (const value of [origin.x, origin.y]) {
+      assert(
+        Math.abs(value * 2048 - Math.round(value * 2048)) < 0.000001,
+        'Moving shadow texel drift',
+      )
+    }
+  }
+  sun.copy(day)
+  // A trackside advert occupies three adjacent quads. None of a word
+  // should disappear where the panels turn into metal railings.
+  // The two sides of the course are interleaved. Use the sign's
+  // texture direction to track the continuity of each wall separately.
+  const {
+    panelUV: banner,
+    uv: signUV,
+    position: signPoints,
+  } = scene.getObjectByName('Barrier panels').geometry.attributes
+  const nextPanel = [0, 0],
+    ends = [V(), V()]
+  for (let i = 0; i < banner.count; i += 4) {
+    const side = signUV.getX(i) > signUV.getX(i + 1) ? 1 : 0
+    const panel = Math.round(banner.getX(i) * 3) % 3
+    assert.equal(panel, nextPanel[side])
+    if (panel)
+      assert(
+        ends[side].distanceTo(V().fromBufferAttribute(signPoints, i)) < 0.001,
+        'Split advert',
+      )
+    ends[side].fromBufferAttribute(signPoints, i + 1)
+    nextPanel[side] = (panel + 1) % 3
+  }
+  assert.deepEqual(nextPanel, [0, 0])
+  const roadData =
+    scene.getObjectByName('Circuit surface').geometry.attributes.color
+  assert(Math.abs(roadData.getZ(roadData.count - 1)) < 0.0001)
+  for (let i = 0; i < roadData.count; i += 4) {
+    assert(roadData.getY(i) >= 0 && roadData.getY(i) <= 1)
+    assert(roadData.getZ(i + 2) > roadData.getZ(i))
+  }
   scene.updateMatrixWorld(true)
   // Each card maps one complete spectator. Check all widths and heights
   // including the inside and outside of bends, where bay lengths differ.
