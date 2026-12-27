@@ -1029,7 +1029,24 @@ async function init() {
       pane.mirror(false, p, mounted && options.quality === 2)
       const speed =
         options.motion && !p.finish ? clamp((p.v - 17) / 64, 0, 1) : 0
-      post(0, speed, options.quality, false, true, 0, mounted, scale, null, 0.5)
+      post(
+        0,
+        speed,
+        options.quality,
+        false,
+        true,
+        0,
+        mounted,
+        scale,
+        null,
+        0.5,
+        {
+          slot: i + 1,
+          time: r.elapsed,
+          view: back ? -2 : camera,
+          actors: rivals,
+        },
+      )
       for (const glass of actor.mirrors) glass.visible = false
       actor.inSeat(false)
     }
@@ -1228,6 +1245,16 @@ async function init() {
         (options.camera === 1 || options.camera === 3) &&
         !lookingBack,
       scale,
+      null,
+      1,
+      speed && !r.player.retired
+        ? {
+            slot: 0,
+            time: r.elapsed,
+            view: lookingBack ? -2 : options.camera,
+            actors: rivals,
+          }
+        : null,
     )
     if (reversing) mirror(true, r.player, onboard)
     if (input.orbit.active) savePhoto()

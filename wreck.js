@@ -93,6 +93,8 @@ function scar(m) {
   }
   scratches ??= lacerations()
   const mat = m.clone()
+  // PhysicalMaterial.clone() resets custom shader defines.
+  if (m.defines?.APEX_CAR) mat.defines = { ...mat.defines, APEX_CAR: 1 }
   mat.onBeforeCompile = (s) => {
     // Retain the base finish (including inboard shading) across an impact.
     m.onBeforeCompile(s)

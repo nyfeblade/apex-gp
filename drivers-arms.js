@@ -2,6 +2,7 @@
 // sleeve. Hand coordinates are in the rotating grip frame. The forearms stay
 // attached to the seat and twist through the cuffs as lock increases.
 import * as T from 'three'
+import { sleeveJoin, armhole } from './driver-seat.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, TAU, paint, mesh, clamp, label, mix, tile } from './base.js'
@@ -358,7 +359,16 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
           145 + Math.sqrt(Math.max(0, 18.1 ** 2 - ((z - 3) / 1.28) ** 2))
         dx = s * Math.max(dx * s, outside - x)
       }
-      const point = [dx, dy, z > 144 ? 4 * Math.sin(a * 2 + j * 0.42) : 0]
+      const point =
+        j === profile.length - 1
+          ? armhole(i / N).toArray()
+          : [
+              dx,
+              dy,
+              z > 144
+                ? 2.1 * Math.sin(a * 2 + j * 0.42) * (1 - ease(z, 330, 497))
+                : 0,
+            ]
       if (profile === trackProfile) point.push(Math.sin(a), Math.cos(a))
       ring.push(point)
       uv.push(i / N, 1 - row / 1024)
@@ -394,6 +404,16 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
     up = V()
   const rotation = new T.Quaternion(),
     forward = V(0, 0, 1)
+  // Transform the shoulder seam from the tub into the tilted wheel mount.
+  // Sleeve profiles and seam coordinates are both in millimetres.
+  const upperRows = profile[profile.length - 1][2] - 368
+  const column = new T.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.275)
+  const seam = V(
+    s * sleeveJoin.x,
+    sleeveJoin.y - 619,
+    sleeveJoin.z + 397,
+  ).applyQuaternion(column)
+  const seamAxis = forward.clone().applyQuaternion(column)
   let last = 3.14
   return (angle) => {
     if (Math.abs(angle - last) < 0.00024) return
@@ -429,15 +449,23 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
     const tuck = T.MathUtils.smoothstep(lift, 0.22, 0.96)
     elbow.y = Math.min(elbow.y, -158)
     elbow.z = Math.min(elbow.z, 272 - 116 * tuck)
-    elbow.x = s * Math.min(144, Math.abs(elbow.x) + tuck * over * 24)
+    elbow.x = s * clamp(Math.abs(elbow.x) + tuck * over * 24, 134, 144)
     // Bring the lower elbow rearwards beside the ribs as the wheel crosses
     // the knees. The column is inclined, so constrain height in car space.
     const lower = Math.max(0, -s * sine)
-    elbow.z += lower * 34
+    elbow.z = Math.min(190, elbow.z + lower * 12)
     const low = (473 - 619 - Math.sin(0.275) * elbow.z) / Math.cos(0.275)
     elbow.y = Math.max(low, elbow.y)
-    const armAxis = elbow.clone().sub(wrist).normalize()
-    const upper = shoulder.clone().sub(elbow).normalize()
+    const armAxis = elbow.clone().sub(wrist)
+    const reachArm = armAxis.length()
+    armAxis.normalize()
+    const upper = seam.clone().sub(elbow)
+    const span = upper.length()
+    upper.normalize()
+    // Blend around the elbow. Shorten the bend on the inside arm, leaving
+    // room for a straight run to the fixed armhole at full lock.
+    const entryBend = Math.min(78, reachArm * 0.32)
+    const exitBend = Math.min(78, span * 0.58)
     const palmAxis = V(
       -s * 0.16 * cosine + 0.15 * sine,
       -s * 0.16 * sine - 0.15 * cosine,
@@ -463,12 +491,16 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
       } else if (z < 268) {
         p.copy(wrist).addScaledVector(
           armAxis,
-          44 + ((z - 112) * (elbow.distanceTo(wrist) - 94)) / 156,
+          44 + ((z - 112) * (reachArm - 44 - entryBend)) / 156,
         )
       } else {
         const t = Math.min(1, (z - 268) / 100)
-        p.copy(elbow).addScaledVector(armAxis, -50 * (1 - t) ** 2)
-        p.addScaledVector(upper, 50 * t * t + Math.max(0, z - 368))
+        p.copy(elbow).addScaledVector(armAxis, -entryBend * (1 - t) ** 2)
+        p.addScaledVector(
+          upper,
+          exitBend * t * t +
+            (Math.max(0, z - 368) / upperRows) * (span - exitBend),
+        )
       }
     }
     for (let j = 0; j < profile.length; j++) {
@@ -484,6 +516,8 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
       axial
         .lerp(up.set(0, 0, 1), 1 - T.MathUtils.smoothstep(z, 29, 77))
         .normalize()
+      if (z > 354)
+        axial.lerp(seamAxis, T.MathUtils.smoothstep(z, 354, 476)).normalize()
       // Rotate the grip frame onto the tangent by the shortest arc. A
       // projected horizontal axis would collapse as a wrist approached 90°.
       across.set(Math.cos(twist), Math.sin(twist), 0)

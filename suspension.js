@@ -155,15 +155,62 @@ function prepareLinks(g, front, aero) {
   g.setAttribute('carrier', new T.BufferAttribute(weights, 1))
 }
 
+// Blend the hub's rigid transform at the original OpenWeld carrier weights.
+// Fold the pivot and the identity into the matrix once per corner. Keep
+// positions and normals on the CPU so contact tests and replays see the
+// same mesh as the game, without per-vertex quaternion and attribute calls.
+function applyTravel(base, posed, m) {
+  const { position, normal, carrier } = base.attributes
+  const p = position.array,
+    q = posed.attributes.position.array
+  const n = normal.array,
+    out = posed.attributes.normal.array
+  const weight = carrier.array
+  const packed = normal.normalized
+  const xx = m[0] - 1,
+    xy = m[4],
+    xz = m[8],
+    dx = m[12]
+  const yx = m[1],
+    yy = m[5] - 1,
+    yz = m[9],
+    dy = m[13]
+  const zx = m[2],
+    zy = m[6],
+    zz = m[10] - 1,
+    dz = m[14]
+  for (let i = 0, j = 0; i < weight.length; i++, j += 3) {
+    const w = weight[i]
+    if (!w) continue
+    const a = p[j],
+      b = p[j + 1],
+      c = p[j + 2]
+    q[j] = a + (a * xx + b * xy + c * xz + dx) * w
+    q[j + 1] = b + (a * yx + b * yy + c * yz + dy) * w
+    q[j + 2] = c + (a * zx + b * zy + c * zz + dz) * w
+    // Normalized signed bytes in the original mesh. Bending during a
+    // collision recomputes these as floating point normals.
+    const x = Math.max(n[j], -127),
+      y = Math.max(n[j + 1], -127),
+      z = Math.max(n[j + 2], -127)
+    const nx = x + (x * xx + y * xy + z * xz) * w
+    const ny = y + (x * yx + y * yy + z * yz) * w
+    const nz = z + (x * zx + y * zy + z * zz) * w
+    out[j] = packed ? Math.round(nx) : nx
+    out[j + 1] = packed ? Math.round(ny) : ny
+    out[j + 2] = packed ? Math.round(nz) : nz
+  }
+  posed.attributes.position.needsUpdate = true
+  posed.attributes.normal.needsUpdate = true
+}
+
 function joint(mesh) {
   let base,
     posed,
     valid = false
   const lastPose = new T.Quaternion(),
     lastHub = V()
-  const p = V(),
-    n = V()
-  return (axis, from) => {
+  return (axis, transform) => {
     // Damage swaps the source buffers at impacts, repair and LOD changes.
     // Keep the original buffers pristine for other cars and replay seeks.
     if (mesh.geometry !== posed && mesh.geometry !== base) {
@@ -190,37 +237,7 @@ function joint(mesh) {
     lastPose.copy(axis.quaternion)
     lastHub.copy(axis.position)
     valid = true
-    const { position, normal, carrier } = base.attributes
-    const out = posed.attributes
-    const [x, y, z] = from
-    for (let i = 0; i < position.count; i++) {
-      const w = carrier.getX(i)
-      if (w === 0) continue
-      const a = position.getX(i),
-        b = position.getY(i),
-        c = position.getZ(i)
-      p.set(a - x, b - y, c - z)
-        .applyQuaternion(axis.quaternion)
-        .add(axis.position)
-      out.position.setXYZ(
-        i,
-        a + (p.x - a) * w,
-        b + (p.y - b) * w,
-        c + (p.z - c) * w,
-      )
-      n.fromBufferAttribute(normal, i)
-      const nx = n.x,
-        ny = n.y,
-        nz = n.z
-      n.applyQuaternion(axis.quaternion)
-      out.normal.setXYZ(
-        i,
-        nx + (n.x - nx) * w,
-        ny + (n.y - ny) * w,
-        nz + (n.z - nz) * w,
-      )
-    }
-    out.position.needsUpdate = out.normal.needsUpdate = true
+    applyTravel(base, posed, transform.elements)
   }
 }
 
@@ -239,7 +256,8 @@ export function suspension(car, links, wheels, nodes, shade) {
       arms: group.children.map(joint),
     }
   })
-  const probe = V()
+  const probe = V(),
+    transform = new T.Matrix4()
   const root = car.parent
   return (driver, height, roadY) => {
     up.set(0, 1, 0).applyQuaternion(align.copy(car.quaternion).invert())
@@ -295,7 +313,13 @@ export function suspension(car, links, wheels, nodes, shade) {
         ground,
         jacking ? car.position.y : driver?.hop || 0,
       )
-      for (const pose of arms) pose(axis, origin)
+      probe
+        .fromArray(origin)
+        .applyQuaternion(axis.quaternion)
+        .negate()
+        .add(axis.position)
+      transform.makeRotationFromQuaternion(axis.quaternion).setPosition(probe)
+      for (const pose of arms) pose(axis, transform)
     }
   }
 }

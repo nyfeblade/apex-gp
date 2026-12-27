@@ -4,7 +4,122 @@ import assert from 'node:assert/strict'
 import * as T from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 
+import { driverDisplay } from './wheel-display.js'
+
+// Exercise the same dynamic glyph buffers and indicators as the assembled
+// cars. Two pilots can view independent live or rewound states simultaneously.
+function checkTelemetry() {
+  function driver() {
+    const group = new T.Group()
+    let lights
+    const write = driverDisplay(group, (...values) => {
+      lights = values
+    })
+    const screen = group.getObjectByName('Telemetry LCD')
+    const g = screen.geometry
+    const read = () => {
+      const count = g.drawRange.count
+      assert(
+        count > 0 && count <= g.index.count && count % 6 === 0,
+        'LCD quad budget',
+      )
+      const values = Object.values(g.attributes).flatMap((a) =>
+        Array.from(a.array.subarray(0, ((count * 2) / 3) * a.itemSize)),
+      )
+      assert(values.every(Number.isFinite), 'invalid LCD data')
+      return [count, ...values]
+    }
+    return {
+      write,
+      read,
+      atlas: screen.material.map,
+      revision: () => g.attributes.position.version,
+      lamps: () => lights,
+    }
+  }
+  const a = driver(),
+    b = driver()
+  assert.equal(a.atlas, b.atlas)
+  const textureVersion = a.atlas.version
+  const p = {
+    gear: 6,
+    v: 70,
+    s: 20,
+    rpm: 10980,
+    boost: 36,
+    throttle: 0.55,
+    pressure: 0,
+    wear: 0.29,
+    laps: 1,
+    rank: 8,
+    compound: 1,
+    temperature: 98,
+  }
+  a.write()
+  const parked = a.read()
+  a.write(p)
+  const previous = a.read()
+  const revision = a.revision()
+  a.write({ ...p })
+  assert.equal(a.revision(), revision, 'static frame uploaded twice')
+  b.write({ ...p, gear: 3, rank: 2, v: 45, requested: true })
+  const second = b.read()
+  assert.notDeepEqual(previous, second)
+  // Verify each visible field changes the actual display, not just its cache.
+  for (const state of [
+    { gear: 7 },
+    { reverse: true },
+    { rpm: 11000 },
+    { v: 72 },
+    { manual: true },
+    { boost: 15 },
+    { firing: true },
+    { throttle: 0.25 },
+    { pressure: 0.8 },
+    { wear: 0.94 },
+    { laps: 2 },
+    { rank: 12 },
+    { compound: 0 },
+    { temperature: 116 },
+    { flag: 1 },
+    { requested: 1 },
+    { pit: 1 },
+    { limiter: true },
+    {
+      rpm: 12390,
+      v: 92,
+      gear: 8,
+      boost: 100,
+      laps: 101,
+      pressure: 1,
+      throttle: 1,
+      temperature: 119,
+      wear: 0,
+      flag: 1,
+      rank: 11,
+    },
+  ]) {
+    a.write({ ...p, ...state })
+    assert.notDeepEqual(a.read(), previous, JSON.stringify(state))
+  }
+  assert.equal(a.lamps()[0], 15)
+  assert(a.lamps()[2], 'missing caution lamp')
+  a.write({ ...p, retired: true })
+  assert.equal(a.lamps()[0], 0)
+  assert(a.lamps()[3] && a.lamps()[5], 'engine-off indication')
+  a.write()
+  assert.deepEqual(a.read(), parked)
+  a.write(p)
+  assert.deepEqual(a.read(), previous, 'LCD rewind')
+  assert.deepEqual(b.read(), second, 'second driver state leaked')
+  assert.equal(a.atlas.version, textureVersion, 'LCD atlas re-uploaded')
+  console.log(
+    'Split telemetry, independent readouts, warning lamps and rewind verified',
+  )
+}
+
 export function checkCockpit(player) {
+  checkTelemetry()
   const car = player.car
   const find = (name) => {
     const o = car.getObjectByName(name)
@@ -94,11 +209,9 @@ export function checkCockpit(player) {
       }
       for (const root of fixed) {
         mat.copy(root.matrixWorld).invert().multiply(o.matrixWorld)
-        const hit = bvh
-          .get(root)
-          .bvhcast(bvh.get(o), mat, {
-            intersectsTriangles: (a, b) => a.intersectsTriangle(b),
-          })
+        const hit = bvh.get(root).bvhcast(bvh.get(o), mat, {
+          intersectsTriangles: (a, b) => a.intersectsTriangle(b),
+        })
         assert(!hit, o.name + ' cuts into ' + root.name + ' at ' + angle)
       }
     }

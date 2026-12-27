@@ -1,3 +1,4 @@
+import { shutter, exposureShader } from './shutter.js'
 import { visorFilm, wetLens } from './rain-optics.js'
 import * as T from 'three'
 import { V, sun } from './base.js'
@@ -11,7 +12,9 @@ export function finish(renderer, raceScene, raceCam) {
   const pass = new T.Scene(),
     pCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2)
   let visor
+  const shutterState = shutter()
   const u = {
+    ...shutterState.uniforms,
     waterFilm: { value: null },
     wet: { value: 0 },
     nearPlane: { value: 0.055 },
@@ -24,7 +27,6 @@ export function finish(renderer, raceScene, raceCam) {
     focus: { value: 8 },
     lens: { value: 0 },
     drama: { value: 0 },
-    speed: { value: 0 },
     sunny: { value: 0 },
     pixel: { value: 0 },
     strong: { value: 1 },
@@ -38,8 +40,9 @@ export function finish(renderer, raceScene, raceCam) {
       'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
  uniform sampler2D src,depth,waterFilm; uniform float wet;
- uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,speed,sunny,pixel,strong,taps;
+ uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,sunny,pixel,strong,taps;
  varying vec2 screenUV;
+ ${exposureShader}
  float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
  // A distant backdrop stays out of focus across object boundaries.
  // Keep nearby actors and props out of the background blur, and tint
@@ -60,7 +63,8 @@ export function finish(renderer, raceScene, raceCam) {
  vec2 v=.5+q*(1.+mount*(.14*dot(q,q)-.07));
  float d=z(v),n=hash(gl_FragCoord.xy);
  vec2 units=vec2(dims.y/dims.x,1.);
- vec3 c=texture2D(src,v).rgb;
+ vec4 resolved=texture2D(src,v);
+ vec3 c=resolved.rgb;
  vec2 rnd=vec2(cos(n*6.283),sin(n*6.283));
  mat2 golden=mat2(-.73737,-.67549,.67549,-.73737);
  if(d<78.&&strong>.5){
@@ -81,7 +85,8 @@ export function finish(renderer, raceScene, raceCam) {
  vec3 glow=vec3(.0);vec2 dir=rnd;
  float blur=lens*clamp((abs(1.-focus/d)-.24)*1.67,0.,1.);
  if(drama>.5)blur=clamp((abs(1.-focus/d)-.128)*2.06,0.,1.);
- float smear=speed*clamp((length(q)-.117)*2.12,.0,1.)*smoothstep(2.6,5.,d);
+ vec2 trail=shutterSpan(v,d,resolved.a);
+ float smear=length(trail*dims);
  if(drama>.5)c*=stageLight(d);
  vec3 sum=c;float tot=1.;
  // Keep the same aperture, exposure and shutter span when taps are
@@ -108,9 +113,12 @@ export function finish(renderer, raceScene, raceCam) {
        }
        if(abs(pan)>.0001)w=mix(w,smoothstep(2.15,3.,abs(sampleZ-focus)),background);
        sum+=sampleColor*w;tot+=w;
-    }else if(smear>.025){
-       vec2 uv=v-(v-vec2(.5,.44+.29*mount))*(tap+n-7.)*smear*.0024;
-       float w=smoothstep(2.6,4.5,z(uv));sum+=texture2D(src,uv).rgb*w;tot+=w;
+    }else if(smear>.28){
+       vec2 uv=v+trail*((tap+n-8.)/14.);
+       vec4 hit=texture2D(src,uv);
+       float w=1.-smoothstep(.1,.45,abs(hit.a-resolved.a));
+       w*=1.-smoothstep(.12,.56,abs(z(uv)-d)/max(1.,d));
+       sum+=hit.rgb*w;tot+=w;
     }
  }
  c=sum/tot+glow*(.013*stepSize);
@@ -150,6 +158,7 @@ export function finish(renderer, raceScene, raceCam) {
     scale = 1,
     shot = null,
     viewportHeight = 1,
+    track = null,
   ) {
     const scene = shot?.scene ?? raceScene,
       cam = shot?.camera ?? raceCam
@@ -184,7 +193,7 @@ export function finish(renderer, raceScene, raceCam) {
     u.nearPlane.value = cam.near
     u.focus.value = focus || 8
     u.lens.value = replay ? 0.64 : focus ? 0.84 : 0
-    u.speed.value = velocity
+    shutterState.measure(cam, velocity, track)
     u.mount.value = mount ? 1 : 0
     u.pan.value = pan
     u.strong.value = quality === 2 ? 1 : 0

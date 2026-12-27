@@ -92,6 +92,21 @@ const black = 0x121419,
   white = 0xffffff
 const suit = -1
 const signed = (x, p) => Math.sign(x) * Math.pow(Math.abs(x), p)
+// One sewn edge for the articulated sleeve and the shoulder panel.
+// Place the seam in car space. Both sleeve detail levels trace the same
+// twelve edges, with the additional close-up samples on those exact chords.
+export const sleeveJoin = { x: 144, y: 491, z: -61 }
+export function armhole(u) {
+  const k = u * 12,
+    a = Math.floor(k)
+  const t = (a / 12 - 0.5) * TAU,
+    b = t + TAU / 12
+  return V(
+    53 * T.MathUtils.lerp(Math.sin(t), Math.sin(b), k - a),
+    53 * T.MathUtils.lerp(Math.cos(t), Math.cos(b), k - a),
+    0,
+  )
+}
 function tailor() {
   const positions = [],
     tex = [],
@@ -160,49 +175,53 @@ function tailor() {
     return [V(x * w, y + rib * 0.71, z), c, shade]
   })
   // Fireproof placket, twin piping and zipper under the chin.
-  const zip = body.slice(3, 14)
+  const zip = [[430, 143, -91], ...body.slice(5, 14)]
   grid(8, zip.length - 1, zipper, (u, v, j) => {
     const [y, , z] = zip[j]
-    const x = 7 * (2 * u - 1)
+    const x = 6 * (2 * u - 1)
     return [V(x, y, z - 4.6 - 1.15 * Math.cos(x / 4)), white, 0.67]
   })
 
   for (const side of [-1, 1]) {
-    // The raised sleeve stops 53 mm further forward near full lock than
-    // at rest. Cut the deltoid panel around the whole range of motion.
-    // Station data are Z, centre X/Y, lateral and vertical radii.
+    // A sewn shoulder cap replaces the loose overlap under the belts.
+    // Z, centre X/Y and lateral/vertical radii in millimetres.
     const shoulder = [
-      [-126, 133, 474, 0, 0],
-      [-119, 137, 475, 28, 24],
-      [-99, 136, 482, 52, 51],
-      [-83, 138, 491, 61, 64],
-      [-70, 140, 495, 65, 71],
-      [-56, 142, 503, 66, 76],
-      [-41, 143, 511, 66, 81],
-      [-34, 143, 513, 66, 82],
-      [-24, 144, 517, 66, 83],
-      [-12, 144, 522, 66, 87],
-      [5, 145, 528, 66, 89],
-      [24, 145, 535, 67, 87],
-      [42, 146, 540, 68, 87],
-      [62, 145, 544, 69, 86],
-      [78, 144, 544, 69, 89],
-      [108, 142, 544, 70, 85],
-      [154, 139, 539, 70, 78],
-      [203, 126, 513, 66, 64],
+      [sleeveJoin.z, sleeveJoin.x, sleeveJoin.y, 53, 53],
+      [-58, 144, 492, 54, 54],
+      [-55, 144, 493, 55, 55],
+      [-52, 144, 495, 55, 59],
+      [-41, 143, 503, 60, 64],
+      [-34, 143, 508, 60, 68],
+      [-24, 144, 511, 58, 72],
+      [-12, 144, 516, 57, 76],
+      [5, 145, 526, 56, 80],
+      [24, 145, 535, 56, 83],
+      [42, 146, 540, 55, 84],
+      [62, 145, 544, 55, 82],
+      [78, 144, 544, 55, 84],
+      [108, 142, 544, 56, 82],
+      [154, 139, 539, 55, 78],
+      [200, 122, 513, 52, 64],
     ]
-    grid(20, shoulder.length - 1, textile, (u, v, j) => {
+    grid(24, shoulder.length - 1, textile, (u, v, j) => {
       const [z, x, y, w, h] = shoulder[j]
+      if (!j) return [armhole(u).add(V(side * x, y, z)), suit, 0.52]
       const t = (u - 0.5) * TAU
       const fold =
         (1.9 * Math.cos(z * 0.183 + 3 * t) +
           0.97 * Math.sin(z * 0.361 + 6 * t)) *
-        (j === 0 ? 0 : 0.98 - v * 0.78)
-      const ax = x + (w + fold) * signed(Math.sin(t), 0.85)
+        (0.98 - v * 0.78)
+      const ax = side * x + (w + fold) * signed(Math.sin(t), 0.85)
       const ay = y + (h + fold) * signed(Math.cos(t), 0.83)
       const shadow =
         (0.69 + 0.3 * Math.cos(t)) * (0.64 + 0.36 * Math.abs(Math.sin(t)))
-      return [V(side * ax, ay, z), suit, shadow * (v > 0.88 ? 0.54 : 1), u, v]
+      return [
+        V(ax, ay, z),
+        j === 1 ? black : suit,
+        shadow * (v > 0.88 ? 0.54 : 1),
+        u,
+        v,
+      ]
     })
     // High side padding curves forward underneath the cockpit lip.
     // The upper face has a narrow rolled seam before it meets the shell.
@@ -210,14 +229,14 @@ function tailor() {
       [-87, 222, 551, 9, 22],
       [-44, 221, 565, 10, 36],
       [-2, 220, 581, 14, 44],
-      [36, 217, 589, 17, 48],
-      [73, 216, 594, 17, 53],
-      [116, 216, 599, 18, 60],
-      [147, 211, 602, 21, 62],
-      [184, 204, 605, 23, 59],
-      [209, 192, 608, 26, 57],
-      [236, 159, 608, 41, 51],
-      [251, 125, 609, 42, 39],
+      [36, 220, 589, 14, 48],
+      [73, 219, 594, 14, 53],
+      [116, 218, 599, 13, 60],
+      [147, 218, 602, 14, 62],
+      [184, 212, 605, 13, 59],
+      [209, 206, 608, 12, 57],
+      [236, 193, 608, 12, 51],
+      [251, 176, 609, 14, 39],
     ]
     grid(12, cheek.length - 1, pad, (u, v, j) => {
       const [z, x, y, w, h] = cheek[j],
@@ -249,9 +268,9 @@ function tailor() {
     // The restraint yoke is moulded over the shoulder and ends on the
     // chest. Sweep the belt and adjuster along this very same section.
     const points = [
-      [163, 584, 244],
-      [169, 615, 200],
-      [175, 635, 164],
+      [149, 583, 241],
+      [165, 615, 200],
+      [173, 635, 164],
       [179, 644, 113],
       [179, 645, 79],
       [178, 645, 43],
@@ -288,8 +307,8 @@ function tailor() {
     }
     grid(8, 20, carbon, (u, v, j, k) => {
       const x = 2 * u - 1
-      const dy = [-18, -6, -1, 0, 0, 0, -1, -6, -18][k]
-      const w = 31 - 13 * T.MathUtils.smoothstep(v, 0.58, 0.82)
+      const dy = [-9, -3, -1, 0, 0, 0, -1, -3, -9][k]
+      const w = 25 - 7 * T.MathUtils.smoothstep(v, 0.58, 0.82)
       return [frame(0.024 + 0.74 * v)(w * x, dy), white, 1 - 0.39 * x * x]
     })
     grid(8, 34, strap, (u, v, j, k) => {
@@ -380,11 +399,11 @@ function tailor() {
     })
   }
   const back = [
-    [505, 187, 203, 52],
-    [555, 181, 222, 49],
-    [611, 178, 233, 35],
-    [648, 163, 253, 24],
-    [674, 146, 266, 19],
+    [505, 175, 241, 25],
+    [555, 172, 242, 24],
+    [611, 178, 244, 24],
+    [648, 173, 253, 18],
+    [674, 154, 266, 15],
     [681, 133, 272, 14],
     [683, 128, 274, 1],
   ]
@@ -415,7 +434,7 @@ function tailor() {
       V(
         r * Math.cos(a),
         402 + 0.76 * r * Math.sin(a) - (z + 207) * 0.62,
-        z + 90 + 0.65 * r * Math.sin(a),
+        z + 79 + 0.69 * r * Math.sin(a),
       ),
       c,
       0.69,
@@ -427,7 +446,7 @@ function tailor() {
       V(
         -18 + 36 * v,
         411 + 3.2 * Math.sin(a) - 1.7 * Math.cos(a),
-        -133 + 2.6 * Math.sin(a) + 1.9 * Math.cos(a),
+        -144 + 2.6 * Math.sin(a) + 1.9 * Math.cos(a),
       ),
       0xd12527,
     ]

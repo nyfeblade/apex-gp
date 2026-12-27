@@ -1,3 +1,5 @@
+import { checkShutter } from './shutter-check.mjs'
+import { checkSeat } from './seat-check.mjs'
 import { checkRearWing } from './rear-wing-check.mjs'
 import { frameCar } from './studio.js'
 import { checkCockpit } from './cockpit-check.mjs'
@@ -20,6 +22,7 @@ import { length } from './base.js'
 import { checkTyres } from './tyre-check.mjs'
 import { garage, colors } from './car.js'
 
+checkShutter()
 const blank = () => {}
 const noPaint = new Proxy(
   {
@@ -367,6 +370,7 @@ validate(scene, 'race control and garage')
 const factory = garage(textures)
 checkTyres(factory, colors)
 checkRearWing(factory)
+checkSeat(factory, colors)
 const player = factory.create()
 // Check both lenses against the actual car, independent of the reference
 // points used for framing. Sample the screen-space extremes of each mesh.

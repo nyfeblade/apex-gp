@@ -1,3 +1,4 @@
+import { vehicleMask } from './shutter.js'
 import { bindRearWing } from './rear-wing.js'
 import { driverSeat } from './driver-seat.js'
 import { rivalBatches, chassisMaterial, rivalDriver } from './car-rivals.js'
@@ -912,6 +913,7 @@ export function garage(tex, roadY) {
       }
       fitSuspension(driver, groundOffset, distance < 60 ? roadY : null)
     }
+    vehicleMask(root)
     return {
       root,
       car,
