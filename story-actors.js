@@ -78,6 +78,8 @@ function loft(parent, m, rows, options = {}) {
   // Put the UV seam under the arm. Each sleeve and both sides of the
   // jacket can then carry their own lettering without a mirrored copy.
   const pleats = []
+  const pull = [[], []]
+  const ridge = (x) => Math.exp(-x * x)
   const occlusion = []
   for (let j = 0; j < rows.length; j++) {
     const [h, w, d, z = 0, offset = 0] = rows[j]
@@ -100,12 +102,66 @@ function loft(parent, m, rows, options = {}) {
         ? 0.18 + 0.92 * (1 - smooth(h, 0.04, 0.3))
         : 0.38 + elbow
       const k = folds * Math.max(0, Math.sin(pi * v)) ** 0.6
-      const wrinkle =
+      let wrinkle =
         k *
         (0.52 * Math.sin(v * 42 + x * 6 + f * 3) +
           0.42 * Math.sin(v * 24 + f * 4 - x * 3) +
           0.33 * Math.sin(v * 76 + 5 * x + 2 * f) +
           pinch * 0.69 * Math.sin(v * 96 + 7 * f + 2 * Math.cos(v * 8 + x * 3)))
+      if (options.front) {
+        // Diagonal tension from each armpit, and slack fabric compressed
+        // above the waistband. Keep the zipper tape straight through both.
+        const side = Math.abs(x),
+          edge = smooth(side, 0.18, 0.88),
+          front = smooth(f, 0.18, 0.78)
+        const line = h - 0.303 + 0.13 * (0.72 - side) + 0.021 * x
+        const armFold =
+          edge *
+          (ridge((line + 0.019) / 0.021) -
+            1.19 * ridge(line / 0.012) +
+            0.83 * ridge((line - 0.032) / 0.024))
+        const seam =
+          h - 0.038 + 0.027 * x + 0.035 * x * x + 0.007 * Math.sin(x * 7 + f)
+        const gather =
+          1.02 * ridge((seam - 0.012) / 0.019) -
+          ridge((seam - 0.038) / 0.012) +
+          0.7 * ridge((seam - 0.061) / 0.025)
+        const zip = ridge(x / 0.066)
+        const chest = ridge((h - 0.304) / 0.087) * ridge((side - 0.43) / 0.27)
+        wrinkle =
+          wrinkle * (1 - 0.82 * zip) +
+          front * (0.006 * chest + 0.002 * zip) +
+          0.0046 * armFold +
+          (0.0019 + 0.0041 * edge) * gather * smooth(h, 0.008, 0.035)
+        wrinkle *= 0.35 + 0.65 * smooth(Math.abs(h + 0.026), 0.028, 0.052)
+        const lungs = ridge((h - 0.255) / 0.101)
+        pleats.push(
+          0.002 * x * lungs,
+          0.0019 * front * lungs,
+          0.0045 * f * front * lungs,
+        )
+        for (let k = 0; k < 2; k++) {
+          const reach = smooth((2 * k - 1) * x, 0.04, 0.71)
+          const sling = line - 0.051 + 0.095 * (1 - side)
+          const draw =
+            0.005 *
+            reach *
+            (ridge(sling / 0.017) - ridge((sling + 0.024) / 0.013))
+          pull[k].push(
+            draw * x,
+            0.011 * reach * ridge((h - 0.293) / 0.096),
+            draw * f,
+          )
+        }
+      } else if (options.sleeve) {
+        const at = options.upper ? h + 0.232 : h + 0.062
+        const crease = at + 0.024 * x - 0.021 * f + 0.012 * Math.sin(x * 4 - f)
+        wrinkle +=
+          (options.upper ? 0.0031 : 0.0046) *
+          (ridge((crease + 0.006) / 0.017) -
+            ridge((crease - 0.017) / 0.012) +
+            0.66 * ridge((crease - 0.042) / 0.018))
+      }
       const px = offset + x * (w + wrinkle),
         pz = z + f * (d + wrinkle)
       // Give the nape a little more height, then scoop the front clear of the chin.
@@ -123,8 +179,17 @@ function loft(parent, m, rows, options = {}) {
         const inner = options.sleeve
           ? smooth(-options.sleeve * x, 0.14, 0.83)
           : smooth(Math.abs(x), 0.6, 0.97)
-        const ao =
-          1 - 0.37 * inner - 0.19 * Math.max(0, -wrinkle / 0.004) - 0.09 * elbow
+        const ao = Math.max(
+          0.23,
+          1 -
+            0.42 * inner -
+            0.24 * Math.max(0, -wrinkle / 0.005) -
+            0.085 * elbow -
+            (options.front
+              ? 0.36 * ridge((h - 0.457) / 0.033) * ridge(x / 0.63) +
+                0.22 * ridge(h / 0.029)
+              : 0.105 * ridge((h + 0.263) / 0.031)),
+        )
         occlusion.push(ao, ao, ao)
       }
       if (options.sleeve && !options.upper) {
@@ -147,37 +212,66 @@ function loft(parent, m, rows, options = {}) {
   g.setIndex(idx)
   g.computeVertexNormals()
   if (pleats.length) {
-    // Blend extra compressed cloth into the elbow in proportion to the
-    // solved bend angle, including in shadows. Rest normals are untouched.
+    // Recompute normal deltas once, then drive the cloth directly from
+    // the actor's breath and the current arm solution, including in shadows.
     const bent = g.clone()
-    const dp = new T.Float32BufferAttribute(pleats, 3)
-    const pos = bent.attributes.position.array
-    for (let i = 0; i < pos.length; i++) pos[i] += dp.array[i]
-    bent.computeVertexNormals()
-    const dn = bent.attributes.normal
-    for (let i = 0; i < pos.length; i++)
-      dn.array[i] -= g.attributes.normal.array[i]
     g.morphTargetsRelative = true
-    g.morphAttributes.position = [dp]
-    g.morphAttributes.normal = [dn]
+    g.morphAttributes.position = []
+    g.morphAttributes.normal = []
+    for (const delta of options.front ? [pleats, ...pull] : [pleats]) {
+      const dp = new T.Float32BufferAttribute(delta, 3)
+      const pos = bent.attributes.position.array
+      for (let i = 0; i < pos.length; i++)
+        pos[i] = g.attributes.position.array[i] + dp.array[i]
+      bent.computeVertexNormals()
+      const dn = bent.attributes.normal.clone()
+      for (let i = 0; i < pos.length; i++)
+        dn.array[i] -= g.attributes.normal.array[i]
+      g.morphAttributes.position.push(dp)
+      g.morphAttributes.normal.push(dn)
+    }
   }
   return part(parent, g, m)
 }
+// Monotone cross-section splines avoid hard changes at the shoulder and
+// bicep. Sample the larger panels finely enough for the compression folds.
 function sections(rows, steps = 4) {
-  return rows
-    .slice(0, -1)
-    .flatMap((r, j) =>
-      Array.from({ length: steps }, (_, k) =>
-        r.map((x, i) => lerp(x, rows[j + 1][i], k / steps)),
-      ),
-    )
-    .concat([rows.at(-1)])
+  const slope = (j, i) =>
+    (rows[j + 1][i] - rows[j][i]) / (rows[j + 1][0] - rows[j][0])
+  const tangent = (j, i) => {
+    if (j === 0 || j === rows.length - 1) return 0
+    const a = slope(j - 1, i),
+      b = slope(j, i)
+    return a * b > 0 ? (2 * a * b) / (a + b) : 0
+  }
+  const result = []
+  for (let j = 0; j < rows.length - 1; j++) {
+    const a = rows[j],
+      b = rows[j + 1],
+      span = b[0] - a[0]
+    const n = Math.max(steps, Math.ceil(span / 0.008))
+    for (let k = 0; k < n; k++) {
+      const t = k / n
+      result.push(
+        a.map((x, i) =>
+          i === 0
+            ? x + t * span
+            : lerp(x, b[i], t * t * (3 - 2 * t)) +
+              span *
+                t *
+                (1 - t) *
+                ((1 - t) * tangent(j, i) - t * tangent(j + 1, i)),
+        ),
+      )
+    }
+  }
+  return result.concat([rows.at(-1)])
 }
 function uniform(driver) {
   return paint(2560, 1280, (c) => {
     c.scale(1.25, 1.25)
-    const red = '#cb1327',
-      navy = '#141924',
+    const red = '#bc1528',
+      navy = '#202733',
       main = driver ? red : navy
     c.fillStyle = main
     c.fillRect(0, 0, 2048, 1024)
@@ -213,6 +307,15 @@ function uniform(driver) {
         [268, 788],
         [365, 1000],
       ]
+      // A contrasting side gusset follows the underarm panel. The lower
+      // edge returns into the belt rather than ending on the stomach.
+      c.fillStyle = driver ? '#810c23' : '#121824'
+      c.beginPath()
+      seam.slice(4).forEach(([x, y]) => c.lineTo(x, y))
+      c.lineTo(512, 1024)
+      c.lineTo(512, 196)
+      c.fill()
+      line('#05091855', seam, 59)
       line('#10141e', seam, 48)
       line(driver ? '#f9e9d1' : '#df1935', seam, 26)
       line('#070b14', seam, 5)
@@ -309,8 +412,24 @@ function uniform(driver) {
         1.7,
         [5, 4],
       )
+    // Stitched name patch and an inner facing along the zip.
+    for (const x of [487, 531]) {
+      c.fillStyle = '#0003154a'
+      c.fillRect(x, 0, 5, 1024)
+      c.fillStyle = '#ffeece42'
+      c.fillRect(x + 5, 0, 2, 1024)
+    }
+    c.beginPath()
+    c.roundRect(248, 244, 204, 134, 10)
+    c.fillStyle = driver ? '#900f2470' : '#080e1c74'
+    c.fill()
+    c.strokeStyle = '#ffecd95e'
+    c.lineWidth = 1.8
+    c.setLineDash([5, 3])
+    c.stroke()
+    c.setLineDash([])
     word('VELOCE', 669, 330, 55, '#fff', 213)
-    word('R  A  C  I  N  G', 669, 358, 19, '#fff2d8', 185, 'inter')
+    word('R  A  C  I  N  G', 669, 358, 22, '#fff2d8', 185, 'inter')
     word(
       driver ? '92' : 'V / 27',
       350,
@@ -417,106 +536,348 @@ function tablet(parent, carbon, alloy) {
       ball(g, alloy, s * 0.133, k * 0.08, 0.013, 0.0028, 0.0028, 0.001)
   return g
 }
-function palm(parent, m, side, driver) {
-  const g = group(parent),
-    fingers = []
-  const thumbSide = side
-  const scale = driver ? 1 : 0.9
-  g.scale.setScalar(scale)
-  const palm = loft(
-    g,
-    m,
-    [
-      [-0.093, 0.03, 0.009, 0, thumbSide * 0.003],
-      [-0.086, 0.04, 0.015, 0.001, thumbSide * 0.002],
-      [-0.079, 0.043, 0.018],
-      [-0.062, 0.043, 0.019],
-      [-0.042, 0.042, 0.022],
-      [-0.008, 0.032, 0.022],
-      [0.012, 0.029, 0.018],
-    ],
-    { n: 52 },
-  )
-  // Ridge of the knuckles and four shallow extensor tendons. A little
-  // compression on the palm side lets the index close around the strap.
-  const hand = palm.geometry.attributes.position
-  for (let i = 0; i < hand.count; i++) {
-    const x = hand.getX(i),
-      y = hand.getY(i),
-      z = hand.getZ(i)
-    const base = smooth(-y, 0.004, 0.079)
-    const ridge =
-      (0.5 - 0.5 * Math.cos((tau * x) / (0.013 + 0.0075 * base))) ** 2
-    hand.setZ(i, z - base * ridge * (z < 0 ? 0.004 : 0.001))
-    hand.setY(i, y + 0.006 * base * base * smooth(-x * thumbSide, 0.009, 0.032))
-  }
-  palm.geometry.computeVertexNormals()
-  const nail = standard(driver ? 0xce957c : 0xd9a389, { roughness: 0.53 })
-  ball(g, m, thumbSide * 0.022, -0.043, 0.012, 0.02, 0.035, 0.015).rotation.z =
-    thumbSide * 0.32
-  // Taper the phalanges into soft knuckles. The rounded overlap follows
-  // each joint instead of opening a gap as the fingers wrap around a grip.
-  function digit(joint, h, r, end) {
-    loft(
-      joint,
-      m,
-      [
-        [-h - r * 0.6, r * 0.24, r * 0.24],
-        [-h - r * 0.41, r * 0.69, r * 0.69],
-        [-h, r * 0.91, r * 0.87],
-        [-h * 0.72, r * 0.94, r * 0.92],
-        [-h * 0.43, r * 0.96, r * 0.94],
-        [-h * 0.16, r * 0.99, r * 0.98],
-        [0, r * 1.02, r * 0.98],
-        [r * 0.5, r * 0.82, r * 0.81],
-        [r * 0.79, r * 0.38, r * 0.38],
-      ],
-      { n: 14 },
+// The back, palm and finger webs share the same vertices. Cross-sections
+// follow the flexion of the joints so a half-closed hand has no knuckle caps.
+function palm(parent, side, driver) {
+  const g = group(parent)
+  g.scale.setScalar(driver ? 1 : 0.9)
+  const geometry = new T.BufferGeometry()
+  const xyz = [],
+    shades = [],
+    indices = [],
+    marks = [],
+    profileUV = []
+  const bell = (x) => Math.exp(-x * x)
+  const add = (
+    x,
+    y,
+    z,
+    light,
+    flush = 0,
+    u = 0,
+    v = -3,
+    b = x * 1000,
+    h = y * 1000,
+    angular = 0,
+    dist = 40,
+  ) => {
+    const i = xyz.length / 3
+    xyz.push(x, y, z)
+    shades.push(
+      light * (1 + 0.11 * flush),
+      light * (1 - 0.16 * flush),
+      light * (1 - 0.17 * flush),
     )
-    if (end)
-      ball(joint, nail, 0, -h * 0.62, -r * 0.89, r * 0.6, h * 0.31, 0.00125)
+    marks.push(u, v)
+    profileUV.push(b, h, angular, dist)
+    return i
   }
-  for (let i = 0; i < 4; i++) {
-    const target = group(
-      g,
-      -thumbSide * (i - 1.5) * 0.0205,
-      -0.079 + (i === 3 ? 0.009 : 0),
-      0,
-    )
-    const phalanges = []
-    let joint = target
-    const len = [0.079, 0.085, 0.077, 0.061][i],
-      w = [0.0104, 0.0108, 0.0099, 0.0084][i]
-    for (let k = 0; k < 3; k++) {
-      const h = len * [0.45, 0.31, 0.24][k],
-        r = w * (1 - k * 0.105)
-      phalanges.push(joint)
-      digit(joint, h, r, k === 2)
-      if (k < 2) joint = group(joint, 0, -h + 0.001, 0)
+  const join = (a, b) => {
+    for (let j = 0; j < b.length; j++) {
+      const k = (j + 1) % b.length
+      indices.push(a[j], b[j], a[k], a[k], b[j], b[k])
     }
-    fingers.push(phalanges)
   }
-  const thumb = group(g, thumbSide * 0.026, -0.023, 0.008)
-  digit(thumb, 0.044, 0.014, false)
-  const tip = group(thumb, 0, -0.044, 0)
-  digit(tip, 0.029, 0.011, true)
-  return {
-    g,
-    curl(f, point = 0) {
-      fingers.forEach(([p, q, r], i) => {
-        const bend = i === 0 ? f * (1 - point) : f
-        p.rotation.set(
-          -0.12 - bend * (0.62 + i * 0.047),
-          0,
-          -thumbSide * (i - 1.5) * (0.07 - 0.055 * f),
+  const origin = [0.079, 0.081, 0.078, 0.071]
+  const byColumn = (i) => (side === 1 ? 3 - i : i)
+  let last, front, back, walls
+  // Wrist, heel and thenar pad. Use a flatter palm than an elliptical
+  // sleeve, with four knuckle heads on an arc and tendons towards the wrist.
+  for (let j = 0; j <= 16; j++) {
+    const t = j / 16
+    const flare = smooth(t, 0.17, 0.64)
+    const heads = smooth(t, 0.68, 0.96)
+    const rim = Math.sqrt(1 - (0.97 * Math.max(0, 1 - t / 0.22)) ** 2)
+    const w =
+      (0.027 +
+        0.0155 * flare -
+        0.0018 * heads +
+        0.001 * bell((t - 0.24) / 0.12)) *
+      rim
+    const r = (0.0199 + 0.001 * bell((t - 0.47) / 0.2) - 0.0066 * heads) * rim
+    front = []
+    back = []
+    for (let i = 0; i <= 32; i++) {
+      const l = i / 16 - 1,
+        a = l * side
+      const h =
+        0.08 - 0.011 * smooth(-a, 0.32, 0.99) - 0.0015 * smooth(a, 0.25, 1)
+      const y = 0.026 - (h + 0.026) * t
+      const m = Math.sin((pi * i) / 8) ** 2
+      const web = bell((i % 8) / 1.7) + bell((8 - (i % 8)) / 1.7)
+      const x =
+        l * w + 0.0028 * side * bell((t - 0.54) / 0.16) * smooth(a, 0.22, 1)
+      const depth = r * (0.38 + 0.62 * (1 - Math.abs(l) ** 3) ** 0.52)
+      const muscle =
+        0.0085 * bell((a - 0.51) / 0.38) * bell((t - 0.59) / 0.24) +
+        0.003 * bell((a + 0.6) / 0.32) * bell((t - 0.59) / 0.27)
+      const tendon = m * (0.00103 * flare + 0.00157 * heads)
+      const hollow = web * heads
+      const ao = 0.49 + 0.51 * smooth(t, 0.17, 0.43) - 0.16 * hollow
+      const crease = 0.0012 * bell((t - 0.76 - 0.075 * a) / 0.036)
+      front.push(
+        add(
+          x,
+          y - 0.001 * heads,
+          depth + muscle - crease - 0.002 * hollow - 0.003 * smooth(t, 0.88, 1),
+          ao * (1.11 - 85 * crease),
+          0.34,
+        ),
+      )
+      back.push(
+        add(
+          x,
+          y,
+          -depth - tendon + 0.002 * hollow + 0.0013 * smooth(t, 0.84, 1),
+          ao,
+          0.63 * heads + 0.15 * m,
+        ),
+      )
+    }
+    walls = []
+    for (let k = 0; k <= 4; k++) {
+      if (k > 0 && k < 4 && j !== 16) continue
+      const a = front[k * 8] * 3,
+        b = back[k * 8] * 3
+      const edge = k === 0 || k === 4
+      walls[k] = [1, 2, 3].map((m) => {
+        const l = m / 4
+        const u = Math.sin(pi * l)
+        return add(
+          xyz[a] + (edge ? (k === 0 ? -1 : 1) * 0.002 * u : 0),
+          lerp(xyz[a + 1], xyz[b + 1], l) - (edge ? 0 : 0.0047 * u),
+          lerp(xyz[a + 2], xyz[b + 2], l),
+          edge ? 0.82 : 0.46,
+          0.31,
         )
-        q.rotation.x = -0.08 - bend * 1.13
-        r.rotation.x = -0.12 - bend * 0.75
       })
-      thumb.rotation.set(-0.43 - f * 0.34, 0, thumbSide * (0.73 - f * 0.21))
-      tip.rotation.z = -thumbSide * (0.23 + f * 0.58)
-    },
+    }
+    const ring = [
+      ...front,
+      ...walls[4],
+      ...back.slice().reverse(),
+      ...walls[0].slice().reverse(),
+    ]
+    if (last) join(last, ring)
+    else
+      for (let i = 1; i < ring.length - 1; i++)
+        indices.push(ring[0], ring[i], ring[i + 1])
+    last = ring
   }
+
+  const digits = []
+  for (let k = 0; k < 5; k++) {
+    const thumb = k === 4
+    const i = thumb ? 4 : byColumn(k)
+    const len = [0.079, 0.085, 0.077, 0.061, 0.073][i]
+    const r = [0.0104, 0.0106, 0.0097, 0.0083, 0.0127][i]
+    const x = thumb ? side * 0.02 : (k - 1.5) * 0.0205
+    const y = thumb ? -0.023 : -origin[i]
+    // A ring uses eight samples per side and three on each web.
+    let previous = thumb
+      ? null
+      : [
+          ...front.slice(k * 8, k * 8 + 9),
+          ...walls[k + 1],
+          ...back.slice(k * 8, k * 8 + 9).reverse(),
+          ...walls[k].slice().reverse(),
+        ]
+    const sections = []
+    const steps = thumb ? 17 : 21
+    const a = thumb ? 0.044 : len * 0.45 - 0.001,
+      b = thumb ? 1 : len * 0.76 - 0.002
+    for (let j = 0; j <= steps + 3; j++) {
+      const s =
+        j <= steps
+          ? lerp(thumb ? -0.008 : 0.0095, len, j / steps)
+          : len + r * [0.24, 0.46, 0.54][j - steps - 1]
+      const u = s / len
+      const bend = smooth(s, a - r * 1.15, a + r * 1.15)
+      const distal = smooth(s, b - r * 0.84, b + r * 0.84)
+      const pip = bell((s - a) / (r * 0.59)),
+        dip = bell((s - b) / (r * 0.51))
+      const bed = smooth(u, 0.695, 0.86)
+      const end = j <= steps ? 1 : [0.87, 0.55, 0.13][j - steps - 1]
+      const radius =
+        r *
+        end *
+        (1.01 -
+          0.245 * u +
+          0.074 * pip +
+          0.055 * dip +
+          0.042 * bed +
+          (thumb ? 0.26 * bell((u - 0.07) / 0.27) : 0))
+      const ring = [],
+        profile = []
+      for (let l = 0; l < 24; l++) {
+        const theta = ((l - 4) * tau) / 24
+        const sn = Math.sin(theta),
+          cs = Math.cos(theta)
+        const crease = Math.max(0, cs) * (pip + dip)
+        const nailX = sn * 1.45,
+          nailY = cs < 0 ? (s - len + r * 0.635) / (r * 0.79) : -3
+        const pad = Math.max(0, cs) * (0.09 * bed - 0.098 * crease)
+        const z =
+          radius * cs * (1 + pad - 0.037 * bed) -
+          (thumb ? 0 : 0.0028 * (1 - smooth(u, 0.09, 0.39)))
+        const tint = 0.45 * bed + 0.71 * (pip + dip)
+        const ao =
+          0.89 + 0.11 * smooth(u, 0, 0.22) - 0.28 * crease - 0.085 * sn ** 2
+        ring.push(
+          add(
+            0,
+            0,
+            0,
+            ao,
+            tint,
+            nailX,
+            nailY,
+            r * sn * 1000,
+            s * 1000,
+            cs,
+            (s - (Math.abs(s - a) < Math.abs(s - b) ? a : b)) * 1000,
+          ),
+        )
+        profile.push(radius * sn, z)
+      }
+      if (previous) join(previous, ring)
+      previous = ring
+      sections.push({ s, bend, distal, profile, start: ring[0] })
+    }
+    for (let j = 1; j < 23; j++)
+      indices.push(previous[0], previous[j + 1], previous[j])
+    digits.push({ thumb, x, y, i, sections })
+  }
+  const p = new T.Float32BufferAttribute(xyz, 3)
+  geometry.setAttribute('position', p.setUsage(T.DynamicDrawUsage))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(shades, 3))
+  geometry.setAttribute('relief', new T.Float32BufferAttribute(profileUV, 4))
+  geometry.setAttribute('plate', new T.Float32BufferAttribute(marks, 2))
+  geometry.setIndex(indices)
+  geometry.boundingSphere = new T.Sphere(V(0, -0.065, 0.01), 0.14)
+  const material = standard(driver ? 0xad7359 : 0xc48c72, {
+    roughness: 0.61,
+    vertexColors: true,
+  })
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute vec2 plate; attribute vec4 relief; varying vec4 vRelief; varying vec2 vPlate;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvPlate=plate; vRelief=relief;',
+      )
+    shader.fragmentShader =
+      'varying vec4 vRelief; varying vec2 vPlate;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+    #include <color_fragment>
+    // Fine palmar creases gather on the inside of each joint. They are
+    // attached to the skin in millimetres, and filtered at portrait scale.
+    vec2 mm=vRelief.xy;
+    float depth=abs(vRelief.w+.027*mm.x*mm.x+.136*sin(mm.x*1.56));
+    float filt=1.-smoothstep(.29,1.24,length(fwidth(mm)));
+    float line=(1.-smoothstep(.02,.44,min(depth,abs(depth-1.35))))*filt;
+    float joint=(1.-smoothstep(.44,3.9,depth))*abs(vRelief.z);
+    float freckle=sin(mm.x*.97+.41*sin(mm.y*2.1))+sin(mm.x*.38+mm.y*.43)+
+      sin(mm.y*.56+.2*sin(mm.x*3.9));
+    diffuseColor.rgb*=1.+.022*freckle*filt-joint*(.052+.15*line);
+    // A slightly squared cuticle, translucent nail and narrow free edge.
+    vec2 p=abs(vPlate);
+    float bed=length(p*p);
+    float aa=clamp(fwidth(bed),.03,.44);
+    float plateMask=1.-smoothstep(.79-aa,.79+aa,bed);
+    float rim=1.-smoothstep(.02,.27+aa,abs(bed-.88));
+    vec3 shell=diffuseColor.rgb*vec3(1.08,.95,.98)+vec3(.065,.048,.053);
+    shell+=smoothstep(.62,.87,vPlate.y)*vec3(.105,.106,.093);
+    diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.175*rim),shell,plateMask);
+    `,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          '#include <roughnessmap_fragment>\nroughnessFactor-=.25*plateMask;',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+    outgoingLight+=diffuseColor.rgb*vec3(.102,.061,.049);
+    #include <opaque_fragment>`,
+        )
+  }
+  part(g, geometry, material)
+  // A prop or gesture can override the idle pose later in the same frame.
+  // Resolve only the last request and skip stationary grips entirely.
+  let lastCurl,
+    lastPoint,
+    f = 0,
+    point = 0
+  const curl = (bend, index = 0) => {
+    f = bend
+    point = index
+  }
+  function resolve() {
+    if (f === lastCurl && point === lastPoint) return
+    lastCurl = f
+    lastPoint = point
+    for (const { i, thumb, x, y, sections } of digits) {
+      const bend = i === 0 ? f * (1 - point) : f
+      const knuckle = thumb
+        ? 0.48 + f * 0.34
+        : 0.105 + bend * (0.6 + i * 0.054) + 0.014 * i
+      const middle = thumb ? 0.09 + 0.24 * f : 0.08 + bend * 1.13
+      const tip = 0.12 + bend * 0.75
+      const spread = thumb
+        ? side * (0.71 - f * 0.16)
+        : -side * (i - 1.5) * (0.072 - 0.056 * f)
+      let cx = x,
+        cy = y,
+        cz = thumb ? 0.009 : 0,
+        dist = 0
+      let dx = 0,
+        dy = 0,
+        dz = 0
+      for (const q of sections) {
+        const angle = knuckle + middle * q.bend + tip * q.distal
+        const fan = thumb ? spread - side * (0.415 + 0.94 * f) * q.bend : spread
+        const sa = Math.sin(angle),
+          ca = Math.cos(angle)
+        const sf = Math.sin(fan),
+          cf = Math.cos(fan)
+        const ds = q.s - dist
+        const vx = ca * sf,
+          vy = -ca * cf,
+          vz = sa
+        if (dist === 0) {
+          dx = vx
+          dy = vy
+          dz = vz
+        }
+        cx += 0.5 * ds * (dx + vx)
+        cy += 0.5 * ds * (dy + vy)
+        cz += 0.5 * ds * (dz + vz)
+        dx = vx
+        dy = vy
+        dz = vz
+        dist = q.s
+        for (let i = 0; i < 24; i++) {
+          const x = q.profile[2 * i],
+            z = q.profile[2 * i + 1]
+          p.setXYZ(
+            q.start + i,
+            cx + x * cf - z * sa * sf,
+            cy + x * sf + z * sa * cf,
+            cz + z * ca,
+          )
+        }
+      }
+    }
+    p.needsUpdate = true
+    geometry.computeVertexNormals()
+  }
+  resolve()
+  geometry.attributes.normal.setUsage(T.DynamicDrawUsage)
+  return { g, curl, resolve }
 }
 function sleeves(driver, fabric) {
   const make = (upper) =>
@@ -524,8 +885,8 @@ function sleeves(driver, fabric) {
       ...fabric,
       vertexColors: true,
       map: paint(768, 640, (c, w, h) => {
-        const red = '#c3162b',
-          ink = '#151a26',
+        const red = '#b91528',
+          ink = '#202734',
           ivory = '#fff3df'
         c.fillStyle = driver ? red : ink
         c.fillRect(0, 0, w, h)
@@ -609,7 +970,7 @@ function sleeves(driver, fabric) {
         }
       }),
     })
-  return { upper: make(true), lower: make(false) }
+  return { upper: make(true), lower: make(false), pull: [0, 0], fit: [] }
 }
 // Use the same arm solution for gestures and gripping props, but keep the
 // upper seam of the sleeve sewn to the yoke as the arm turns underneath.
@@ -653,7 +1014,45 @@ function fitShoulder(cap, side) {
     position.needsUpdate = normal.needsUpdate = true
   }
 }
-function arm(parent, side, driver, sleeve, trim, piping, skin) {
+// Keep the ribbed opening against the wrist as the hand turns onto the
+// glass or reaches up. Only flex the edge, leaving the forearm seam fixed.
+function cuffFit(cuff, lower, hand, fore) {
+  const { position, normal } = cuff.geometry.attributes
+  position.setUsage(T.DynamicDrawUsage)
+  normal.setUsage(T.DynamicDrawUsage)
+  const rest = position.array.slice()
+  const axis = V(),
+    q = new T.Quaternion(),
+    v = V()
+  return () => {
+    q.copy(lower.quaternion).invert().multiply(hand.g.quaternion)
+    v.set(0, -1, 0).applyQuaternion(q)
+    axis.set(-v.z, 0, v.x)
+    // Limit the tilt so the stretched side stays above the cuff seam.
+    const angle =
+      0.45 *
+      Math.min(1, Math.acos(clamp(-v.y, -1, 1))) *
+      smooth(axis.length(), 0, 0.23)
+    q.setFromAxisAngle(axis.normalize(), angle)
+    for (let i = 0; i < position.count; i++) {
+      v.fromArray(rest, i * 3)
+      const w = 1 - smooth(v.y + fore, -0.009, 0.044)
+      if (!w) continue
+      v.y += fore
+      v.applyQuaternion(q)
+      position.setXYZ(
+        i,
+        lerp(rest[i * 3], v.x, w),
+        lerp(rest[i * 3 + 1], v.y - fore, w),
+        lerp(rest[i * 3 + 2], v.z, w),
+      )
+    }
+    position.needsUpdate = true
+    cuff.geometry.computeVertexNormals()
+  }
+}
+
+function arm(parent, side, driver, sleeve) {
   const upper = group(parent),
     lower = group(parent)
   const shoulder = V(side * (driver ? 0.197 : 0.173), 0.398, 0)
@@ -679,7 +1078,7 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
       ],
       6,
     ),
-    { folds: 0.0033, sleeve: side, upper: true },
+    { folds: 0.0024, sleeve: side, upper: true },
   )
   const fit = fitShoulder(cap, side)
   const forearm = loft(
@@ -697,18 +1096,26 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
       ],
       6,
     ),
-    { folds: 0.0031, sleeve: side },
+    { folds: 0.0027, sleeve: side },
   )
-  loft(lower, trim, [
-    [-fore - 0.006, 0.031, 0.03],
-    [-fore, 0.037, 0.033],
-    [-fore + 0.044, 0.041, 0.042],
-  ])
-  loft(lower, piping, [
-    [-fore + 0.036, 0.041, 0.041],
-    [-fore + 0.04, 0.041, 0.042],
-  ])
-  const hand = palm(parent, skin, side, driver)
+  const cuff = loft(
+    lower,
+    sleeve.binding,
+    [
+      [-fore - 0.012, 0.027, 0.023],
+      [-fore - 0.011, 0.032, 0.027],
+      [-fore - 0.007, 0.034, 0.031],
+      [-fore + 0.005, 0.035, 0.032],
+      [-fore + 0.028, 0.04, 0.038],
+      [-fore + 0.037, 0.041, 0.041],
+      [-fore + 0.043, 0.042, 0.043],
+      [-fore + 0.046, 0.041, 0.041],
+      [-fore + 0.047, 0.037, 0.038],
+    ],
+    { band: true, n: 52 },
+  )
+  const hand = palm(parent, side, driver)
+  sleeve.fit.push(hand.resolve, cuffFit(cuff, lower, hand, fore))
   const down = V(0, -1, 0)
   return (target, pole, curl, gesture, holding) => {
     const dir = target.clone().sub(shoulder)
@@ -727,6 +1134,7 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
       elbow.clone().sub(shoulder).normalize(),
     )
     fit(upper.quaternion)
+    sleeve.pull[side > 0 ? 1 : 0] = smooth(elbow.y - shoulder.y, -0.272, -0.011)
     lower.position.copy(elbow)
     lower.quaternion.setFromUnitVectors(
       down,
@@ -765,6 +1173,105 @@ function arm(parent, side, driver, sleeve, trim, piping, skin) {
     return hand
   }
 }
+// Rib-knit cuffs roll in towards the wrist. The binding and the webbing
+// use the same stitch spacing in metres, including the seam at the back.
+function binding(driver, fabric, cuff = false) {
+  const map = paint(cuff ? 768 : 2048, 128, (c, w, h) => {
+    c.fillStyle = cuff ? '#161b26' : '#111722'
+    c.fillRect(0, 0, w, h)
+    for (let x = 0; x < w; x += cuff ? 6 : 3) {
+      c.fillStyle = cuff ? '#deeaff17' : '#deefff09'
+      c.fillRect(x, 0, cuff ? 2 : 1, h)
+      c.fillStyle = '#0306197e'
+      c.fillRect(x + 1, 0, 2, h)
+    }
+    const edge = cuff ? 27 : 93
+    c.fillStyle = '#030614'
+    c.fillRect(0, edge - 5, w, 17)
+    c.fillStyle = driver ? '#fff0d9' : '#e9283d'
+    c.fillRect(0, edge, w, 7)
+    for (const y of [12, edge - 10, edge + 15, 116]) {
+      c.fillStyle = '#030719'
+      c.fillRect(0, y, w, 3)
+      c.fillStyle = '#fbf0e255'
+      for (let x = 0; x < w; x += 11) c.fillRect(x, y + 1, 6, 1.65)
+    }
+    if (!cuff && driver) {
+      c.fillStyle = '#850b1c'
+      c.fillRect(872, 11, 305, 106)
+      c.fillStyle = '#b71228'
+      c.fillRect(881, 15, 281, 98)
+      c.lineWidth = 1.8
+      c.setLineDash([6, 4])
+      c.strokeStyle = '#ffe9ccae'
+      c.strokeRect(885, 19, 273, 90)
+      c.fillStyle = '#fff3e5'
+      c.font = '49px barlow'
+      c.textAlign = 'center'
+      c.fillText('N. REYES', 1024, 81, 234)
+    }
+  })
+  return standard(0xffffff, { ...fabric, map })
+}
+
+function lanyard(trunk, fabric, alloy) {
+  const tape = paint(128, 2048, (c, w, h) => {
+    c.fillStyle = '#111823'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#d71f32'
+    c.fillRect(5, 0, 10, h)
+    c.fillRect(w - 15, 0, 10, h)
+    c.fillStyle = '#ede4d6'
+    c.font = '54px barlow'
+    c.rotate(pi / 2)
+    for (let j = 0; j < 5; j++) c.fillText('VELOCE', j * 414 + 70, -45, 274)
+  })
+  const material = standard(0xffffff, {
+    ...fabric,
+    map: tape,
+    side: T.DoubleSide,
+  })
+  // Lay both lengths over the jacket and taper in to the pass clip.
+  for (const side of [-1, 1]) {
+    const path = new T.CatmullRomCurve3([
+      V(0.091 * side, 0.492, -0.024),
+      V(0.088 * side, 0.457, 0.048),
+      V(0.082 * side, 0.407, 0.099),
+      V(0.072 * side, 0.359, 0.129),
+      V(0.061 * side, 0.299, 0.154),
+      V(0.043 * side + 0.008, 0.232, 0.155),
+      V(0.021 + side * 0.006, 0.151, 0.141),
+    ])
+    const points = [],
+      uv = [],
+      index = []
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48,
+        p = path.getPoint(t)
+      const slope = path.getTangent(t)
+      const across = V(1, 0, -side * 0.32)
+      across
+        .addScaledVector(slope, -across.dot(slope))
+        .normalize()
+        .multiplyScalar(0.008)
+      for (const edge of [-1, 1]) {
+        const q = p.clone().addScaledVector(across, edge)
+        points.push(q.x, q.y, q.z)
+        uv.push(edge < 0 ? 0 : 1, 1 - t)
+      }
+      const a = i * 2
+      if (i) index.push(a - 2, a, a - 1, a - 1, a, a + 1)
+    }
+    const geometry = new T.BufferGeometry()
+    geometry.setAttribute('position', new T.Float32BufferAttribute(points, 3))
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    geometry.setIndex(index)
+    geometry.computeVertexNormals()
+    part(trunk, geometry, material)
+  }
+  rounded(trunk, alloy, 0.027, 0.017, 0.007, 0.003, 0.021, 0.148, 0.141)
+}
+
 function standCollar(trunk, driver, fabric) {
   // The outer band, seam allowances and label share a continuous unwrap
   // round the neck. The folded lining is separate so it can turn inwards.
@@ -830,10 +1337,10 @@ export function actor(scene, who) {
     head = face(who)
   trunk.add(head.root)
   const weave = fabricPattern()
-  const shirt = driver ? 0xc6142c : 0x161c27
+  const shirt = driver ? 0xb81528 : 0x202734
   const fabric = {
     bumpMap: weave,
-    bumpScale: 0.012,
+    bumpScale: 0.0062,
     roughness: 0.84,
     onBeforeCompile(shader) {
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -842,20 +1349,25 @@ export function actor(scene, who) {
       // Soft grazing reflection and woven variation on the fireproof cloth.
       float fuzz=pow(clamp(1.-dot(normal,normalize(vViewPosition)),0.,1.),3.);
       float thread=texture2D(bumpMap,vBumpMapUv).g;
-      outgoingLight*=.928+thread*.19;
-      outgoingLight+=fuzz*(.019+.098*diffuseColor.rgb);
+      vec2 fiber=vBumpMapUv*131.;
+      float filterYarn=1.-smoothstep(.25,1.3,length(fwidth(fiber)));
+      float loop=sin(6.283*(fiber.x+.14*cos(fiber.y*3.14159)));
+      float grain=sin(dot(fiber,vec2(18.26,25.19))+sin(dot(fiber,vec2(7.85,8.62))));
+      outgoingLight*=.88+thread*.31+filterYarn*(.04*grain+.046*loop);
+      outgoingLight+=fuzz*(.023+.092*diffuseColor.rgb)+diffuseColor.rgb*.046;
       #include <opaque_fragment>`,
       )
     },
   }
   const cloth = standard(shirt, fabric)
   const sleeve = sleeves(driver, fabric)
+  sleeve.binding = binding(driver, fabric, true)
   const suit = standard(0xffffff, {
     ...fabric,
     vertexColors: true,
     map: uniform(driver),
   })
-  const trim = standard(0x10141d, { ...fabric, roughness: 0.65 })
+  const trim = standard(0x141923, { ...fabric, roughness: 0.78 })
   const piping = standard(driver ? 0xfff1db : 0xed253a, fabric)
   const alloy = standard(0xaeb4c1, { metalness: 0.73, roughness: 0.3 })
   const skin = standard(driver ? 0xaf7053 : 0xc58e73, { roughness: 0.65 })
@@ -877,14 +1389,14 @@ export function actor(scene, who) {
     [0.487, 0.077, 0.069, -0.017],
     [0.49, 0.067, 0.06, -0.017],
   ]
-  loft(
+  const tunic = loft(
     trunk,
     suit,
     sections(
       rows.map(([h, w, d, z]) => [h, k * w, k * d, z]),
       5,
     ),
-    { folds: 0.0026, front: true, n: 92 },
+    { folds: 0.0032, front: true, n: 112 },
   )
   standCollar(trunk, driver, fabric)
   // A soft inner facing sits under the chin and hides the shirt opening
@@ -943,9 +1455,12 @@ export function actor(scene, who) {
       layer.geometry.computeVertexNormals()
     }
   }
-  rounded(trunk, alloy, 0.012, 0.023, 0.006, 0.002, 0, 0.421, 0.104 * k)
-  rounded(trunk, trim, 0.011, 0.037, 0.005, 0.002, 0, 0.4, 0.11 * k)
-  const badge = driver ? null : group(trunk, 0.021, 0.144, 0.132)
+  // The pull lies along the chest slope and tilts a little with posture.
+  const tab = group(trunk, 0, 0.429, 0.101 * k)
+  rounded(tab, alloy, 0.013, 0.018, 0.007, 0.002, 0, 0, 0)
+  rounded(tab, trim, 0.012, 0.037, 0.005, 0.002, 0, -0.025, 0.002)
+  rounded(tab, piping, 0.006, 0.002, 0.001, 0.0004, 0, -0.037, 0.0047)
+  const badge = driver ? null : group(trunk, 0.021, 0.144, 0.142)
   if (!driver) {
     cord(
       trunk,
@@ -960,20 +1475,7 @@ export function actor(scene, who) {
       ],
       0.0027,
     )
-    cord(
-      trunk,
-      trim,
-      [
-        [0.072, 0.498, -0.027],
-        [0.086, 0.414, 0.074],
-        [0.085, 0.308, 0.126],
-        [0.021, 0.144, 0.132],
-        [-0.052, 0.33, 0.132],
-        [-0.078, 0.435, 0.069],
-        [-0.072, 0.487, -0.012],
-      ],
-      0.0054,
-    )
+    lanyard(trunk, fabric, alloy)
     const pass = rounded(
       badge,
       trim,
@@ -1022,21 +1524,27 @@ export function actor(scene, who) {
     0.076,
   )
   rounded(trunk, piping, 0.019, 0.004, 0.002, 0.001, 0.012, 0.476, 0.081)
-  loft(trunk, trim, [
-    [-0.05, k * 0.189, 0.137, -0.006],
-    [-0.038, 0.189 * k, 0.137, -0.006],
-    [-0.008, 0.18 * k, 0.13, -0.005],
-    [0.004, 0.176 * k, 0.129, -0.005],
-  ])
-  loft(trunk, piping, [
-    [-0.038, k * 0.19, 0.138, -0.006],
-    [-0.035, 0.189 * k, 0.138, -0.006],
-  ])
-  rounded(trunk, trim, 0.078, 0.047, 0.018, 0.005, 0, -0.023, 0.132)
-  rounded(trunk, alloy, 0.047, 0.017, 0.009, 0.004, 0, -0.023, 0.142)
+  loft(
+    trunk,
+    binding(driver, fabric),
+    [
+      [-0.051, 0.187 * k, 0.138, -0.006],
+      [-0.048, 0.193 * k, 0.141, -0.006],
+      [-0.038, 0.193 * k, 0.141, -0.006],
+      [-0.019, 0.189 * k, 0.139, -0.005],
+      [0.001, 0.184 * k, 0.135, -0.005],
+      [0.006, 0.181 * k, 0.134, -0.005],
+      [0.008, 0.176 * k, 0.13, -0.005],
+    ],
+    { band: true, n: 96 },
+  )
+  if (!driver) {
+    rounded(trunk, trim, 0.078, 0.047, 0.016, 0.005, 0, -0.023, 0.137)
+    rounded(trunk, alloy, 0.047, 0.017, 0.007, 0.003, 0, -0.023, 0.146)
+  }
   const step = walker(body, driver, cloth, trim, piping, skin)
-  const left = arm(trunk, -1, driver, sleeve, trim, piping, skin)
-  const right = arm(trunk, 1, driver, sleeve, trim, piping, skin)
+  const left = arm(trunk, -1, driver, sleeve)
+  const right = arm(trunk, 1, driver, sleeve)
   const pad = driver ? null : tablet(trunk, trim, alloy)
   const eyes = V(),
     state = {
@@ -1149,6 +1657,11 @@ export function actor(scene, who) {
         'YXZ',
       )
       trunk.position.y = breathe
+      tab.rotation.set(
+        -0.58 - Math.max(0, trunk.rotation.x) * 0.45,
+        0,
+        0.09 * move - 0.24 * trunk.rotation.z,
+      )
       if (badge) {
         badge.rotation.z = 0.038 * move - 0.33 * swing - 0.25 * sway
         badge.rotation.x =
@@ -1469,6 +1982,11 @@ export function actor(scene, who) {
             props.boots.position.copy(rhand.g.localToWorld(V(0, -0.087, 0.032)))
         }
       }
+      for (const fit of sleeve.fit) fit()
+      const fabricMotion = tunic.morphTargetInfluences
+      fabricMotion[0] = 0.5 + breathe * 112
+      fabricMotion[1] = sleeve.pull[0]
+      fabricMotion[2] = sleeve.pull[1]
       head.root.localToWorld(eyes.set(0, 0.017, driver ? 0.095 : 0.086))
     },
   }

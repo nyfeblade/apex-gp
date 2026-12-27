@@ -12,7 +12,7 @@ if (!process.argv[2]) {
 } else {
   globalThis.APEX_LAYOUT = +process.argv[2]
   const { road, length, V } = await import('./base.js')
-  const { station } = await import('./course-data.js')
+  const { station, edge } = await import('./course-data.js')
   const { environment } = await import('./world.js')
   const context = new Proxy({}, { get: () => () => context })
   globalThis.document = { createElement: () => ({ getContext: () => context }) }
@@ -109,7 +109,7 @@ if (!process.argv[2]) {
   scene.traverse((o) => {
     if (!o.isMesh) return
     const g = o.geometry
-    if (!geometry.has(g)) geometry.set(g, new MeshBVH(g))
+    if (!geometry.has(g)) geometry.set(g, new MeshBVH(g, { indirect: true }))
     if (!o.isInstancedMesh) {
       meshes.push({
         object: o,
@@ -127,6 +127,49 @@ if (!process.argv[2]) {
       })
     }
   })
+  // Independent vertical rays through rendered triangles. Check the
+  // driving surface on both sides of the centre, plus the raised kerbs
+  // and the crown of the runoff. Exclude the painted grid decals.
+  const surfaces = meshes.filter(({ object }) =>
+    ['Runoff', 'Circuit surface', 'Kerbs and markings'].includes(object.name),
+  )
+  let kerbSamples = 0
+  for (let j = 0; j < 360; j++) {
+    const s = (length * (j + 0.373)) / 360
+    for (const x of [-9.86, -edge - 0.812, -1.34, 1.37, edge + 0.809, 10.31]) {
+      const p = road(s, x, 0.73).p
+      const ray = new T.Ray(p, V(0, -1, 0))
+      let y = -Infinity
+      for (const { bvh, object } of surfaces) {
+        const paint = object.geometry.attributes.finishZone
+        for (const hit of bvh.raycast(ray, T.DoubleSide, 0, 2)) {
+          if (paint && !paint.getX(hit.face.a)) {
+            const floor = world.roadY(s, p.x, p.z)
+            assert(
+              Math.abs(hit.point.y - floor) < 0.0041,
+              'Paint lifted off surface',
+            )
+            continue
+          }
+          y = Math.max(y, hit.point.y)
+        }
+      }
+      if (Math.abs(x) > edge && Math.abs(x) < edge + 1 && y > p.y - 0.71)
+        kerbSamples++
+      const solved = world.roadY(s - 1.815, p.x, p.z)
+      assert(Number.isFinite(solved), 'Missing ground at ' + s + ' lane ' + x)
+      assert(
+        Math.abs(y - solved) < 0.0003,
+        'Ground projection ' + [s, x, y, solved].join(' '),
+      )
+    }
+  }
+  assert(kerbSamples > 40)
+  console.log(
+    'Verified 2160 road samples, including',
+    kerbSamples,
+    'raised shoulders',
+  )
   // A board can be well outside the track yet disappear behind a post.
   // Check real sight lines at eye height to the numeral area and lenses.
   function sight(s, object, i, x, y) {

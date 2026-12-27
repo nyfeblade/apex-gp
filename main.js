@@ -182,7 +182,7 @@ async function init() {
     key.target.position.copy(p)
     key.position.copy(p).addScaledVector(sun, 73)
   }
-  const factory = garage(tex),
+  const factory = garage(tex, env.roadY),
     hero = factory.create()
   let showroom = -166,
     here = road(showroom, 0, 0)
@@ -819,7 +819,9 @@ async function init() {
     let dt = last ? clamp((now - last) * 0.001, 0, 0.1) : 0
     last = now
     film.tick(dt)
-    if (input.storyVisible()) return cinemaStory.draw()
+    const inStory = input.storyVisible()
+    factory.wet(!inStory && options.weather === 2)
+    if (inStory) return cinemaStory.draw()
     if (film.active() && film.over()) skipScene()
     const still = paused && !screening && !film.active()
     if (still && frozen && !redraw) return

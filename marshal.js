@@ -1,3 +1,4 @@
+import { safetyCabin } from './safety-cabin.js'
 import { official } from './marshal-crew.js'
 import * as T from 'three'
 import {
@@ -163,7 +164,7 @@ function safetyCar(scene) {
       clearcoat: 0.8,
       clearcoatRoughness: 0.064,
       transparent: true,
-      opacity: 0.728,
+      opacity: 0.635,
       depthWrite: false,
       side: T.DoubleSide,
     }),
@@ -213,6 +214,7 @@ function safetyCar(scene) {
       coords.push(z + 0.386 * Math.cos((PI * i) / 30))
   for (const z of wheelZ) coords.push(z - 0.39, z + 0.39)
   box(black, [0, 0.147, 0], 1.729, 0.069, 4.312, 0.024)
+  coords.push(-0.73, -0.31, -0.04, 0.15, 0.494, 0.6, 0.799)
   coords.sort((a, b) => a - b)
   const rings = coords.map(profile)
   // Side crease and rocker return. Door joints and emblems reuse this
@@ -311,10 +313,10 @@ function safetyCar(scene) {
       ]
       for (const pt of half)
         pt[1] -=
-          0.234 * well * (1 - T.MathUtils.smoothstep(pt[0], 0.613, 0.797))
+          0.38 * well * (1 - T.MathUtils.smoothstep(pt[0], 0.67, 0.795))
       return [
         ...half.map(([x, y]) => [-x, y, z]),
-        [0, c + 0.021 - 0.234 * well, z],
+        [0, c + 0.021 - 0.38 * well, z],
         ...half.reverse().map(([x, y]) => [x, y, z]),
       ]
     }),
@@ -598,7 +600,7 @@ function safetyCar(scene) {
       const y =
         profile(z)[3] +
         0.037 -
-        0.162 *
+        0.34 *
           T.MathUtils.smoothstep(z, -0.7, -0.31) *
           (1 - T.MathUtils.smoothstep(z, 0.6, 1.04))
       return [
@@ -612,153 +614,19 @@ function safetyCar(scene) {
   )
   box(felt, [0, 0.815, -0.577], 1.44, 0.067, 0.295, 0.032)
   box(graphite, [0, 0.816, -0.417], 1.371, 0.029, 0.053, 0.014)
-  box(black, [-0.371, 0.853, -0.504], 0.432, 0.104, 0.182, 0.052)
+  box(black, [-0.371, 0.823, -0.504], 0.432, 0.104, 0.182, 0.052)
   rod(black, [0, 1.235, 0.011], [0, 1.143, -0.128], 0.014)
   box(black, [0, 1.143, -0.117], 0.224, 0.064, 0.052, 0.019)
-  box(felt, [0, 0.68, 0.135], 0.307, 0.258, 1.341, 0.052)
+  box(felt, [0, 0.575, 0.135], 0.158, 0.173, 1.341, 0.052)
   box(felt, [0, 0.699, 0.738], 1.31, 0.239, 0.175, 0.038)
-  // Split visor band, sculpted full-face helmets, shoulder harnesses and
-  // high seat bolsters read through both front and side windows.
+  const occupants = safetyCabin(car, batch)
   for (const s of sides) {
-    const x = s * 0.359,
-      seat = s < 0 ? 0.166 : 0.268
-    box(
-      black,
-      [x, 0.934, seat + 0.181],
-      0.367,
-      0.411,
-      0.126,
-      0.056,
-    ).rotation.x = 0.18
-    for (const side of sides) {
-      box(
-        graphite,
-        [x + side * 0.135, 1.033, seat + 0.111],
-        0.069,
-        0.223,
-        0.145,
-        0.034,
-      ).rotation.x = 0.143
-      rod(
-        black,
-        [x + 0.136 * side, 0.866, seat - 0.018],
-        [x + 0.224 * side, 0.782, seat - 0.128],
-        0.085,
-        0.072,
-      )
-      rod(
-        body,
-        [x + 0.116 * side, 0.914, seat - 0.091],
-        [x + 0.089 * side, 0.773, seat - 0.145],
-        0.024,
-        0.021,
-        8,
-      )
-    }
-    if (s > 0)
-      for (const side of sides) {
-        rod(
-          black,
-          [x + 0.223 * side, 0.782, seat - 0.129],
-          [x + 0.112 * side, 0.716, seat - 0.321],
-          0.071,
-          0.046,
-          9,
-        )
-        orb(
-          graphite,
-          [x + 0.224 * side, 0.782, seat - 0.126],
-          0.072,
-          0.073,
-          0.073,
-        )
-      }
-    box(graphite, [x, 0.774, seat - 0.005], 0.344, 0.295, 0.214, 0.083)
-    const shell = (levels, n = 18, span = PI) =>
-      levels.map(([dy, rx, rz, offset = 0]) =>
-        Array.from({ length: n + 1 }, (_, i) => {
-          const a = ((2 * i) / n - 1) * span
-          return [
-            x + rx * Math.sin(a),
-            (s < 0 ? 1.019 : 1.049) + dy,
-            seat + offset - rz * Math.cos(a),
-          ]
-        }),
-      )
-    loft(
-      s < 0 ? chrome : graphite,
-      shell([
-        [-0.132, 0.089, 0.112, -0.03],
-        [-0.12, 0.116, 0.146, -0.019],
-        [-0.068, 0.124, 0.15, -0.015],
-        [0.018, 0.127, 0.152],
-        [0.07, 0.12, 0.139],
-        [0.104, 0.086, 0.111],
-        [0.128, 0.045, 0.062],
-        [0.136, 0, 0],
-      ]),
-    )
-    loft(
-      black,
-      shell(
-        [
-          [-0.06, 0.13, 0.157, -0.016],
-          [-0.042, 0.132, 0.159, -0.017],
-          [0.014, 0.134, 0.16, -0.01],
-          [0.027, 0.131, 0.158, -0.006],
-        ],
-        14,
-        1.54,
-      ),
-    )
-    loft(
-      graphite,
-      shell(
-        [
-          [-0.09, 0.115, 0.161, -0.019],
-          [-0.081, 0.12, 0.162, -0.018],
-        ],
-        10,
-        0.79,
-      ),
-    )
-    loft(
-      body,
-      shell(
-        [
-          [0.024, 0.132, 0.159, -0.006],
-          [0.042, 0.13, 0.157, -0.003],
-        ],
-        14,
-        1.75,
-      ),
-    )
-    for (const side of sides)
-      rod(
-        graphite,
-        [x + 0.123 * side, s < 0 ? 1.01 : 1.039, seat],
-        [x + 0.139 * side, s < 0 ? 1.01 : 1.039, seat],
-        0.029,
-        0.026,
-      )
     // Tubular roll hoop and rear X brace behind both bucket seats.
     rod(graphite, [0.665 * s, 0.774, 0.55], [0.564 * s, 1.205, 0.573], 0.022)
     rod(graphite, [0.56 * s, 1.187, 0.586], [-0.56 * s, 0.806, 1.131], 0.019)
     rod(black, [s * 0.682, 0.781, 1.148], [s * 0.528, 1.209, 0.58], 0.021)
   }
   rod(graphite, [-0.578, 1.205, 0.573], [0.578, 1.205, 0.573], 0.023)
-  const steering = new T.TorusGeometry(0.143, 0.017, 6, 26)
-  add(black, steering, V(-0.359, 0.814, -0.31)).rotation.x = -0.4
-  for (const s of sides) {
-    rod(
-      graphite,
-      [-0.359 + s * 0.204, 0.782, 0.11],
-      [-0.359 + s * 0.124, 0.849, -0.272],
-      0.06,
-      0.04,
-    )
-    orb(black, [-0.359 + s * 0.126, 0.86, -0.278], 0.046, 0.064, 0.052)
-  }
   // Fine heater wires run across the inside surface of the tailgate.
   for (let j = 1; j < 6; j++) {
     const f = j * 0.333,
@@ -1507,6 +1375,7 @@ function safetyCar(scene) {
     car.position.copy(t.p)
     car.rotation.set(t.pitch, t.yaw - (r.scX > 0 ? 0.132 : 0), 0, 'YXZ')
     const steer = clamp(-2.76 * bend(r.scS), -0.29, 0.29)
+    occupants(steer, r)
     for (const { w, s, z } of wheels)
       w.rotation.set(
         (-s * r.scS) / 0.349,

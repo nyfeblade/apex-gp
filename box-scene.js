@@ -40,7 +40,8 @@ export function service(scene, hero, factory, detailed = true) {
       const face = unit.children.find(
         (m) => m.geometry?.type === 'PlaneGeometry',
       )
-      return { unit, face }
+      const finish = factory.dress(unit, name)
+      return { unit, face, finish }
     }
     wheels.push({ front, s, real, assembly, old: copy(), fresh: copy() })
   }
@@ -157,7 +158,9 @@ export function service(scene, hero, factory, detailed = true) {
       const y = 0.365 + lift
       if (align > 0) {
         const upright = real.parent
-        upright.position.lerp(V(s * x, 0.361, z), align)
+        const clearance = detailed ? 0.01 : 0.008
+        const seated = 0.361 - clearance * (1 - E(lift, 0, 0.065))
+        upright.position.lerp(V(s * x, seated, z), align)
         upright.scale.lerp(V(1, 1, 1), align)
         upright.quaternion.slerp(identity, align)
       }
@@ -174,6 +177,8 @@ export function service(scene, hero, factory, detailed = true) {
       const swap = wheelTeam(rig, w, time, lift)
       if (old.unit.visible) rig.treadShadow(old.unit.position)
       if (fresh.unit.visible) rig.treadShadow(fresh.unit.position)
+      old.finish(p.oldWear ?? p.wear, p.oldTemperature ?? p.temperature, 0)
+      fresh.finish(0, 78, 0)
       old.face.material = factory.tyre(p.team, p.oldTyre)
       fresh.face.material = factory.tyre(
         p.team,

@@ -1,3 +1,4 @@
+import { contactSurface } from './road-contact.js'
 import { barrierMaterial, roadPaint, scrubTexture } from './track-finish.js'
 import {
   layout,
@@ -552,6 +553,8 @@ function circuit(scene, tex) {
   }
   const steps = Math.round(1910 * scale),
     h = length / steps
+  const grassStart = new Uint32Array(steps + 1),
+    paintStart = new Uint32Array(steps + 1)
   let current = road(0)
   const paved = (s) =>
     Math.abs(bend(s)) > 0.0024 ||
@@ -703,7 +706,8 @@ function circuit(scene, tex) {
         w(8.61),
         w(pit || gate ? 22 : 12.6),
         0,
-        -0.025,
+        // Match the flat service slab, jack positions and painted pit line.
+        pit || gate ? 0 : -0.025,
         pit || gate ? 0x62666e : kerb ? 0x22746a : 0xffffff,
         3,
         load,
@@ -781,6 +785,8 @@ function circuit(scene, tex) {
         }
       }
     }
+    grassStart[i + 1] = grass.ix.length
+    paintStart[i + 1] = lines.ix.length
     current = next
   }
   for (let s = -132; s < 147; s += 6) {
@@ -789,7 +795,7 @@ function circuit(scene, tex) {
     pole(metal, at(s, 9.32, 1.06), at(s, 9.32, 1.94), 0.039, 0x767679)
   }
   // Start boxes, paint and finish line
-  function rect(s, x, w, d, c, y = 0.012) {
+  function rect(s, x, w, d, c, y = 0.002) {
     lines.quad(
       at(s, x - w / 2, y),
       at(s, x + w / 2, y),
@@ -800,20 +806,20 @@ function circuit(scene, tex) {
     )
   }
   for (let s = -131; s < 147; s += 3) {
-    rect(s, 12, 0.13, 3, white, 0.015)
-    rect(s, 14.96, 0.13, 3, white, 0.015)
-    rect(s, 15.21, 0.38, 3, 0x217f91, 0.015)
-    rect(s, 15.56, 0.095, 3, white, 0.015)
+    rect(s, 12, 0.13, 3, white, 0.002)
+    rect(s, 14.96, 0.13, 3, white, 0.002)
+    rect(s, 15.21, 0.38, 3, 0x217f91, 0.002)
+    rect(s, 15.56, 0.095, 3, white, 0.002)
   }
   for (let side of [1])
     for (let i = 0; i < 60; i++) {
       let s = side === 1 ? 147 + i : -133 - i
       const x = (i) => 15.6 - (8.1 * i) / 60
       lines.quad(
-        at(s, x(i), 0.018),
-        at(s, x(i) + 0.16, 0.018),
-        at(s + side, x(i + 1) + 0.16, 0.018),
-        at(s + side, x(i + 1), 0.018),
+        at(s, x(i), 0.003),
+        at(s, x(i) + 0.16, 0.003),
+        at(s + side, x(i + 1) + 0.16, 0.003),
+        at(s + side, x(i + 1), 0.003),
         white,
         [0, 0, 0.1, 1],
       )
@@ -938,9 +944,20 @@ function circuit(scene, tex) {
   }
   const fragments = flecks.finish(scene)
   if (fragments) fragments.name = 'Tyre marbles'
-  grass.finish(scene).receiveShadow = true
-  tarmac.finish(scene).receiveShadow = true
+  const runoff = grass.finish(scene),
+    asphalt = tarmac.finish(scene)
+  runoff.receiveShadow = asphalt.receiveShadow = true
+  runoff.name = 'Runoff'
+  asphalt.name = 'Circuit surface'
   const paintMesh = lines.finish(scene)
+  const roadY = contactSurface(
+    h,
+    asphalt.geometry,
+    runoff.geometry,
+    paintMesh.geometry,
+    grassStart,
+    paintStart,
+  )
   paintMesh.receiveShadow = true
   paintMesh.name = 'Kerbs and markings'
   const surfaceData = new Float32Array(
@@ -963,7 +980,7 @@ function circuit(scene, tex) {
   panelMesh(beams, laps, 'Armco barriers')
   for (let b of [walls, metal]) sectors(b.finish(scene))
   fence.finish(scene)
-  return { solid, banner, rails }
+  return { solid, banner, rails, roadY }
 }
 function stadium(scene, { solid, banner, rails }, tex, footprints) {
   const bars = new Buff(rails),
@@ -2357,8 +2374,14 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     return ring
   }
   const bands = []
+  // Consecutive bands share the same ring. Carry its normal and bark
+  // colour through the bend even where the UVs wrap round the trunk.
+  const joints = new WeakMap()
   function bark(a, b, palmBark, tone, v0, v1) {
-    bands.push(leaves.pos.length / 3, a.length)
+    const start = leaves.pos.length / 3
+    const previous = joints.get(a) ?? -1
+    joints.set(b, start)
+    bands.push(start, a.length, previous)
     const offset = palmBark ? 0.503 : 0.003
     for (let j = 0; j < a.length; j++) {
       const k = (j + 1) % a.length
@@ -2374,8 +2397,13 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
           offset + (0.494 * (j + 1)) / a.length,
           v1,
         ],
-        0.83,
+        0.68,
       )
+      if (previous >= 0) {
+        const to = (start + 4 * j) * 3
+        const from = (previous + 4 * j + 2) * 3
+        for (let i = 0; i < 6; i++) leaves.col[to + i] = leaves.col[from + i]
+      }
     }
     return b
   }
@@ -2389,7 +2417,27 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
   const shade = new T.DataTexture(ao, res, res, T.RedFormat)
   shade.magFilter = shade.minFilter = T.LinearFilter
   shade.needsUpdate = true
-  if (ground) ground.material.aoMap = shade
+  if (ground) {
+    ground.material.aoMap = shade
+    // Ease the moving shadow's edge into the baked tree shadows. Without
+    // this, a rectangular cut in the grass follows a low camera.
+    ground.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <shadowmap_pars_fragment>',
+        `
+        #include <shadowmap_pars_fragment>
+        #ifdef USE_SHADOWMAP
+          float grassShadow(sampler2D tex,vec2 size,float strength,float bias,float radius,vec4 coord){
+            vec2 edge=abs(coord.xy/coord.w-.5);
+            float fade=1.-smoothstep(.36,.5,max(edge.x,edge.y));
+            return getShadow(tex,size,strength*fade,bias,radius,coord);
+          }
+          #define getShadow grassShadow
+        #endif
+        `,
+      )
+    }
+  }
   function underTree(p, r) {
     if (!ground) return
     const g = ground.geometry.attributes.position
@@ -2512,6 +2560,10 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
   // Fit the width of each photographic stem to its branch at the fork,
   // then transition to the original proportions above the join.
   const stems = []
+  // Write the stem pivot, taper and wind weights in Buff.quad order.
+  function stemBand(u, neck, bottom, top) {
+    stems.push(u, neck, bottom, u, neck, bottom, u, neck, top, u, neck, top)
+  }
   function bough(shader) {
     shader.vertexShader =
       'attribute vec3 stem; varying vec3 vStem;\n' +
@@ -2529,12 +2581,14 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         `
         vec2 foliageUv=vMapUv;
         float stemOffset=foliageUv.x-vStem.x;
-        float taper=1.-smoothstep(.008,.356,vStem.z);
+        float taper=1.-smoothstep(.027,.296,vStem.z);
         float radius=foliageUv.y>.5?.0077:.025;
         float width=mix(radius,radius*vStem.y,taper);
         foliageUv.x+=clamp(stemOffset/width,-1.,1.)*(radius-width)
                      *(1.-smoothstep(.032,.115,abs(stemOffset)));
         diffuseColor*=texture2D(map,foliageUv);
+        // Blend out the flat underside of the atlas where it meets wood.
+        diffuseColor.a*=clamp(28.*vStem.z+max(0.,1.-abs(stemOffset)/width),0.,1.);
       `,
       )
     sway(shader)
@@ -2568,9 +2622,13 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         float exposure=dot(eye,lightDir);
         float side=gl_VertexID%4==0 || gl_VertexID%4==3 ? 0. : 1.;
         float rim=side*dot(cross(vec3(0.,1.,0.),normal),lightDir);
-        vColor.rgb*=.94+rim*.21+.16*exposure;
-        vColor.rgb+=vec3(.15,.15,.056)*max(0.,-exposure);
-        coverage=smoothstep(.043,.235,abs(dot(eye,normal)));
+        // Cooler self-shadow near the centre, warmer backlit tips.
+        float sky=clamp(stem.z+side*.31,0.,1.);
+        float mottling=sin(dot(position,vec3(.84,1.39,1.43)));
+        vColor.rgb*=mix(vec3(.725,.81,.86),vec3(1.23,1.20,1.11),sky);
+        vColor.rgb*=.98+rim*.32+.16*exposure+.13*mottling;
+        vColor.rgb+=vec3(.25,.22,.063)*max(0.,-exposure)*sky;
+        coverage=smoothstep(.044,.29,abs(dot(eye,normal)));
       `,
       )
     shader.fragmentShader =
@@ -2578,7 +2636,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       shader.fragmentShader.replace(
         '#include <alphatest_fragment>',
         `
-      diffuseColor.a*=mix(1.,coverage,smoothstep(.016,.22,vStem.z));
+      diffuseColor.a*=mix(1.,coverage,smoothstep(.016,.18,vStem.z));
       #include <alphatest_fragment>
     `,
       )
@@ -2611,7 +2669,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       const feet = trunkRing(root, r * 1.86, 6, angle)
       for (let j = 0; j < feet.length; j++) {
         const f = feet[j]
-        f.lerp(root, j % 2 ? 0.32 : -0.12)
+        f.lerp(root, (j % 2 ? 0.32 : -0.11) + 0.17 * Math.cos(angle + j * 2.38))
         f.y = soil(f.x, f.z, floor) - 0.068
       }
       const waist = bark(
@@ -2623,8 +2681,15 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         0.26,
       )
       bark(waist, joint, false, 0x969480, 0.26, 1.38)
-    } else
-      bark(trunkRing(root, r * 1.56, 5, angle), joint, false, 0x94917f, 0, 1.4)
+    } else {
+      const feet = trunkRing(root, r * 1.31, 5, angle)
+      for (let j = 0; j < feet.length; j++) {
+        const f = feet[j]
+        f.lerp(root, 0.12 * Math.sin(angle + j * 2.6))
+        f.y = soil(f.x, f.z, floor) - 0.061
+      }
+      bark(feet, joint, false, 0x94917f, 0, 1.4)
+    }
     collar(root, r * 5.6)
     // The atlas trunks are off-centre. Anchor the bottom UV at the
     // branching point of each source tree, not the middle of its tile.
@@ -2632,37 +2697,14 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     for (let i = 0; i < 3; i++) {
       const a = angle + (TAU * i) / 3 + 0.29 * grain()
       const axis = V(Math.cos(a), 0, Math.sin(a))
+      const spread = i === 0 ? 0.042 : 0.083
       const end = fork
         .clone()
-        .addScaledVector(axis, w * (0.082 + 0.065 * grain()))
+        .addScaledVector(axis, w * (spread + 0.066 * grain()))
       end.y += height * (0.05 + grain() * 0.09)
 
-      const tip = near ? r * 0.36 : r * 0.69
+      const tip = near ? r * (0.313 + 0.07 * Math.sin(3.7 * a)) : r * 0.54
       const base = near ? end : fork
-      if (near) {
-        const branchRoot = fork.clone().addScaledVector(up, -0.16)
-        const elbow = branchRoot
-          .clone()
-          .lerp(end, 0.47)
-          .addScaledVector(axis, 0.069 + 0.074 * Math.sin(a))
-        elbow.y -= 0.045
-        const knuckle = bark(
-          trunkRing(branchRoot, r * 0.63, 3, a),
-          trunkRing(elbow, r * 0.55, 3, a + 0.13),
-          false,
-          0x878670,
-          0,
-          0.29,
-        )
-        bark(
-          knuckle,
-          forkRing(end, tip, 3, a + 0.22),
-          false,
-          0x74705d,
-          0.29,
-          0.67,
-        )
-      }
       const tall = slender && i === 1
       const right = (Math.floor(x * 3.4) + i) % 2 !== 0
       const u = right ? 0.5 : 0
@@ -2671,16 +2713,118 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
       const b = a + PI * 0.5 + (grain() - 0.5) * 0.57
       const span = w * (1.79 + grain() * 0.168)
       const horizontal = V(Math.cos(b), 0, Math.sin(b)).multiplyScalar(span)
-      const anchor = base.clone().addScaledVector(up, -tip * 0.55)
+      const anchor = base.clone().addScaledVector(up, -tip * 0.28)
       const crown = end
         .clone()
         .addScaledVector(axis, (i === 0 ? -0.09 : 0.175) * w)
       crown.y = y + h - (i === 0 ? 0 : height * (0.04 + grain() * 0.21))
+      const center =
+        near &&
+        anchor
+          .clone()
+          .lerp(crown, 0.43)
+          .addScaledVector(axis, 0.053 * w)
+      if (near) {
+        // Split the trunk in stages. Blend the taper into the first run
+        // of the photographic bough instead of cutting off at the splice.
+        const branchRoot = root
+          .clone()
+          .lerp(fork, i ? 0.81 + 0.13 * Math.cos(a) : 1)
+        const n = i ? 3 : 6
+        const bias = i ? 0 : 1.38
+        const elbow = branchRoot
+          .clone()
+          .lerp(end, 0.45 + 0.1 * Math.sin(a * 5.2))
+          .addScaledVector(axis, (i ? 0.102 : 0.021) + 0.118 * Math.sin(a))
+        elbow.y -= 0.064
+        const knuckle = bark(
+          i ? trunkRing(branchRoot, r * 0.59, n, a) : joint,
+          trunkRing(elbow, r * (i ? 0.45 : 0.57), n, a + 0.15),
+          false,
+          0x817e6c,
+          bias,
+          bias + 0.54,
+        )
+        const splice = bark(
+          knuckle,
+          forkRing(end, tip, n, a + 0.29),
+          false,
+          0x74705d,
+          bias + 0.54,
+          bias + 1.12,
+        )
+        const leader = anchor.clone().lerp(center, tall ? 0.33 : 0.23)
+        // The photographed stems continue slightly off axis.
+        leader.addScaledVector(
+          horizontal,
+          tall ? (right ? -0.026 : 0.003) : right ? 0.007 : -0.005,
+        )
+        bark(
+          splice,
+          forkRing(leader, tip * 0.16, n, a + 0.72),
+          false,
+          0x5b594d,
+          bias + 1.12,
+          bias + 1.67,
+        )
+        // Smaller lateral sprays project out from the fork between the
+        // larger crowns. Their midribs start on the solid wood.
+        if (i === 2 || (i === 1 && slender)) {
+          const origin = i === 2 ? elbow : end
+          const fan = w * (0.31 + 0.055 * Math.sin(a * 2.29))
+          const side = V(-axis.z, 0, axis.x)
+          const top = origin
+            .clone()
+            .addScaledVector(axis, w * (0.31 + 0.094 * Math.cos(a * 1.47)))
+            .addScaledVector(side, 0.12 * w * Math.cos(a * 2.36))
+          top.y += height * (0.33 + 0.07 * Math.sin(a * 3.94))
+          const dir = top.clone().sub(origin).normalize()
+          const light = color
+            .clone()
+            .multiply(C(0xf4e4c7))
+            .multiplyScalar(0.68 + 0.16 * axis.dot(sun))
+          for (const sign of [-1, 1]) {
+            const span = side
+              .clone()
+              .multiplyScalar(sign * fan)
+              .applyAxisAngle(
+                dir,
+                sign * (0.78 + 0.13 * Math.cos(a * 9.36 + sign)),
+              )
+            const outside = origin.clone().add(span)
+            const edge = top
+              .clone()
+              .addScaledVector(span, 0.92)
+              .addScaledVector(dir, -0.086 * w)
+            edge.y += height * 0.052 * Math.sin(a * 2.93 + sign)
+            trees.quad(
+              origin,
+              outside,
+              edge,
+              top,
+              light,
+              [0.249, 0.643, sign < 0 ? 0.002 : 0.498, 0.998],
+              0.44,
+            )
+            stemBand(0.249, 0.61, 0, 0.69)
+          }
+        }
+      } else if (i === 0) {
+        const leader = anchor.clone().lerp(crown, 0.084)
+        bark(
+          joint,
+          forkRing(leader, r * 0.18, 5, angle + 0.39),
+          false,
+          0x635d51,
+          1.4,
+          1.83,
+        )
+      }
       // Fold each cluster on the real fork, with a different sweep on
       // each side. Even in a grazing view one half retains its profile.
       const mid = u + 0.5 * pivot
       const neck = clamp(
-        (tip * 1.76) / (span * (tall ? 0.03 : 0.097)),
+        (tip * 1.52) / (span * (tall ? 0.03 : 0.097)),
         0.066,
         0.98,
       )
@@ -2703,42 +2847,17 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         if (near) {
           // Bow the outer sprays in depth and move their tips more than
           // the inner twigs. Both sides of the rib meet at the same point.
-          const center = anchor
-            .clone()
-            .lerp(crown, 0.43)
-            .addScaledVector(axis, 0.036 * w)
           const spray = center
             .clone()
             .addScaledVector(dir, 1.045)
-            .addScaledVector(axis, 0.061 * w)
+            .addScaledVector(
+              axis,
+              (0.11 + 0.045 * Math.sin(3.1 * a + sign)) * w,
+            )
           spray.y += Math.sin(a * 4.8 + sign) * height * 0.079
           const v = lerp(bottom, top, 0.43)
-          stems.push(
-            mid,
-            neck,
-            0,
-            mid,
-            neck,
-            0,
-            mid,
-            neck,
-            0.43,
-            mid,
-            neck,
-            0.43,
-            mid,
-            neck,
-            0.43,
-            mid,
-            neck,
-            0.43,
-            mid,
-            neck,
-            1,
-            mid,
-            neck,
-            1,
-          )
+          stemBand(mid, neck, 0, 0.43)
+          stemBand(mid, neck, 0.43, 1)
           trees.quad(
             anchor,
             outerBase,
@@ -2758,7 +2877,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
             0.65,
           )
         } else {
-          stems.push(mid, neck, 0, mid, neck, 0, mid, neck, 1, mid, neck, 1)
+          stemBand(mid, neck, 0, 1)
           trees.quad(
             anchor,
             outerBase,
@@ -2846,6 +2965,39 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
     }
     const crown = top.clone()
     crown.y -= 0.18
+    // Short dry petioles hang below the live fronds. Tuck them under
+    // the crown to break up the horizontal ring at the top of the trunk.
+    for (let i = 0; i < 6; i++) {
+      const a = p.x + (i * TAU) / 6
+      const dir = V(Math.cos(a), 0, Math.sin(a))
+      const half = V(dir.z * 0.22, 0, -dir.x * 0.22)
+      const elbow = crown
+        .clone()
+        .addScaledVector(dir, 0.49)
+        .addScaledVector(up, -0.23)
+      const tip = elbow
+        .clone()
+        .addScaledVector(dir, 0.26 + 0.17 * Math.sin(a * 5.41))
+        .addScaledVector(up, -0.34 - 0.62 * Math.abs(Math.cos(a * 7)))
+      const tone = C(0x8f633e).multiplyScalar(0.77 + 0.23 * Math.sin(a * 3.1))
+      const cross = (p, s) => p.clone().addScaledVector(half, s)
+      palms.quad(
+        cross(crown, -1),
+        cross(elbow, -1),
+        cross(elbow, 1),
+        cross(crown, 1),
+        tone,
+        [0, 0, 0.31, 1],
+      )
+      palms.quad(
+        cross(elbow, -1),
+        cross(tip, -0.68),
+        cross(tip, 0.68),
+        cross(elbow, 1),
+        tone,
+        [0.31, 0, 1, 1],
+      )
+    }
     const wind = V(-0.25, 0, 0.08).multiplyScalar(0.15 + grain())
     const size = 0.91 + 0.2 * grain()
     for (let i = 0; i < 17; i++) {
@@ -3220,9 +3372,10 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
   const normals = timber.geometry.attributes.normal
   const n0 = V(),
     n1 = V()
-  for (let k = 0; k < bands.length; k += 2) {
+  for (let k = 0; k < bands.length; k += 3) {
     const start = bands[k],
-      count = bands[k + 1]
+      count = bands[k + 1],
+      previous = bands[k + 2]
     for (let j = 0; j < count; j++)
       for (let edge = 0; edge < 2; edge++) {
         const a = start + 4 * j + 1 + edge,
@@ -3230,11 +3383,19 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
         n0.fromBufferAttribute(normals, a)
         n1.fromBufferAttribute(normals, b)
         n0.add(n1).normalize()
+        if (!edge && previous >= 0) {
+          const v = previous + 4 * j + 2,
+            w = previous + 4 * ((j + 1) % count) + 3
+          n0.add(n1.fromBufferAttribute(normals, v)).normalize()
+          normals.setXYZ(v, n0.x, n0.y, n0.z)
+          normals.setXYZ(w, n0.x, n0.y, n0.z)
+        }
         normals.setXYZ(a, n0.x, n0.y, n0.z)
         normals.setXYZ(b, n0.x, n0.y, n0.z)
       }
   }
   bands.length = 0
+  sectors(timber)
   const canopy = trees.finish(scene)
   canopy.geometry.setAttribute('stem', new T.Float32BufferAttribute(stems, 3))
   stems.length = 0
@@ -3337,6 +3498,7 @@ export function environment(scene, tex) {
   scene.fog = new T.FogExp2(0xc3cccf, 0.00188)
   return {
     lights,
+    roadY: mats.roadY,
     update(p, t) {
       sky.position.copy(p)
       time.value = t

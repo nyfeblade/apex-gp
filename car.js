@@ -1,3 +1,6 @@
+import { suspension, bindUprights } from './suspension.js'
+import { slicks, unwrapTyre } from './tyre-surface.js'
+import { frontSpeed, rearSpeed } from './wheel-motion.js'
 import { racingHardware } from './race-hardware.js'
 import { racingHelmet } from './helmet.js'
 import { damageVisuals, refreshFinish } from './wreck.js'
@@ -76,7 +79,7 @@ function sweptHalo(source, coarse) {
   return g
 }
 
-export function garage(tex) {
+export function garage(tex, roadY) {
   const { raw, coarse, nodes, materials } = JSON.parse(
     new TextDecoder().decode(inflateSync(bytes(DATA.car))),
   )
@@ -546,10 +549,14 @@ export function garage(tex) {
         }
       }
       g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      if (type === 'Rubber')
+        unwrapTyre(g, k.startsWith('Front') ? 0.154 : 0.197)
       if (k === 'Body_Aero')
         parts.Body_Aero_Centre.setAttribute('uv', g.attributes.uv)
       parts[k] = g
     }
+  for (const level of [library, smallParts]) bindUprights(level)
+  const surface = slicks(wear)
   const matt = {},
     vinyl = {}
   const art = artwork(tex)
@@ -611,22 +618,7 @@ export function garage(tex) {
       m.normalMap = tex.rubberN
       m.map = tex.rubber
       m.normalScale.set(0.22, 0.35)
-      m.roughness = 1.08
-      m.envMapIntensity = 0.53
-      m.onBeforeCompile = (shader) => {
-        shader.uniforms.wear = { value: wear }
-        shader.fragmentShader =
-          'uniform sampler2D wear;\n' +
-          shader.fragmentShader.replace(
-            '#include <map_fragment>',
-            `
- float lines=texture2D(wear,vMapUv).r;
- vec3 rubber=texture2D(map,vMapUv).rgb;
- float grit=clamp(rubber.g*13.,0.,.64);
- diffuseColor.rgb*=vec3(.3+grit+lines*.93);
- `,
-          )
-      }
+      m.envMapIntensity = 0.76
     }
     if (type === 'Aero' || type === 'Carbon') {
       m.map = woven
@@ -698,28 +690,68 @@ export function garage(tex) {
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
-    const turning = decals.clone()
-    turning.map = paint(512, 512, (c, w, h) => {
-      c.translate(256, 256)
-      c.globalCompositeOperation = 'lighter'
-      c.globalAlpha = 0.04
-      for (let j = 0; j < 25; j++) {
-        c.rotate(0.027)
-        c.drawImage(tyre.image, -256, -256, 512, 512)
-      }
-    })
-    return [decals, turning]
+    function swept(angle, steps) {
+      const turning = decals.clone()
+      turning.map = paint(512, 512, (c) => {
+        c.translate(256, 256)
+        c.globalCompositeOperation = 'lighter'
+        c.globalAlpha = 1 / steps
+        c.rotate(-angle * 0.5)
+        for (let j = 0; j < steps; j++) {
+          c.drawImage(tyre.image, -256, -256, 512, 512)
+          c.rotate(angle / (steps - 1))
+        }
+      })
+      return turning
+    }
+    return [decals, swept(0.143, 11), swept(0.664, 37)]
   }
   const tyres = colors.map((_, i) => wheelsFor(createRim(i)))
   const compounds = new Map()
   function compoundSet(team, choice) {
     if (choice == null) return tyres[team]
+    const stock =
+      tex.tyre && !globalThis.APEX_STORY && [1, 3].includes(team) ? 0 : 1
+    if (choice === stock) return tyres[team]
     const key = team * 3 + choice
     if (!compounds.has(key))
       compounds.set(key, wheelsFor(createRim(team, choice)))
     return compounds.get(key)
   }
-  const tirePlane = new T.PlaneGeometry(0.744, 0.744)
+  // Conform the printed film to the curved shoulder. A flat square left
+  // lettering and the outer rib hanging in space in grazing views.
+  const tirePlane = new T.PlaneGeometry(0.744, 0.744, 48, 6)
+  {
+    const { position: p, uv } = tirePlane.attributes
+    const rings = [
+      [0.001, 0],
+      [0.227, 0],
+      [0.25, 0],
+      [0.281, -0.0014],
+      [0.315, -0.0055],
+      [0.337, -0.011],
+      [0.361, -0.017],
+    ]
+    for (let j = 0; j < rings.length; j++) {
+      const [r, dz] = rings[j]
+      for (let k = 0; k <= 48; k++) {
+        const i = j * 49 + k,
+          a = (k / 48) * TAU,
+          x = r * Math.cos(a),
+          y = r * Math.sin(a)
+        p.setXYZ(i, x, y, dz)
+        uv.setXY(i, 0.5 + x / 0.744, 0.5 + y / 0.744)
+      }
+    }
+    tirePlane.computeVertexNormals()
+  }
+  function dress(wheel, name) {
+    const obj = wheel.children.find((m) => m.name === 'Slick')
+    const phase = { FrontL: 0, FrontR: 0.217, RearL: 0.892, RearR: 0.571 }[name]
+    const tread = surface.fit(matt.Rubber, phase)
+    obj.material = tread.material
+    return tread.update
+  }
   function create(paintCode, number = 27, cinema = false) {
     let root = new T.Group(),
       car = new T.Group(),
@@ -761,7 +793,7 @@ export function garage(tex) {
           decals,
           V((group.startsWith('Front') ? 0.161 : 0.204) * s, 0, 0),
         )
-        sidewalls.push(decal)
+        sidewalls.push({ disk: decal, front: group.startsWith('Front') })
         if (!paintCode) selected.push(decal)
         decal.rotation.y = (PI * s) / 2
       }
@@ -812,6 +844,7 @@ export function garage(tex) {
           p.needsUpdate = true
         }
         let o = mesh(parent(name), g, matt[t])
+        if (t === 'Rubber') o.name = 'Slick'
         if (k === 'Body_Aero_Centre') {
           pillar = o
           // A single camera blacks out a strip that the other eye can see.
@@ -838,6 +871,7 @@ export function garage(tex) {
             if (parts === smallParts) groups.set(k, geom)
             else {
               let o = mesh(parent(name), geom, team[t] || matt[t])
+              if (t === 'Rubber') o.name = 'Slick'
               o.castShadow = o.receiveShadow = true
               levels.push([o, groups.get(k), geom])
             }
@@ -912,8 +946,12 @@ export function garage(tex) {
       }
       return panel
     }
+    const rubber = {}
+    for (const [name, wheel] of Object.entries(wheels))
+      rubber[name] = dress(wheel, name)
     const showHardware = fitHardware(car, wheels)
     const damage = damageVisuals(car, links, levels, nodes, parts)
+    const fitSuspension = suspension(car, links, wheels, nodes)
     const rigid = levels.filter(
       ([o]) =>
         o.parent !== car &&
@@ -927,7 +965,15 @@ export function garage(tex) {
       helmet.visible = !active
       if (pillar) pillar.material = active ? eyeMaterial : matt.Aero
     }
-    function move(speed, angle, dt, distance = 0, driver, elapsed) {
+    function move(
+      speed,
+      angle,
+      dt,
+      distance = 0,
+      driver,
+      elapsed,
+      groundOffset = driver ? (fixed < 0 ? 0.012 : 0.01) : 0,
+    ) {
       // Grid identity travels with the recorded frame, including a
       // championship start or replay entered without the paint selector.
       if (
@@ -956,25 +1002,28 @@ export function garage(tex) {
         section.visible = !(driver?.broken & (1 << i))
         damage.panel(section, i, driver)
       }
-      const set = shopTires
-        ? shopTires
-        : fixed < 0
-          ? compoundSet(current, driver?.compound)
-          : driver?.stops || driver?.service
-            ? compoundSet(fixed, driver.compound)
-            : tyres[fixed]
-      for (let disk of sidewalls)
-        disk.material = set[Math.abs(speed) > 9 ? 1 : 0]
-      spin =
-        (spin - (speed / 0.363) * dt * (1 + (driver?.slipRatio || 0) * 0.31)) %
-        TAU
+      const set =
+        shopTires ?? compoundSet(fixed < 0 ? current : fixed, driver?.compound)
+      const frontVelocity = frontSpeed(speed, driver),
+        rearVelocity = rearSpeed(speed, driver)
+      for (const { disk, front } of sidewalls) {
+        const velocity = Math.abs(front ? frontVelocity : rearVelocity)
+        disk.material = set[velocity < 2 ? 0 : velocity < 14 ? 1 : 2]
+      }
+      spin = (driver?.rearRoll ?? spin - (rearVelocity * dt) / 0.363) % TAU
       frontSpin =
-        (frontSpin - (speed / 0.363) * dt * (1 - (driver?.lock || 0))) % TAU
-      if (driver?.service && driver?.pit === 2) spin = frontSpin = 0
-      for (let [k, w] of Object.entries(wheels)) {
+        (driver?.frontRoll ?? frontSpin - (frontVelocity * dt) / 0.363) % TAU
+      if (!driver && speed === 0) spin = frontSpin = 0
+      for (const [k, w] of Object.entries(wheels)) {
         const front = k.startsWith('Front')
+        rubber[k](
+          driver?.wear ?? 0,
+          driver?.temperature ?? 80,
+          front ? frontVelocity : rearVelocity,
+        )
         damage.wheel(k, w, driver, front ? angle : 0, front ? frontSpin : spin)
       }
+      fitSuspension(driver, groundOffset, distance < 60 ? roadY : null)
     }
     return {
       root,
@@ -993,6 +1042,8 @@ export function garage(tex) {
   }
   return {
     create,
+    dress,
+    wet: surface.wet,
     livery,
     badges: art.badges,
     tyre: (team, compound) => compoundSet(team, compound)[0],

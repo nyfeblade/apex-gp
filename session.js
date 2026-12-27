@@ -1,3 +1,4 @@
+import { wheelMotion } from './wheel-motion.js'
 // A narrow, renderer-independent interface. A native or WebAssembly adapter
 // can implement makeKernel without changing the race screen, sound or replay.
 import { race, entryList } from './race.js'
@@ -131,6 +132,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
   let accumulator = 0,
     request = 0
   function read(frame) {
+    const lastTime = r.elapsed || 0
     for (let i = 0; i < header.length; i++) r[header[i]] = frame[i]
     let offset = header.length
     for (let i = 0; i < r.count; i++) {
@@ -141,7 +143,13 @@ export function session(options, emit = () => {}, make = makeKernel) {
         color: entry[1],
         contacts: noContacts,
       })
+      const previousPit = car.pit
       for (let key of fields) car[key] = frame[offset++]
+      if (car.pit === 1 && previousPit !== 1) {
+        car.oldWear = car.wear
+        car.oldTemperature = car.temperature
+      }
+      wheelMotion(car, r.elapsed - lastTime)
       // v6 already carries the serviced wing's state. Mirror the transition
       // during the stopped interval, including AI garages and delayed release.
       if (car.pit === 2 && car.pitWing && !car.front && !(car.broken & 3))

@@ -70,6 +70,9 @@ export function archive() {
       'slip',
       'lateral',
       'frontAngle',
+      'slipRatio',
+      'frontRoll',
+      'rearRoll',
       'pressure',
       'slipLoad',
       'drift',
@@ -373,6 +376,14 @@ export function archive() {
               k === 'flat' ||
               k === 'hop' ||
               k === 'scrape')
+          )
+            continue
+          // Pit entry and release reset the wheel clock. Never interpolate
+          // backwards through an entire stint when arriving on the marks.
+          if (
+            c.pit !== next.pit &&
+            next.pit === 2 &&
+            (k === 'frontRoll' || k === 'rearRoll')
           )
             continue
           if (tyreSwap && (k === 'temperature' || k === 'wear')) continue

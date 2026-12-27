@@ -13,6 +13,8 @@ import * as T from 'three'
 import { actor } from './story-actors.js'
 import { storyProps } from './story-props.js'
 import { marshals } from './marshal.js'
+import { checkSafetyCabin } from './safety-cabin-check.mjs'
+import { checkTyres } from './tyre-check.mjs'
 import { garage, colors } from './car.js'
 
 const blank = () => {}
@@ -177,6 +179,10 @@ for (const wheel of tyres) {
   }
   assert(Math.abs(lowest) < 0.006, 'safety car tyre contact')
 }
+checkSafetyCabin(safety, flags)
+console.log(
+  'Safety car steering, glove contact, crew motion and replay samples verified',
+)
 function checkFlagStation() {
   scene.updateMatrixWorld(true)
   // Check the real railings, screen and platform in local station space.
@@ -350,6 +356,7 @@ for (const name of ['mara', 'nico']) {
 }
 validate(scene, 'race control and garage')
 const factory = garage(textures)
+checkTyres(factory, colors)
 const player = factory.create()
 for (const [name, wheel] of Object.entries(player.wheels))
   checkCorner(wheel, name, true)
