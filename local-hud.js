@@ -146,7 +146,6 @@ function trackMap() {
     const both = players(r)
     for (const car of r.cars)
       if (!out(car) && !both.includes(car)) dot(car.s, '#afb7cb', 6)
-    if (r.sc && r.sc < 3) dot(r.scS, '#ffcc23', 9)
     if (!out(both[1 - seat])) dot(both[1 - seat].s, colors[1 - seat], 11)
     dot(both[seat].s, colors[seat], 13, true)
   }
@@ -283,19 +282,12 @@ function coach(f, p, r, setup, keys, notice) {
           : Math.ceil(bend.metres / 5) * 5 + ' m',
     )
   }
-  const control = r.sc
-    ? [
-        '',
-        'Safety car · Hold position',
-        'Safety car in this lap',
-        'No passing until the line',
-      ][r.sc]
-    : p.flag
-      ? 'Yellow · No passing'
-      : r.green > 0
-        ? 'Green flag'
-        : ''
-  label(f.flag, start ? '' : control, r.sc || p.flag ? 'yellow' : 'green')
+  const control = p.flag
+    ? 'Yellow · No passing'
+    : r.green > 0
+      ? 'Green flag'
+      : ''
+  label(f.flag, start ? '' : control, p.flag ? 'yellow' : 'green')
   const issue = damage(p)
   const note = (s, type) => label(f.alert, s, type)
   const message =

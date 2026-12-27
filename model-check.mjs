@@ -15,7 +15,7 @@ import * as T from 'three'
 import { actor } from './story-actors.js'
 import { storyProps } from './story-props.js'
 import { marshals } from './marshal.js'
-import { checkSafetyCabin } from './safety-cabin-check.mjs'
+import { length } from './base.js'
 import { checkTyres } from './tyre-check.mjs'
 import { garage, colors } from './car.js'
 
@@ -153,38 +153,47 @@ function checkCorner(real, name, detailed) {
 
 const scene = new T.Scene()
 const flags = marshals(scene)
-flags({ sc: 1, scX: 0, scS: 64, elapsed: 1, player: { s: 58 } })
-const safety = scene.getObjectByName('Safety car')
-assert(safety?.visible)
-safety.updateMatrixWorld(true)
-const tyres = safety.children.filter((o) => o.isGroup)
-assert.equal(tyres.length, 4)
-for (const part of safety.children) {
-  if (!part.isMesh || part.material.transparent) continue
-  part.geometry.computeBoundingBox()
-  assert(
-    part.geometry.boundingBox.clone().applyMatrix4(part.matrix).min.y > 0.065,
-    'safety car body or arch through road',
+// A local caution applies to the post carrying that bit, including the
+// opposite side of the course when a second driver is in view.
+function checkLocalSignals() {
+  const posts = scene.children.filter((o) =>
+    o.getObjectByName('Marshal light panel'),
   )
-}
-for (const wheel of tyres) {
-  const y = new T.Vector3()
-  let lowest = Infinity
-  for (const mesh of wheel.children) {
-    const a = mesh.geometry.attributes.position
-    for (let i = 0; i < a.count; i++) {
-      y.fromBufferAttribute(a, i)
-        .applyMatrix4(mesh.matrix)
-        .applyMatrix4(wheel.matrix)
-      lowest = Math.min(lowest, y.y)
-    }
+  assert.equal(posts.length, 30)
+  const signal = (i) => posts[i].getObjectByName('Marshal light panel').material
+  const cloth = (i) => posts[i].getObjectByName('Signal flag')
+  const state = { player: { s: 0 }, elapsed: 1, flagMask: 0, green: 0 }
+  flags(state)
+  const off = signal(0)
+  assert(!cloth(0).parent.visible)
+  assert(!posts[15].visible)
+  state.flagMask = 1 | (1 << 15)
+  state.player2 = { s: length / 2 }
+  flags(state)
+  const yellow = signal(0)
+  assert.notEqual(yellow, off)
+  assert(posts[15].visible)
+  assert.equal(signal(15), yellow)
+  assert.equal(signal(1), off)
+  assert(!cloth(1).parent.visible)
+  for (const id of [0, 15]) {
+    assert(cloth(id).parent.visible)
+    assert.equal(cloth(id).material.color.getHex(), 0xffcf09)
   }
-  assert(Math.abs(lowest) < 0.006, 'safety car tyre contact')
+  state.green = 2.2
+  state.flagMask = 1 << 15
+  flags(state)
+  const green = signal(0)
+  assert.notEqual(green, off)
+  assert.notEqual(green, yellow)
+  assert.equal(cloth(0).material.color.getHex(), 0x13e175)
+  assert.equal(signal(15), yellow)
+  assert.equal(cloth(15).material.color.getHex(), 0xffcf09)
+  flags(null)
+  assert(posts.every((post) => !post.visible))
+  flags({ player: { s: 0 }, elapsed: 0, flagMask: 0 })
 }
-checkSafetyCabin(safety, flags)
-console.log(
-  'Safety car steering, glove contact, crew motion and replay samples verified',
-)
+checkLocalSignals()
 function checkFlagStation() {
   scene.updateMatrixWorld(true)
   // Check the real railings, screen and platform in local station space.
@@ -219,10 +228,7 @@ function checkFlagStation() {
     }))
   const sample = (elapsed, state = 1) => {
     flags({
-      sc: state === 1 ? 1 : 0,
-      scS: 41,
-      scX: 0,
-      flagMask: 0,
+      flagMask: state === 1 ? 1 : 0,
       green: state === 2,
       player: { s: 0 },
       elapsed,
@@ -314,7 +320,7 @@ function checkFlagStation() {
   )
   assert(cuffClearance > 0.002, 'Flagstaff inside sleeve')
   console.log(
-    'Marshal stance, platform clearance, grip and flag attachment verified at 120 Hz',
+    'Local yellow and green signals, stance, platform clearance, grip and flag attachment verified at 120 Hz',
   )
   sample(1.53)
   const repeat = flag.geometry.attributes.position.array.slice()

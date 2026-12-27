@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { steward } from './steward.js'
 import { race } from './race.js'
 import { session } from './session.js'
 import { length } from './math.js'
@@ -26,27 +27,42 @@ function run(r, inspect = () => {}) {
 }
 const log = []
 const battle = race(settings, (type, data) => log.push({ type, data }))
-let collected = 0
-
+// A major incident just across the timing line affects the car behind
+// it, including across the lap boundary. Leaders keep racing unimpeded.
+{
+  const leader = { s: 400, v: 70, attack: 1 },
+    player = { s: length - 80, v: 48, attack: 1 },
+    wreck = { s: 12, v: 0, id: 2, retired: 1 }
+  const cars = [leader, player, wreck]
+  const r = { player, cars, order: cars, elapsed: 1 }
+  const rc = steward(r, () => 85)
+  rc.incident({ ids: [2], force: 32, s: 12 })
+  rc.update(1 / 120)
+  assert.equal(player.flag, 1)
+  assert.equal(player.attack, 0)
+  assert.ok(player.limit <= 41)
+  assert.equal(leader.flag, 0)
+  assert.equal(leader.limit, 120)
+  assert.equal(leader.attack, 1)
+  assert.ok(r.flagMask & 1)
+  player.s = length + 85
+  rc.update(1 / 120)
+  assert.equal(player.limit, 120)
+  assert.ok(r.green > 0 && r.yellow > 0)
+  r.elapsed += 15
+  rc.update(15)
+  assert.equal(r.yellow, 0)
+  assert.equal(r.flagMask, 0)
+}
 run(battle, (r) => {
-  if (r.sc === 1) {
-    const first = r.order.find(
-      (c) => !c.retired && !c.spin && !c.pit && !c.finish,
-    )
-    assert.ok(r.scS > first.s)
-    if (r.scS - first.s < 21) collected++
-    assert.ok(r.cars.every((c) => !c.attack || !c.flag))
+  for (const c of r.cars) {
+    assert.ok(c.flag === 0 || c.flag === 1)
+    if (c.flag) assert.ok(!c.attack)
   }
 })
-
-for (const event of [
-  'pass',
-  'lock',
-  'spin',
-  'safetyCar',
-  'lightsOut',
-  'restart',
-])
+for (const type of ['safetyCar', 'lightsOut', 'restart'])
+  assert.ok(!log.some((e) => e.type === type), type)
+for (const event of ['pass', 'lock', 'spin'])
   assert.ok(
     log.some((l) => l.type === event),
     event,
@@ -56,15 +72,14 @@ assert.ok(
     (l) => l.type === 'collision' && l.data.ids.length === 2 && !l.data.player,
   ),
 )
-assert.ok(collected > 120)
 const local = race({ ...settings, difficulty: 2, seed: 23 })
 let yellow = 0
 run(local, (r) => {
-  if (r.cars.some((c) => c.flag === 1 && !r.sc)) yellow++
+  if (r.cars.some((c) => c.flag === 1)) yellow++
 })
 assert.ok(yellow > 0 && !local.yellow)
 console.log(
-  'Competitive passes, lock-ups, spin, car contact, local flags, safety car and restart verified',
+  'Competitive passes, lock-ups, spin, car contact and local-only flags verified',
 )
 
 const snapshots = []

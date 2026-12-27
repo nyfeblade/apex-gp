@@ -447,12 +447,7 @@ export class AudioDrive {
     const c = this.ctx
     if (!c) return
     let t = c.currentTime
-    if (
-      ['pitEntry', 'release', 'safetyCar', 'restart', 'lightsOut'].includes(
-        kind,
-      )
-    )
-      kind = 'go'
+    if (kind === 'pitEntry' || kind === 'release') kind = 'go'
     if (kind !== 'go' && kind !== 'light') return
     let osc = c.createOscillator(),
       gain = c.createGain()

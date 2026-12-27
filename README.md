@@ -64,7 +64,7 @@ The four wheel crews work on staggered clocks. Each socket follows its own nut, 
 
 Select **Pit practice** on the home screen or press **B** for a close look at your team changing four tires. Choose a different team in the menu to see its colors and garage. The stop uses the same animated crew, camera cuts and wheel-gun sounds as the race.
 
-Choose **Race setup → Grand Prix** and at least three laps. **One stop** adds a 25-second penalty for missing service. **Free** allows optional stops. Rivals plan staggered stops and can change their calls because of tire wear, punctures, front-wing damage or a caution. The entry closes on approach to the final lap. Time trials, qualifying and one-lap races have no pit calls.
+Choose **Race setup → Grand Prix** and at least three laps. **One stop** adds a 25-second penalty for missing service. **Free** allows optional stops. Rivals plan staggered stops and can change their calls because of tire wear, punctures or front-wing damage. The entry closes on approach to the final lap. Time trials, qualifying and one-lap races have no pit calls.
 
 1. **T** cycles the next compound. **B** requests or cancels a stop. You can also use the on-screen box and tire buttons, the pause menu or the D-pad. Call before the split, roughly 240 m before the timing line. To enter manually instead, follow the blue PIT IN lane on the right and cross its line. If you miss the entry, the crew waits for the next available lap.
 2. At the entry the driver takes over the lane, uses the 80 km/h limiter, waits for a teammate if needed, and stops on the marks. The camera follows the four wheel crews, jacks and stabilizers. Slow motion affects the whole simulation. The timing display counts race seconds.
@@ -73,9 +73,9 @@ Choose **Race setup → Grand Prix** and at least three laps. **One stop** adds 
 
 **Battles → Race** varies the risks by driver and situation. **Intense** makes braking errors more likely under pressure. It keeps the same underlying pace targets. Rivals decide whether there is space, choose a passing side and may defend before turn-in. A late brake can cause tire smoke, a missed turn, a spin or contact. Incidents depend on the seed and how the field develops. A clean race is possible.
 
-A **local yellow** slows cars approaching trouble. Attacks are suspended and passing is restricted. Serious contact, a retirement or a blocked racing line can bring out a physical **safety car** with flashing amber lights. Follow the queue. You still steer. When the track clears, the car switches off its lights and returns to the pit lane. Wait for **green** at the restart. A pit stop or a spinning car can change the running order under caution.
+A **local yellow** slows cars near a spin, heavy impact or retirement. Passing is restricted in that zone. Once you clear it, you can race again. Drivers elsewhere on the circuit continue at racing speed.
 
-The flag zones, automatic speed control, compressed restarts and optional stop penalty are simplified rules for these fictional layouts. Crew roles and flag meanings draw on Formula 1’s [pit-stop guide](https://www.formula1.com/en/latest/article/anatomy-of-a-pit-stop-how-do-f1-teams-service-their-cars-in-less-than-two.5p9LNdd8XJdvP4mRsXoGsB) and [flag guide](https://www.formula1.com/en/latest/article/the-beginners-guide-to-f1-flags.T5DqOqbWI6S4Va8Y5yMld).
+The flag zones, automatic speed control and optional stop penalty are simplified rules for these fictional layouts. Crew roles and flag meanings draw on Formula 1’s [pit-stop guide](https://www.formula1.com/en/latest/article/anatomy-of-a-pit-stop-how-do-f1-teams-service-their-cars-in-less-than-two.5p9LNdd8XJdvP4mRsXoGsB) and [flag guide](https://www.formula1.com/en/latest/article/the-beginners-guide-to-f1-flags.T5DqOqbWI6S4Va8Y5yMld).
 
 ## Drive
 
@@ -179,7 +179,7 @@ Choose **Race setup → Time trial** for the selected layout’s gold, silver an
 
 ## Race highlights
 
-Choose **Race highlights** on pause or at the finish once two distinct moments are available. The game keeps selected clips from the current race including the start, passes, battles, pit work, contact, cautions, speed and finish. Use the chapter buttons, keyboard left/right or D-pad up/down. Each chapter has its own seek bar. Starting another session clears the clips. Highlights are separate from the continuous replay buffer.
+Choose **Race highlights** on pause or at the finish once two distinct moments are available. The game keeps selected clips from the current race including the start, passes, battles, pit work, contact, speed and finish. Use the chapter buttons, keyboard left/right or D-pad up/down. Each chapter has its own seek bar. Starting another session clears the clips. Highlights are separate from the continuous replay buffer.
 
 ## Trackside replay
 
@@ -232,7 +232,7 @@ The bake writes **media/car.dat** with vertex ambient occlusion and two levels o
 - **helmet.js** builds and animates the driver’s helmet. **cockpit.js** and **drivers-arms.js** handle the moving gloves, steering wheel and dashboard display.
 - **originals.js** and **custom.js** define the fictional teams, colors, decals and driver numbers.
 - **session.js** exchanges control and telemetry packets with the fixed-step simulation in **race.js**, **dynamics.js**, **driver.js**, **racecraft.js**, **damage.js** and **collisions.js**. **corner-log.js** records corner comparisons from telemetry. **wreck.js** deforms the model and adds torn surfaces. **impact.js** renders the breakaway wing parts, smoke, sparks and debris.
-- **duels.js**, **steward.js** and **pit.js** handle rival attacks, cautions, classification inputs and pit strategy. **marshal.js**, **crew.js** and **box-scene.js** animate the safety car, flags and pit work.
+- **duels.js**, **steward.js** and **pit.js** handle rival attacks, cautions, classification inputs and pit strategy. **marshal.js**, **crew.js** and **box-scene.js** animate the flags and pit work.
 - **engine.js** and **power.js** mix a continuous V6 pulse train with filtered exhaust, overrun, kerbs, wind, shifts, tires, impacts and individually positioned rival engines.
 - **pads.js**, **controls.js**, **ui.js**, **hud.js**, **layout.html** and **style.css** handle the menus, controls and timing displays.
 

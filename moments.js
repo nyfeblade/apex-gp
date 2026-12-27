@@ -36,14 +36,12 @@ export function raceMoments() {
     else {
       if (p.pit === 2 && prior.pit !== 2)
         keep('stop', 'Pit stop', 2.75, Math.max(4.9, (p.pitTime || 2.47) + 2.5))
-      if (r.sc && !prior.sc) keep('safety', 'Safety car', 2.9, 4.4)
-      if (!r.sc && prior.sc) keep('restart', 'Restart', 1.5, 5.7)
       if (
         t > 6 &&
         p.rank < prior.rank &&
         !p.pit &&
         !p.finish &&
-        !r.sc &&
+        !p.flag &&
         p.v > 12
       ) {
         const other = r.cars.find(
@@ -68,7 +66,7 @@ export function raceMoments() {
         if (p.v > top + 0.65)
           keep('speed', Math.round(p.v * 3.6) + ' km/h', 3, 2.6, p.v)
       }
-      if (t > 7 && !r.sc && !p.pit && !p.finish && p.v > 25) {
+      if (t > 7 && !p.flag && !p.pit && !p.finish && p.v > 25) {
         const peer = r.cars.find(
           (c) => c !== p && !c.pit && !c.retired && Math.abs(c.s - p.s) < 3.9,
         )
@@ -96,7 +94,6 @@ export function raceMoments() {
     if (p.finish) keep('finish', 'Checkered flag  /  P' + p.rank, 6.25, 0)
     prior = {
       rank: p.rank,
-      sc: r.sc,
       pit: p.pit,
       strikes: p.strikes,
       retired: p.retired,
@@ -111,8 +108,6 @@ export function raceMoments() {
       'stop',
       'start',
       'pass',
-      'restart',
-      'safety',
       'duel',
       'speed',
     ]) {

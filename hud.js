@@ -55,12 +55,6 @@ export function display(scene) {
       ctx.textAlign = 'center'
       ctx.fillText('P', x + 34, y + 11)
     }
-    if (r.sc && r.sc < 3) {
-      ctx.fillStyle = '#ffcc0a'
-      ctx.beginPath()
-      ctx.arc(...xy(r.scS), 14, 0, TAU)
-      ctx.fill()
-    }
     for (let c of [...r.cars, r.player]) {
       let mine = c === r.player
       if ((c.finish || c.cleared) && !mine) continue
@@ -174,18 +168,11 @@ export function display(scene) {
       : report.slice(0, 3).join(' · ') +
         (report.length > 3 ? ' +' + (report.length - 3) : '')
     const flag = $('#yellow')
-    flag.hidden = !!p.retired || !(p.flag || r.sc || r.green)
-    flag.classList.toggle('green', !r.sc && !p.flag && r.green > 0)
-    flag.textContent = r.sc
-      ? [
-          '',
-          'Safety car  ·  Hold position',
-          'Safety car in this lap',
-          'No overtaking until the line',
-        ][r.sc]
-      : p.flag
-        ? 'Yellow flag  ·  No passing  ·  ' + Math.ceil(p.hazard) + ' m'
-        : 'Green flag  ·  Racing'
+    flag.hidden = !!p.retired || !(p.flag || r.green)
+    flag.classList.toggle('green', !p.flag && r.green > 0)
+    flag.textContent = p.flag
+      ? 'Yellow flag  ·  No passing  ·  ' + Math.ceil(p.hazard) + ' m'
+      : 'Green flag  ·  Racing'
     feed -= dt
     $('#raceNews').hidden = feed <= 0 || !!p.pit || !!p.retired
     $('#pitAsk').hidden = !!(

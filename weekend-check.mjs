@@ -6,6 +6,7 @@ const { race } = await import('./race.js')
 const { session } = await import('./session.js')
 const { qualify } = await import('./weekend.js')
 const { stintPlan } = await import('./strategy.js')
+const { pitLane } = await import('./pit.js')
 const { length, gridSpacing } = await import('./course-data.js')
 const options = {
   laps: 3,
@@ -93,15 +94,59 @@ console.log(
 const laps = Math.ceil(305000 / length)
 const strategy = stintPlan(laps, 1, 0, 0)
 const window = strategy.windows[0]
-const test = { laps: window.lap - 2, wear: 0.35, requested: 0 }
-strategy.choose(test, { sc: 0, cars: [test] })
+const test = {
+  team: 0,
+  compound: strategy.start,
+  laps: window.lap - 2,
+  s: (window.lap - 1) * length - 300,
+  wear: 0.35,
+  requested: 0,
+  flag: 1,
+}
+// A local yellow doesn't advance a stop. At the scheduled window the
+// team waits for a clear box, without losing the planned compound.
+const mate = { team: 0, pit: 0, s: test.s + 120 }
+const field = { yellow: 1, cars: [test, mate] }
+strategy.choose(test, field)
 assert.equal(test.requested, 0)
-strategy.choose(test, { sc: 1, cars: [test] })
+test.laps++
+test.s += length
+mate.s += length
+mate.pit = 1
+strategy.choose(test, field)
+assert.equal(test.requested, 0)
+assert.equal(strategy.windows[0], window)
+mate.pit = 0
+strategy.choose(test, field)
 assert.equal(test.requested, 1)
 assert.equal(test.nextTyre, window.next)
-const priority = { laps: 0, wear: 0.05, requested: 0, flat: 0.45 }
-strategy.choose(priority, { sc: 0, cars: [priority] })
+const priority = { ...test, requested: 0, wear: 0.05, flat: 0.45 }
+mate.pit = 2
+strategy.choose(priority, { cars: [priority, mate] })
 assert.equal(priority.requested, 1)
+const worn = { ...test, requested: 0, wear: 0.76 }
+strategy.choose(worn, { cars: [worn] })
+assert.equal(worn.requested, 1)
+
+// The short-race planner uses lap offsets, not the long-race windows.
+// With this seed, even under yellow, teammates box a lap apart.
+const pair = [0, 1].map(() => ({ team: 0, compound: 1, wear: 0.1, flag: 1 }))
+const pit = pitLane(
+  { laps: 5, yellow: 1, cars: pair },
+  { seed: 2, strategy: 1 },
+)
+for (let lap = 1; lap <= 3; lap++) {
+  for (const c of pair) {
+    c.laps = lap - 1
+    c.s = lap * length - 300
+    pit(c, 1 / 120)
+  }
+  assert.deepEqual(
+    pair.map((c) => c.requested),
+    [Number(lap === 2), Number(lap === 3)],
+  )
+  if (lap === 2) Object.assign(pair[0], { requested: 0, stops: 1 })
+}
 const stop = race({ ...options, laps: 12 })
 stop.player.fuel = 0.000001
 stop.countdown = 0
@@ -112,7 +157,7 @@ assert.equal(stop.player.power, 0)
 const short = race(options)
 assert.equal(short.player.fuelStart, 0)
 console.log(
-  'Safety car undercut, unscheduled puncture stop, fuel exhaustion and short-race behavior passed.',
+  'Pit windows under local yellow, box priority, wear, puncture and fuel exhaustion passed.',
 )
 
 // A rider a lap down can reach the flag first without claiming P2.

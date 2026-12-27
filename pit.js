@@ -34,7 +34,7 @@ export function pitLane(state, options, event) {
       oldTyre: c.compound,
     })
   // Split each pair of team-mates across different windows, including
-  // optional-stop races. A caution can bring an earlier box call.
+  // optional-stop races. Only wear or damage brings a stop forward.
   const seed = options.seed ?? 1
   const plan = new Map()
   const seen = new Set()
@@ -146,9 +146,7 @@ export function pitLane(state, options, event) {
           c.flat > 0.14 ||
           c.front > 0.31 ||
           c.wear > 0.6 ||
-          (!c.stops &&
-            (c.laps >= plan.get(c) ||
-              (state.sc && (options.strategy || plan.get(c) <= c.laps + 1))))
+          (!c.stops && c.laps >= plan.get(c))
         ) {
           const remaining = state.laps - c.laps - 1
           c.nextTyre = remaining >= 3 ? 2 : c.compound === 0 ? 1 : 0

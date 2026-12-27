@@ -7,7 +7,7 @@ Development dimension reference https://www.motorsport.com/f1/news/analysis-six-
 Modeled using OpenWeld • https://github.com/nyfeblade/openweld
 Power unit, exhaust bark and overrun, kerb rumble, trackside crowd and flyby sounds generated with Sound in Codex. Carbon breakage, barrier crush and metal scraping effects created with Sound, trimmed and mixed dynamically with synthesized chassis, air loss and tire noise.
 
-Pneumatic wheel-gun effects generated with Sound in Codex and edited for the four corners. Pit crew, garage equipment, flags, safety car and animation created for Apex GP.
+Pneumatic wheel-gun effects generated with Sound in Codex and edited for the four corners. Pit crew, garage equipment, flags and animation created for Apex GP.
 
 TEXTURES AND ENVIRONMENT
 CC0 assets from Poly Haven • https://polyhaven.com/license

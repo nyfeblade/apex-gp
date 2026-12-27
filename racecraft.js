@@ -176,11 +176,10 @@ export function pilot(id, level, seed = 1) {
           0.82,
         )
     }
-    if (c.flag) target = c.flag === 2 ? 0 : target * 0.56
+    if (c.flag) target *= 0.56
     for (const [a, d] of near) {
       const overlap = d + (a.v - v) * 0.48
       if (d < -7 && overlap < -7) continue
-      if (c.flag === 2 && !a.spin && !a.retired && Math.abs(d) > 8.3) continue
       const predicted = a.x + clamp(a.dx * 0.39, -2.1, 2.1)
       const lane =
         c.opponent === a.id && c.attack

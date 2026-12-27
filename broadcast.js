@@ -321,9 +321,6 @@ export function archive() {
         return
       frames.push({
         control: {
-          sc: r.sc,
-          scS: r.scS,
-          scX: r.scX,
           flagMask: r.flagMask,
           green: r.green,
         },
@@ -422,7 +419,6 @@ export function archive() {
       seek.value = (1000 * (t - first)) / Math.max(0.01, end - first)
       return {
         ...a.control,
-        scS: lerp(a.control.scS, b.control.scS, u),
         player,
         cars,
         incidents,

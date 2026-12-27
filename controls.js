@@ -1018,7 +1018,7 @@ export function controls(api) {
       )
       if (api.canReplay()) action('Trackside replay', replay)
       if (api.hasHighlights()) action('Race highlights', () => replay(true))
-      if (!api.current()?.retired && !api.current()?.pit && !api.session().sc)
+      if (!api.current()?.retired && !api.current()?.pit)
         action('Recover position', () => {
           api.recover()
           close()

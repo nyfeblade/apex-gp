@@ -52,7 +52,6 @@ export function racePressure() {
       !p.retired &&
       !p.pit &&
       !p.flag &&
-      !r.sc &&
       r.elapsed > 3 &&
       p.v > 12
     let close = 0
@@ -298,13 +297,7 @@ export function raceScore(options, audio) {
     duck = incident ? 0.43 : Math.max(0, duck - dt)
     const slip = p.lock > 0.11 || p.slipLoad > 0.9
     const relief = duck > 0 ? 0.48 : slip ? 0.83 : p.shift > 0.01 ? 0.94 : 1
-    const road = p.pit
-      ? 0.53
-      : p.flag || r.sc
-        ? 0.69
-        : r.countdown > 0
-          ? 0.79
-          : 1
+    const road = p.pit ? 0.53 : p.flag ? 0.69 : r.countdown > 0 ? 0.79 : 1
     const intensity = heat * heat * (3 - 2 * heat)
     for (const d of [deck, next])
       if (d) {

@@ -71,7 +71,11 @@ for (let paint = 0; paint < 6; paint++)
   assert.ok(impact.player && impact.player2)
   assert.equal(impact.playerSide, -impact.playerSide2)
   assert.ok(a.contacts.length && b.contacts.length)
-  assert.ok(r.sc && !r.recover(0) && !r.recover(1))
+  r.tick()
+  assert.ok(r.yellow > 0)
+  assert.ok(r.players.every((c) => c.flag === 0 || c.flag === 1))
+  assert.equal(r.recover(0), !a.retired)
+  assert.equal(r.recover(1), !b.retired)
 }
 
 {
@@ -83,6 +87,10 @@ for (let paint = 0; paint < 6; paint++)
   r.tick({ auto: 1 }, { auto: 1 })
   assert.deepEqual(events.find(([name]) => name === 'collision')[1].seats, [1])
   assert.ok(b.retired && !a.retired)
+  r.tick()
+  assert.ok(r.yellow > 0)
+  assert.equal(a.flag, 0)
+  assert.equal(a.limit, 120)
   for (let i = 0; i < 300; i++) r.update(0.1)
   assert.ok(b.cleared && !r.finished)
   r.endRace()
@@ -184,5 +192,5 @@ function run(rate, duel) {
 assert.deepEqual(run(30, true), run(120, true))
 run(60, false)
 console.log(
-  'Local racing passed grid, independent inputs, contact, safety car, pit merge, penalties and classification checks',
+  'Local racing passed grid, independent inputs, contact, local yellows, pit merge, penalties and classification checks',
 )

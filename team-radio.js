@@ -132,7 +132,7 @@ export function teamRadio(audio, options) {
       say(m.index === 0 ? 'radio' : m.index === 7 ? 'final' : 'grid', r)
       return
     }
-    if (p.pit || r.sc || r.yellow) return
+    if (p.pit || r.yellow) return
     if (inWindow && !p.requested && left < 1250 && left > 315)
       return say('box', r)
     if (r.elapsed < 18 && m.weather === 2 && !spoken.has('rain'))

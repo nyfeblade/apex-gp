@@ -196,7 +196,7 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
     fresh(c)
     resetMotion(c)
   }
-  const rc = steward(state, event, corner, advice)
+  const rc = steward(state, advice)
   const fight = duels(state, options, turns, corner, event)
   const { contact, barrier } = collisions(state, options, gap, (type, data) => {
     event(type, data)
@@ -214,7 +214,7 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
   const pit = pitLane(state, options, event)
   state.recover = (seat = 0) => {
     const driver = seat === 0 ? player : seat === 1 ? player2 : null
-    if (!driver || driver.finish || driver.pit || state.sc) return false
+    if (!driver || driver.finish || driver.pit) return false
     if (state.countdown > 0 || state.finished || driver.retired) return false
     const x = [0, 3, -3, 5.5, -5.5].find(
       (lane) =>
@@ -567,7 +567,7 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       event('finish')
     }
   // Complete the field on demand. Keep each pilot's reaction timers, its
-  // remaining tyre windows and any active safety car. This is only legal
+  // remaining tyre windows and active local yellows. This is only legal
   // after the live run is terminal, so its private controllers never resume.
   // Swap the mutable logs and restore the original public objects even on
   // error, keeping replay frames, audio and the finish screen untouched.

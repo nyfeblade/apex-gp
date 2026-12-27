@@ -207,7 +207,7 @@ function pressure() {
   c.rank = 5
   assert(step(23).engaged)
   for (const [object, properties] of [
-    [r, { solo: true, finished: true, sc: true, elapsed: 2 }],
+    [r, { solo: true, finished: true, elapsed: 2 }],
     [p, { pit: 1, retired: true, flag: 1, v: 7 }],
     [
       c,
@@ -295,7 +295,6 @@ async function continuous() {
     [p, 'slipLoad', 1, 0.83],
     [p, 'pit', 1, 0.53],
     [p, 'flag', 1, 0.69],
-    [r, 'sc', 1, 0.69],
     [r, 'countdown', 2, 0.79],
     [p, 'scrape', 0.1, 0.48],
     [p, 'knock', -0.15, 0.48],

@@ -1,7 +1,7 @@
 import { length, clamp, mod } from './math.js'
 
 // Stint targets belong to the simulation only. Distances are projected
-// against a medium tyre, then the actual wear and race flags move the call.
+// against a medium tyre. Wear, damage and box availability move the call.
 export const wearRate = (laps) => clamp(34800 / (laps * length), 0.31, 0.92)
 
 export function stintPlan(laps, seed, team, later) {
@@ -41,12 +41,8 @@ export function stintPlan(laps, seed, team, later) {
       const life = c.wear + expected[c.compound] * remaining
       const scheduled = windows[0]
       const due = scheduled && lap >= scheduled.lap
-      const early =
-        scheduled &&
-        state.sc &&
-        scheduled.lap - lap <= Math.max(1, Math.round(0.08 * laps))
       const worn = c.wear > 0.73 && life > 0.86
-      if (!failure && !due && !early && !worn) return
+      if (!failure && !due && !worn) return
       // Defer an elective stop when the team's other car is also coming in.
       if (
         !failure &&
@@ -65,9 +61,7 @@ export function stintPlan(laps, seed, team, later) {
       let compound
       if (
         scheduled &&
-        (due ||
-          early ||
-          scheduled.lap - lap <= Math.max(1, Math.round(0.07 * laps)))
+        scheduled.lap - lap <= Math.max(1, Math.round(0.07 * laps))
       ) {
         compound = windows.shift().next
       }
