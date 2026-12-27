@@ -100,13 +100,13 @@ function scar(m) {
     m.onBeforeCompile(s)
     s.uniforms.scarMap = { value: scratches }
     s.vertexShader =
-      'attribute float crush; attribute vec2 scrapeUV; varying float vDamage; varying vec2 vScrape;\n' +
+      'attribute float crush; attribute vec2 scrapeUV; attribute vec2 rupture; varying vec2 vFault; varying float vDamage; varying vec2 vScrape;\n' +
       s.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvDamage=crush;vScrape=scrapeUV;',
+        '#include <begin_vertex>\nvDamage=crush;vScrape=scrapeUV;vFault=rupture;',
       )
     s.fragmentShader =
-      'uniform sampler2D scarMap; varying float vDamage; varying vec2 vScrape;\n' +
+      'uniform sampler2D scarMap; varying vec2 vFault; varying float vDamage; varying vec2 vScrape;\n' +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -114,34 +114,48 @@ function scar(m) {
     #include <color_fragment>
     vec2 smear=vScrape;
     vec3 marks=texture2D(scarMap,smear).rgb;
-    vec3 grit=texture2D(scarMap,smear*vec2(2.71,3.28)+.134).rgb;
-    float abrasion=smoothstep(.012,.32,vDamage);
-    float soot=smoothstep(.18,.82,vDamage*.46+marks.g*.65+grit.g*.29)*abrasion;
-    float chip=smoothstep(.31,.78,vDamage*.28+marks.r+.7*grit.r)*abrasion;
-    float torn=smoothstep(.54,.86,vDamage*.68+marks.g*.31+grit.g*.22+marks.r*.17)*abrasion;
-    float split=marks.b*smoothstep(.5,.87,vDamage);
-    float rim=texture2D(scarMap,smear+vec2(.001,.002)).b*max(0.,1.-split)*smoothstep(.54,.84,vDamage);
-    // Twill underneath the paint. Fade it before it aliases in replay.
+    vec3 grit=texture2D(scarMap,smear*vec2(2.93,3.62)+.134).rgb;
+    vec3 shards=texture2D(scarMap,smear.yx*vec2(-2.7,2.31)+.27).rgb;
+    float abrasion=smoothstep(.029,.35,vDamage);
+    float soot=smoothstep(.12,.77,vDamage*.29+marks.g*.74+grit.g*.36)*abrasion;
+    float chip=smoothstep(.16,.62,vDamage*.093+marks.r+.81*grit.r)*abrasion;
+    float crushLine=smoothstep(.21,.92,vFault.y)*smoothstep(.08,.44,vDamage);
+    float splitWidth=.00048+.018*crushLine*crushLine;
+    float splintered=abs(vFault.x+(.005*marks.g+.006*shards.g-.006*grit.g)*crushLine)
+                   -splitWidth*(.67+.58*marks.g+.48*grit.r+.21*shards.b);
+    float aaScar=clamp(.68*fwidth(splintered),.0004,.008);
+    float breach=(1.-smoothstep(-aaScar,aaScar,splintered))*smoothstep(.012,.29,crushLine);
+    float fray=(1.-smoothstep(.0,.002+splitWidth*.41+aaScar,abs(splintered)))*crushLine;
+    // Separated plies have ragged lips; the broken coating drops
+    // away in clusters instead of leaving a solid, painted black line.
+    float island=(marks.g+.54*grit.g+.62*shards.g+.35*shards.r);
+    float spall=(1.-smoothstep(.005,.042,splintered))*smoothstep(.38,.97,island)*crushLine;
+    float flake=smoothstep(.47,.82,vDamage*.36+marks.g*.54+grit.g*.29+marks.r*.15)*abrasion;
+    float torn=max(max(flake,spall),crushLine*(1.-smoothstep(.0,.014+splitWidth,splintered)));
+    float split=max(marks.b,grit.b*.57)*smoothstep(.28,.74,vDamage);
+    float rim=texture2D(scarMap,smear+vec2(.001,.002)).b*max(0.,1.-split)*smoothstep(.28,.8,vDamage);
+    // Orthogonal bundles of dry carbon under eroded resin. A thin pale
+    // perimeter catches the light on broken fibres and exposed primer.
     vec2 cord=vec2(smear.x+.49*smear.y,smear.x-.49*smear.y)*145.;
     vec2 weave=cos(6.283185*cord);
     float cloth=mix(.5,.5+.25*(weave.x+weave.y),1.-smoothstep(.14,.59,length(fwidth(cord))));
-    float dust=clamp(chip*.38+rim*.18,0.,1.);
-    float mask=max(max(soot*.92,torn),max(chip,split));
-    vec3 surface=mix(diffuseColor.rgb,vec3(.009,.009,.011),soot*.97);
-    surface=mix(surface,vec3(.007,.009,.013)+cloth*.024,torn);
-    surface=mix(surface,vec3(.48,.444,.362),dust);
-    diffuseColor.rgb=mix(surface,vec3(.001),split);
+    float dust=clamp(chip*.72+rim*.52+.53*fray*(.22+grit.g+marks.r)+spall*(.22+grit.r),0.,1.);
+    float mask=max(max(soot*.88,torn),max(chip,split));
+    vec3 surface=mix(diffuseColor.rgb,vec3(.007,.008,.011),soot*.92);
+    surface=mix(surface,vec3(.005,.008,.012)+cloth*.035,torn);
+    surface=mix(surface,vec3(.37,.383,.374),dust);
+    diffuseColor.rgb=mix(surface,vec3(.002,.003,.005)+.044*grit.r+.008*cloth,max(split,breach));
    `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.83-.21*torn,mask);',
+          '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.76-.19*torn,mask);',
         )
         .replace(
           '#include <normal_fragment_maps>',
           `
           #include <normal_fragment_maps>
-          float gritHeight=mask*(.07*marks.r-.11*split+.037*grit.g+.01*cloth);
+          float gritHeight=mask*(.14*marks.r-.29*split+.07*grit.g+.05*cloth+.52*fray-.45*breach);
           normal=normalize(normal+vec3(-dFdx(gritHeight),dFdy(gritHeight),0.));
         `,
         )
@@ -154,8 +168,15 @@ function scar(m) {
           #endif
         `,
         )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+          outgoingLight*=1.-.68*breach-.13*split;
+          #include <opaque_fragment>
+        `,
+        )
   }
-  mat.customProgramCacheKey = () => 'impact-v5:' + m.customProgramCacheKey()
+  mat.customProgramCacheKey = () => 'impact-v6:' + m.customProgramCacheKey()
   damaged.set(m, mat)
   return mat
 }
@@ -192,7 +213,11 @@ function fieldsFor(d) {
       reach: 1 / depth,
       height: 1 / radius,
       shade: sat((h.force - 1.36) * 0.079 + slide * 0.36),
-      fold: 0.021 + strength * 0.11,
+      // A brittle crease radiates from the impact line. Its direction,
+      // width and depth depend on the tangential load and compression.
+      slope: 0.21 * Math.sin(angle) + 0.08 * direction,
+      bias: 0.024 * Math.cos(angle * 3.08),
+      width: 0.07 + 0.078 * strength,
       phase: ((h.seed >>> 16) / 65535) * 6.28,
     }
   })
@@ -238,12 +263,21 @@ function wheelShift(k, d, fields) {
 // pieces agree. Rebuilding the same snapshot is independent of render order.
 function bend(src, d, link, panel, fields, shifts) {
   const p = src.attributes.position
-  const crush = new Float32Array(p.count),
-    uv = new Float32Array(p.count * 2)
+  // Most batches remain intact. Allocate a private copy of only the
+  // geometry and auxiliary buffers the pressure field actually reaches.
+  let crush, fault
   const linkDamage = link ? d['link' + link] : 0
   const shift = link ? shifts[link] : null
   const frontWing = panel === 'WingL' || panel === 'WingR'
   const tail = panel === 'TailWing'
+  const faceHit = dominant(fields, 1),
+    rearHit = dominant(fields, -1)
+  const first = fields[0]
+  // The continuous chart is anchored in the original carbon lay-up.
+  // Vertices beyond the loaded zone still need UVs: otherwise scratches
+  // shoot diagonally off to the origin across the last strip of triangles.
+  const originU = first?.angle || 0,
+    originV = first?.phase || 0
   let g, pos
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i),
@@ -256,8 +290,8 @@ function bend(src, d, link, panel, fields, shifts) {
       vz = 0,
       mask = 0,
       burn = 0,
-      sx = 0,
-      sy = 0
+      faultDepth = 0,
+      distance = 0
     if (link) {
       if (!linkDamage) continue
       // Hub displacement, camber and steering are applied once in the
@@ -267,16 +301,28 @@ function bend(src, d, link, panel, fields, shifts) {
       vy = flex * (0.046 - 0.099 * smooth(y, 0.295, 0.458))
       vz = flex * (0.014 + 0.048 * shift[2])
       mask = linkDamage * f * 0.76
-      sx = z * 1.5 + shift[2]
-      sy = y * 1.84 + x * 0.81
     } else {
       // Keep the survival cell, halo and driver clear of displaced bodywork.
       if (!panel && y > 0.74 && z < 1.62) continue
-      const nose = smooth(-z, 1.54, 2.62),
-        rear = smooth(z, 1.44, 2.46)
+      // Keep inboard wishbone pick-ups in the survival cell. The
+      // crushable structures start on the *outboard* side of those mounts.
+      const nose = smooth(-z, 2.065, 2.83),
+        rear = smooth(z, 1.85, 2.66)
       const flank = smooth(u, 0.276, 0.82) * (1 - smooth(y, 0.565, 0.716))
-      const free = panel ? 1 : Math.max(nose, rear, flank)
-      if (!free) continue
+      // The fixed ends of the upper rear stays curl inwards with the
+      // broken upright. A stationary overhang would cut the inner sidewall.
+      if (!panel && z > 1.37 && z < 2.2 && u > 0.3 && y > 0.21) {
+        const stay =
+          smooth(z, 1.37, 1.59) *
+          (1 - smooth(z, 1.89, 2.2)) *
+          smooth(u, 0.3, 0.57) *
+          smooth(y, 0.21, 0.34)
+        vx -= side * 0.045 * stay * ((side < 0 ? d.linkRL : d.linkRR) || 0)
+      }
+      const free = panel
+        ? 1
+        : Math.max(nose, rear, flank * (1 - smooth(Math.abs(z), 1.22, 1.6)))
+      if (!free && !vx) continue
       for (const h of fields) {
         if (frontWing && !h.wing) continue
         const ax = x - h.x,
@@ -290,28 +336,35 @@ function bend(src, d, link, panel, fields, shifts) {
         const r2 = radial * radial + depth * depth + vertical * vertical
         if (r2 >= 1.72) continue
         const w = (1 - r2 / 1.72) ** 2 * free
-        const along = across * 0.8 + inward * 0.22
-        const crease =
-          0.66 * Math.sin(47 * along + 19 * ay + h.phase) +
-          0.34 * Math.sin(97 * ay - 61 * inward + 39 * along + h.angle)
-        const exposure = h.shade * w * (1.23 + 0.35 * crease)
+        // Plastic collapse is strongest in the direction of the impact.
+        // The rotation either side of the shear line is bounded: even a
+        // deep dent must not turn all the fine tessellation into saw teeth.
+        const axis =
+          ay +
+          across * h.slope +
+          h.bias +
+          0.038 * Math.sin(5 * across + h.phase) +
+          0.012 * Math.sin(17 * across + h.angle)
+        const edge = axis / h.width
+        const bevel = 1 / (1 + edge * edge)
+        const pressure = w * h.strength * (0.52 + 0.48 * h.strength)
+        const exposure = h.shade * w * (0.89 + 0.36 * bevel)
+        const section = nose + rear
         if (exposure > burn) {
           burn = exposure
-          sx = along * (1.06 - 0.58 * h.slide) + h.angle
-          sy =
-            ay * 1.73 +
-            inward * 0.72 +
-            across * (0.13 * Math.cos(h.phase)) +
-            h.phase
+          distance = axis
+          faultDepth =
+            pressure * (1 - 0.58 * smooth(Math.abs(across), 0.38, 1.05))
         }
         mask = 1 - (1 - mask) * (1 - sat(exposure))
-        const crumple = w * h.strength * (0.35 + 0.65 * h.strength)
+        // Transfer load into the sidepod skin. Keep shear much smaller
+        // than normal travel, especially on the thin floor and end fences.
         const amount =
-          (panel ? 0.124 : 0.101 + 0.205 * nose + 0.127 * rear) * crumple
-        const crimp = crease * crumple * h.fold * (panel ? 0.75 : 0.48)
-        vx += amount * h.nx + crimp * h.tx * 0.44 + crumple * h.dx * 0.034
-        vz += amount * h.nz + crimp * h.tz * 0.45 + crumple * h.dz * 0.044
-        vy += crimp * (panel ? 0.53 : 0.4) + crumple * (h.y - y) * 0.13
+          pressure * ((panel ? 0.085 : 0.078 + 0.016 * section) + 0.056 * bevel)
+        const crimp = edge * bevel * pressure
+        vx += amount * h.nx + 0.006 * crimp * h.tx + pressure * h.dx * 0.018
+        vz += amount * h.nz + 0.006 * crimp * h.tz + pressure * h.dz * 0.018
+        vy += 0.015 * crimp + pressure * (h.y - y) * 0.05
       }
       // End structures collapse through their mounts after the endplate has
       // torn away, even if the initial hit was outboard of the nose cone.
@@ -319,22 +372,26 @@ function bend(src, d, link, panel, fields, shifts) {
         const front = nose > 0,
           k = front ? d.front : d.rear
         if (k) {
-          const h = dominant(fields, front ? 1 : -1)
+          const h = front ? faceHit : rearHit
           const offset = h?.x ?? d.hitSide
-          const skew = offset * (front ? -0.12 : -0.093)
           const scale = (nose + rear) * k * k
-          const joint = (front ? -z : z) * 26 + 7 * y + 4 * x + (h?.angle || 0)
-          const knot = Math.sin(joint)
-          const drive = h?.strength ?? k
-          vx += scale * (skew + 0.026 * knot)
-          vz +=
-            (front ? 1 : -1) * scale * (0.091 + 0.133 * drive + 0.045 * knot)
-          vy += scale * (0.038 * knot - 0.032)
-          mask = Math.max(mask, (nose + rear) * k * (0.34 + drive * 0.28))
-          if (!burn) {
-            sx = x + (h?.angle || 0)
-            sy = y * 1.92 + z
-          }
+          const drive = Math.min(1.24, h?.strength ?? k)
+          const station = (front ? -z : z) - (front ? 2.48 : 2.24)
+          const joint =
+            station +
+            0.105 * x +
+            0.067 * (y - 0.23) +
+            0.028 * Math.sin((h?.phase || 0) + 18 * x)
+          const lip = joint / (0.058 + Math.abs(joint))
+          vx -= scale * (offset * (front ? 0.062 : 0.043) + 0.016 * lip)
+          vz += (front ? 1 : -1) * scale * (0.066 + 0.082 * drive)
+          vy += scale * (0.031 * lip - 0.046)
+          mask = Math.max(mask, (nose + rear) * k * (0.21 + drive * 0.26))
+          const pressure = (nose + rear) * k * (0.55 + 0.76 * drive)
+          if (front) {
+            distance = joint
+            faultDepth = Math.max(faultDepth, pressure)
+          } else faultDepth = 0
         }
       }
       if (tail && d.rear === 0 && !burn) continue
@@ -344,23 +401,48 @@ function bend(src, d, link, panel, fields, shifts) {
     if (!g) {
       g = src.clone()
       pos = g.attributes.position
+      crush = new Float32Array(p.count)
+      fault = new Float32Array(p.count * 2)
     }
-    const sideLimit = link ? 0.26 : panel ? 0.18 : 0.23
-    pos.setXYZ(
-      i,
-      x + clamp(vx, -sideLimit, sideLimit),
-      Math.max(0.019, y + clamp(vy, -0.26, 0.16)),
-      z + clamp(vz, -0.49, 0.49),
-    )
+    // Soft travel limits prevent accumulated contacts from punching a
+    // mount through the body or flattening a curved shell to a clip plane.
+    const limit = link ? 0.26 : panel ? 0.145 : 0.205
+    const dx = limit * Math.tanh(vx / limit),
+      dy = 0.122 * Math.tanh(vy / 0.122),
+      dz = 0.31 * Math.tanh(vz / 0.31)
+    pos.setXYZ(i, x + dx, Math.max(0.019, y + dy), z + dz)
     crush[i] = sat(mask)
-    uv[2 * i] = sx
-    uv[2 * i + 1] = sy
+    fault[2 * i] = distance
+    fault[2 * i + 1] = sat(faultDepth)
   }
   if (!g) return
+  const uv = new Float32Array(p.count * 2)
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i)
+    uv[2 * i] = z * 0.62 + x * 0.84 + originU
+    uv[2 * i + 1] = p.getY(i) * 1.8 + x * 0.156 + z * 0.061 + originV
+  }
   g.setAttribute('crush', new T.BufferAttribute(crush, 1))
+  g.setAttribute('rupture', new T.BufferAttribute(fault, 2))
   g.setAttribute('scrapeUV', new T.BufferAttribute(uv, 2))
   g.deleteAttribute('normal')
   g.computeVertexNormals()
+  // Keep the authored shading across untouched seams on this same mesh.
+  // A small scuff on one side should not relight the opposite flank.
+  const original = src.attributes.normal,
+    n = g.attributes.normal
+  if (original) {
+    const a = V(),
+      b = V()
+    for (let i = 0; i < n.count; i++) {
+      const blend = smooth(crush[i], 0.004, 0.27)
+      if (blend >= 1) continue
+      a.fromBufferAttribute(original, i)
+      if (blend > 0) a.lerp(b.fromBufferAttribute(n, i), blend).normalize()
+      n.setXYZ(i, a.x, a.y, a.z)
+    }
+  }
   g.computeBoundingSphere()
   return g
 }
@@ -385,21 +467,21 @@ const fractured = new T.MeshStandardMaterial({
   roughness: 0.64,
   metalness: 0.33,
 })
-// Find a surviving face on the nose skin, then follow its barycentric
-// coordinates through the crush. The real nose may move by almost half
-// a metre and may twist in opposite directions above and below a fold.
-function noseMount(shapes, mode, point) {
+// Find a surviving skin triangle. Follow its barycentric coordinates
+// through the deformation instead of anchoring a torn flange in free air.
+function skinMount(shapes, mode, point) {
   const tri = new T.Triangle(),
     q = V(),
     weights = V(),
     full = V()
-  let best = 0.12 * 0.12,
+  let best = 0.084 * 0.084,
     hit
   for (const { source, twisted, link, panel } of shapes) {
     if (link || panel) continue
     const base = source[mode] || source[0]
     if (!base.boundingBox) base.computeBoundingBox()
-    if (base.boundingBox.min.z > -2.65 || !base.index) continue
+    if (!base.index || base.boundingBox.distanceToPoint(point) ** 2 > best)
+      continue
     const p = base.attributes.position,
       ix = base.index.array
     const target = (twisted || base).attributes.position
@@ -407,7 +489,13 @@ function noseMount(shapes, mode, point) {
       const a = ix[j],
         b = ix[j + 1],
         c = ix[j + 2]
-      if (p.getZ(a) > -2.06 || Math.abs(p.getX(a)) > 0.26) continue
+      if (
+        point.z < Math.min(p.getZ(a), p.getZ(b), p.getZ(c)) - 0.084 ||
+        point.z > Math.max(p.getZ(a), p.getZ(b), p.getZ(c)) + 0.084 ||
+        point.x < Math.min(p.getX(a), p.getX(b), p.getX(c)) - 0.084 ||
+        point.x > Math.max(p.getX(a), p.getX(b), p.getX(c)) + 0.084
+      )
+        continue
       tri.setFromAttributeAndIndices(p, a, b, c)
       tri.closestPointToPoint(point, q)
       const cost = point.distanceToSquared(q)
@@ -424,7 +512,7 @@ function noseMount(shapes, mode, point) {
   return hit
 }
 
-function fracture(car, d, fields, shifts, shapes, mode) {
+function fracture(car, d, fields, shapes, mode) {
   let seed = 0
   const rand = () =>
     (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
@@ -446,28 +534,31 @@ function fracture(car, d, fields, shifts, shapes, mode) {
   }
   // Two skins turn together until the fold. Short staggered, peeled plies
   // and the narrow intervening core are visible along the fracture face.
-  function rip(x, y, z, sx, sy, sz, width, axis, count = 16, mount) {
+  function rip(x, y, z, sx, sy, sz, width, axis, count = 16) {
+    const mount = skinMount(shapes, mode, V(x, y, z))
+    if (!mount) return
     const v = V(sx, sy, sz),
       across = V(...axis).normalize(),
       up = v.clone().cross(across).normalize()
     const start = points.length
     const length = v.length(),
-      thickness = Math.min(0.009, width * 0.057)
+      thickness = Math.min(0.0045, width * 0.039)
     const kink = rand() * 6.28,
       tipAngle = (rand() - 0.5) * 0.49
     const fiber = v.clone().normalize()
-    const asPoint = (q) => [q.x, Math.max(0.026, q.y), q.z]
+    const asPoint = (q) => [q.x, Math.max(0.019, q.y), q.z]
     let prev
     for (let i = 0; i <= count; i++) {
       const f = i / count - 0.5
-      const root = V(x, y, z)
+      const root = mount.full
+        .clone()
         .addScaledVector(across, width * f)
-        .addScaledVector(fiber, -0.012)
+        .addScaledVector(fiber, -0.008 * Math.abs(2 * f))
       const chord =
         0.73 +
         0.14 * Math.sin(kink + 5 * f) +
         0.07 * Math.cos(14 * f) +
-        0.09 * (rand() - 0.5)
+        0.18 * (rand() - 0.5)
       const fold = root
         .clone()
         .addScaledVector(v, 0.37)
@@ -494,9 +585,17 @@ function fracture(car, d, fields, shifts, shapes, mode) {
         if (rand() < 0.69) {
           const chip = end
             .clone()
-            .addScaledVector(fiber, 0.008 + rand() ** 2 * 0.046)
-            .addScaledVector(up, 0.009 + rand() * 0.016)
+            .addScaledVector(fiber, 0.005 + rand() ** 2 * 0.028)
+            .addScaledVector(up, 0.002 + rand() * 0.012)
           tri(prev.d, d, asPoint(chip), rand() < 0.18 ? edge : graphite)
+          const split = chip.clone().addScaledVector(up, 0.003 + rand() * 0.004)
+          tri(prev.c, c, asPoint(split), dark)
+          tri(
+            c,
+            asPoint(split),
+            asPoint(split.clone().addScaledVector(across, 0.0012)),
+            edge,
+          )
           tri(
             d,
             asPoint(chip),
@@ -511,12 +610,12 @@ function fracture(car, d, fields, shifts, shapes, mode) {
       }
       prev = { a, b, c, d, e, g }
     }
-    if (mount)
-      anchors.push({
-        start,
-        end: points.length,
-        delta: mount.base.sub(mount.full),
-      })
+    anchors.push({
+      start,
+      end: points.length,
+      delta: mount.base.sub(mount.full),
+      root: mount.full,
+    })
   }
   // Fracture roots sit on the surviving mounts. Resolve each rip from the
   // hit that separated that panel, not the latest hit on the opposite side.
@@ -530,26 +629,23 @@ function fracture(car, d, fields, shifts, shapes, mode) {
       const span = (h?.side === s ? 0.095 : 0.18) + 0.055 * rand()
       for (let i = 0; i < 4; i++) {
         const point = V(s * 0.09, 0.18 + 0.017 * i, -2.58 + 0.079 * i)
-        const mount = noseMount(shapes, mode, point)
-        const root = mount?.full || point
         rip(
-          root.x,
-          root.y,
-          root.z,
+          point.x,
+          point.y,
+          point.z,
           s * span * (0.6 + rand() * 0.55),
           clamp((rand() - 0.5) * load * 0.16 - 0.023, -0.066, 0.103),
           0.068 * (h?.dz ?? 0) + 0.041 * (rand() - 0.5),
           0.082,
           [0, 0, 1],
           10,
-          mount,
         )
       }
     }
     if (d.broken & 4) {
       const h = fields.find((h) => h.bits & 4) || dominant(fields, -1)
       seed = ((h?.seed || 2) ^ (s * 744373)) >>> 0
-      const shift = -0.094 * (h?.x ?? 0),
+      const shift = -0.032 * (h?.x ?? 0),
         dz = (h?.dz ?? 0) * 0.074
       rip(
         s * 0.066 + shift,
@@ -578,41 +674,8 @@ function fracture(car, d, fields, shifts, shapes, mode) {
         s * 0.05,
         0.042,
         0.102 + 0.152 * rand(),
-        0.34,
+        0.135,
         [1, 0, 0],
-      )
-    }
-    for (const a of ['F', 'R']) {
-      const k = a + (s > 0 ? 'R' : 'L'),
-        d0 = d['link' + k]
-      if (d0 < 0.48) continue
-      const z = a === 'F' ? -1.72 : 1.804
-      const h = fields
-        .filter((h) => h.side === s)
-        .sort((x, y) => Math.abs(x.z - z) - Math.abs(y.z - z))[0]
-      seed = ((h?.seed || 3) ^ Math.round(z * 84912)) >>> 0
-      const [xx, zz] = shifts[k]
-      rip(
-        s * 0.46,
-        0.28,
-        z,
-        0.28 * s + xx * 0.66,
-        0.024 + 0.123 * rand(),
-        zz * 0.6,
-        0.051,
-        [0, 1, 0],
-        14,
-      )
-      rip(
-        s * 0.52,
-        0.175,
-        z + 0.172,
-        0.16 * s + 0.6 * xx,
-        0.061 + 0.103 * rand(),
-        zz * 0.38,
-        0.041,
-        [0, 0, 1],
-        9,
       )
     }
   }
@@ -634,36 +697,160 @@ function fracture(car, d, fields, shifts, shapes, mode) {
         1.32,
       )
       rip(
-        h.side * 0.72,
-        0.084,
+        h.side * 0.837,
+        0.081,
         z,
         h.side * (0.108 + 0.125 * rand()),
         (rand() - 0.23) * 0.154 * h.strength,
         h.dz * 0.171,
-        0.143 + rand() * 0.22,
+        0.078 + rand() * 0.12,
         [0, 0, 1],
         12,
       )
     }
   }
+  // Clip the centreline of a fracture to each surviving triangle. These
+  // torn plies terminate on the actual bent skin, including through replays.
+  // Only expose the painted flanks and crash cone, never brake hardware,
+  // suspension or clearances inside the monocoque.
+  function peel({ source, twisted, link, panel }) {
+    if (!twisted || link || panel) return
+    const base = source[mode] || source[0]
+    const triangles = base.index?.array
+    if (!triangles || !base.attributes.normal) return
+    const p = base.attributes.position,
+      skin = twisted.attributes.position,
+      stress = twisted.attributes.rupture
+    const normal = V(),
+      tangent = V(),
+      across = V()
+    function cross(a, b) {
+      const da = stress.getX(a),
+        db = stress.getX(b)
+      const f = da / (da - db)
+      function on(data) {
+        return V()
+          .fromBufferAttribute(data, a)
+          .lerp(V().fromBufferAttribute(data, b), f)
+      }
+      return {
+        full: on(skin),
+        base: on(p),
+        strength: T.MathUtils.lerp(stress.getY(a), stress.getY(b), f),
+      }
+    }
+    let budget = 92
+    for (let i = 0; i < triangles.length && budget; i += 3) {
+      const a = triangles[i],
+        b = triangles[i + 1],
+        c = triangles[i + 2]
+      if (Math.max(stress.getY(a), stress.getY(b), stress.getY(c)) < 0.36)
+        continue
+      const sa = stress.getX(a) > 0,
+        sb = stress.getX(b) > 0,
+        sc = stress.getX(c) > 0
+      if (sa === sb && sb === sc) continue
+      const x = p.getX(a),
+        z = p.getZ(a),
+        y = p.getY(a)
+      const cone = z < -2.24 && Math.abs(x) < 0.185
+      if (
+        !cone &&
+        (Math.abs(x) < 0.57 || Math.abs(z) > 1.17 || y < 0.17 || y > 0.596)
+      )
+        continue
+      normal.fromBufferAttribute(base.attributes.normal, a)
+      if (
+        cone
+          ? normal.y < 0.28 && normal.x * Math.sign(x) < 0.57
+          : normal.x * Math.sign(x) < 0.48
+      )
+        continue
+      const A = sa !== sb ? cross(a, b) : cross(a, c)
+      const B = sb !== sc ? cross(b, c) : cross(a, c)
+      const load = Math.min(A.strength, B.strength)
+      if (load < 0.34) continue
+      tangent.subVectors(B.full, A.full)
+      const span = tangent.length()
+      if (span < 0.002 || span > 0.184) continue
+      tangent.normalize()
+      across.crossVectors(normal, tangent).normalize()
+      if ((cone ? across.z : across.y) < 0) across.negate()
+      const strips = Math.ceil(span / 0.024)
+      for (let k = 0; k < strips && budget; k++) {
+        const root = A.full.clone().lerp(B.full, (k + 0.5) / strips)
+        const delta = A.base
+          .clone()
+          .lerp(B.base, (k + 0.5) / strips)
+          .sub(root)
+        const force = smooth(load, 0.3, 1)
+        const width = span / strips
+        const bend = (rand() < 0.4 ? -1 : 1) * (0.28 + 0.93 * rand())
+        const size = (0.002 + 0.016 * force) * (0.37 + rand())
+        const start = points.length
+        // Plies peel in the travel direction, with a narrow ochre core and
+        // unbound silver filaments. End each one in its own intact skin.
+        const off = (u, v, w) =>
+          root
+            .clone()
+            .addScaledVector(tangent, u)
+            .addScaledVector(across, v)
+            .addScaledVector(normal, w * (cone ? 0.24 : 0.52))
+            .toArray()
+        const back = off(-0.52 * width, 0, -0.0022),
+          front = off(0.52 * width, 0, -0.0022)
+        const mid = off(0.17 * width, bend * size * 0.25, size * 0.55)
+        const tip = off(0.34 * width + 0.011 * force, bend * size, size)
+        const lip = off(
+          0.49 * width + 0.011 * force,
+          bend * size + 0.0018,
+          size * 0.85,
+        )
+        tri(back, front, mid, dark)
+        tri(back, mid, tip, rand() < 0.67 ? graphite : edge)
+        tri(mid, tip, lip, rand() < 0.7 ? core : edge)
+        tri(mid, lip, front, graphite)
+        if (rand() < 0.83) {
+          const fiber = off(
+            0.49 * width + size * 0.9,
+            bend * size + 0.004 * rand(),
+            size * 1.31,
+          )
+          tri(tip, lip, fiber, rand() < 0.37 ? shiny : edge)
+        }
+        anchors.push({ start, end: points.length, delta, root })
+        budget--
+      }
+    }
+  }
+  seed = fields[0]?.seed || 1
+  if (!mode && fields.some((h) => h.strength > 0.42))
+    for (const shape of shapes) peel(shape)
   if (!points.length) return
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(points, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.computeVertexNormals()
   const o = new T.Mesh(g, fractured)
+  o.name = 'Exposed carbon plies'
   o.castShadow = o.receiveShadow = true
   car.add(o)
   const pos = g.attributes.position
   function follow(phase) {
     if (!anchors.length) return
-    for (const { start, end, delta } of anchors) {
+    // Peel outwards at the same instant as the parent structure crushes.
+    // Both endpoints come from this immutable snapshot, even on rewind.
+    const grow = 0.23 + 0.77 * phase
+    for (const { start, end, delta, root } of anchors) {
+      const x = root.x * (1 - grow) + (1 - phase) * delta.x
+      const y = root.y * (1 - grow) + (1 - phase) * delta.y
+      const z = root.z * (1 - grow) + (1 - phase) * delta.z
       for (let j = start; j < end; j += 3)
         pos.setXYZ(
           j / 3,
-          points[j] + (1 - phase) * delta.x,
-          points[j + 1] + (1 - phase) * delta.y,
-          points[j + 2] + (1 - phase) * delta.z,
+          x + points[j] * grow,
+          Math.max(0.019, y + points[j + 1] * grow),
+          z + points[j + 2] * grow,
         )
     }
     pos.needsUpdate = true
@@ -750,23 +937,27 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
         shape.twisted = active ? bend(g, d, link, panel, fields, shifts) : null
         o.material = shape.twisted ? scar(m) : m
         o.geometry = shape.twisted || g
-        shape.full = shape.base = null
+        shape.full = shape.base = shape.peak = null
         if (shape.twisted && !link && hits.length === 1) {
           shape.base = g.attributes.position.array
           shape.full = shape.twisted.attributes.position.array.slice()
+          shape.peak = shape.twisted.attributes.crush.array.slice()
         }
       }
-      if (d?.strikes) edge = fracture(car, d, fields, shifts, shapes, mode)
+      if (d?.strikes) edge = fracture(car, d, fields, shapes, mode)
       fraction = 1
     }
     if (phase !== fraction) {
-      for (const { twisted, base, full } of shapes)
+      for (const { twisted, base, full, peak } of shapes)
         if (full) {
           const attr = twisted.attributes.position,
             p = attr.array
           for (let i = 0; i < p.length; i++)
             p[i] = base[i] + (full[i] - base[i]) * phase
           attr.needsUpdate = true
+          const scar = twisted.attributes.crush
+          for (let i = 0; i < peak.length; i++) scar.array[i] = peak[i] * phase
+          scar.needsUpdate = true
         }
       edge?.follow(phase)
       fraction = phase
@@ -784,6 +975,16 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
       (rear ? 0.117 * lever : -side * 0.023) * flex,
       (rear ? -0.17 * lever : -side * 0.089) * flex,
     )
+    // Rotate about the pylon feet, not the centre of the car. A modest
+    // yaw of the surviving rear wing otherwise tears both mounts free.
+    if (rear && flex) {
+      section.position
+        .set(0, 0.305, 2.08)
+        .applyQuaternion(section.quaternion)
+        .negate()
+      section.position.y += 0.305
+      section.position.z += 2.08
+    }
   }
   function wheel(k, w, d, angle, spin) {
     const key = k[0] + k.slice(-1),
@@ -822,5 +1023,19 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
       side * Math.max(offset, outward * smooth(def * fraction, 0, 0.42))
     ax.rotation.set(0, toe, lean, 'YZX')
   }
-  return { damage, wheel, panel }
+  // Compile the same materials a collision will use. These temporary
+  // meshes only identify shader variants. They never enter the scene or
+  // touch the visible car's geometry, livery, or contact history.
+  function damagePreview() {
+    const preview = new T.Group()
+    const seen = new Set()
+    for (const { source, m } of shapes) {
+      if (seen.has(m)) continue
+      seen.add(m)
+      preview.add(new T.Mesh(source[0], scar(m)))
+    }
+    if (shapes.length) preview.add(new T.Mesh(shapes[0].source[0], fractured))
+    return preview
+  }
+  return { damage, wheel, panel, damagePreview }
 }

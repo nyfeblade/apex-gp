@@ -298,7 +298,7 @@ export function archive() {
       incidents = []
       panel.hidden = true
     },
-    save(r) {
+    save(r, surface = null) {
       liveIncidents = incidents = r.incidents
       if (
         !r.elapsed ||
@@ -321,6 +321,7 @@ export function archive() {
         return
       frames.push({
         control: {
+          surface,
           flagMask: r.flagMask,
           green: r.green,
         },
@@ -419,6 +420,7 @@ export function archive() {
       seek.value = (1000 * (t - first)) / Math.max(0.01, end - first)
       return {
         ...a.control,
+        surface: (u >= 1 ? b : a).control.surface,
         player,
         cars,
         incidents,

@@ -924,6 +924,7 @@ export function garage(tex, roadY) {
       helmet,
       inSeat,
       panelSource,
+      damagePreview: damage.damagePreview,
       get team() {
         return fixed < 0 ? current : fixed
       },

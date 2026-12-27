@@ -147,7 +147,19 @@ export function finish(renderer, raceScene, raceCam) {
  }`,
   })
   pass.add(new T.Mesh(new T.PlaneGeometry(2, 2), shader))
-  return function render(
+  // Rendering to the half-float target uses different tone mapping and
+  // output color space defines from rendering directly to the display.
+  render.prepare = (objects, quality) => {
+    const previous = renderer.getRenderTarget()
+    try {
+      renderer.setRenderTarget(quality === 0 ? null : target)
+      renderer.compile(objects, raceCam, raceScene)
+    } finally {
+      renderer.setRenderTarget(previous)
+    }
+  }
+  return render
+  function render(
     focus,
     velocity = 0,
     quality = 2,

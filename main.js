@@ -1,3 +1,4 @@
+import { contactMarks } from './contact-marks.js'
 import { circuitSun, followSun } from './sunlight.js'
 import { lightStage, frameCar } from './studio.js'
 import { localPlay } from './local-play.js'
@@ -300,7 +301,8 @@ async function init() {
     camLean = 0,
     heading = 0,
     lookIn = 0
-  const fx = effects(scene),
+  const marks = contactMarks(scene, env.roadY),
+    fx = effects(scene, env.roadY),
     hud = display(scene),
     audio = new AudioDrive(options)
   const radio = teamRadio(audio, options)
@@ -437,6 +439,7 @@ async function init() {
     } else {
       clips.show(false)
       fx.reset()
+      marks.show()
       debris.reset()
       raceCamera(0, {}, r)
       debris.draw(r, options.quality)
@@ -467,6 +470,7 @@ async function init() {
       radio.stop()
       endService()
       flags(null)
+      marks.reset()
       clips.clear()
       hud.clear()
       fx.reset()
@@ -556,6 +560,7 @@ async function init() {
       } else {
         audio.mute()
         fx.reset()
+        marks.show()
         debris.reset()
         raceCamera(0, { back: false }, r)
         if (cinema(r.player)) box.direct(cam, r.player)
@@ -586,6 +591,7 @@ async function init() {
       flags(null)
       endService()
       audio.mute()
+      marks.reset()
       hud.clear()
       fx.reset()
       debris.reset()
@@ -602,6 +608,7 @@ async function init() {
     start(practice, setup = {}) {
       endService()
       flags(null)
+      marks.reset()
       clips.clear()
       boostView = camLean = heading = lookIn = 0
       if (options.sound) audio.init()
@@ -999,6 +1006,8 @@ async function init() {
       }
     }
     placeGrid(dt, r)
+    if (!still)
+      marks.record(r, rivals, options.weather === 2, options.quality > 0)
     shadowSettings(false, '')
     // Both views share the same WebGL context, animated world and depth
     // target. Scissor the final pass so it never clears the other driver.
@@ -1111,6 +1120,7 @@ async function init() {
       speed = 0
     if (film.active()) {
       const frame = film.sample(r, clips, dt)
+      marks.show(frame.surface)
       weatherFrame = frame
       if (frame.seek) fx.reset()
       if (frame.dt) fx.update(frame, frame.dt, options.quality > 0)
@@ -1123,6 +1133,7 @@ async function init() {
         input.stopReplay()
         return
       }
+      marks.show(frame.surface)
       weatherFrame = frame
       time += frame.dt
       if (frame.seek) fx.reset()
@@ -1147,8 +1158,11 @@ async function init() {
       input.pad.feedback(r.player)
       fx.update(r, dt, options.quality > 0)
       debris.draw(r, options.quality)
-      clips.save(r)
       raceCamera(dt, driver, r)
+      clips.save(
+        r,
+        marks.record(r, rivals, options.weather === 2, options.quality > 0),
+      )
       if (cinema(r.player)) focus = box.direct(cam, r.player)
       hud.update(r, options, dt)
       if (r.chapter) radio.update(r)
@@ -1260,6 +1274,15 @@ async function init() {
     if (input.orbit.active) savePhoto()
   }
   draw(0)
+  // Queue damage shaders after first paint, without delaying menu input
+  // or making the first wall strike wait for every paint variant to link.
+  const prepareDamage = () => {
+    if (!renderer.getContext().isContextLost())
+      post.prepare(hero.damagePreview(), options.quality)
+  }
+  if (window.requestIdleCallback)
+    window.requestIdleCallback(prepareDamage, { timeout: 240 })
+  else setTimeout(prepareDamage, 100)
   if (globalThis.finishPreview) {
     $('#loading').hidden = true
     globalThis.finishPreview()

@@ -5,6 +5,7 @@ import { collisions } from './collisions.js'
 import { length } from './math.js'
 import { fresh } from './damage.js'
 import { session, version, fields } from './session.js'
+import { checkMarks } from './contact-marks-check.mjs'
 import { archive } from './broadcast.js'
 
 const close = (a, b, tol = 1e-9) =>
@@ -154,6 +155,7 @@ console.log(
 )
 
 globalThis.document = { getElementById: () => ({}) }
+checkMarks()
 function drive(rate, damage = 1, seed = 73) {
   const opt = { ...settings, damage, seed }
   const s = session(opt)

@@ -66,8 +66,16 @@ function mark(side, z, normal = 7, seed = 81) {
 }
 const coords = () => o.geometry.attributes.position.array.slice()
 const base = coords()
+const preview = rig.damagePreview()
+assert.equal(preview.children.length, 2)
+assert.equal(car.children.length, 1)
+assert.equal(o.parent, car)
+assert.equal(o.geometry, g)
+assert.equal(o.material, m)
+assert.deepEqual(coords(), base)
 const hit = mark(1, -0.48)
 rig.damage(hit)
+assert.equal(o.material, preview.children[0].material)
 const crushed = coords()
 assert.notDeepEqual(crushed, base)
 for (const team of [5, 2, 1, 3, 4, 0]) {
