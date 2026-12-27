@@ -1721,7 +1721,7 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
       }),
     }),
   )
-  // Balcony railings, pit garages, pit wall telemetry boxes and the upper gallery.
+  // Balcony railings, pit garages and the upper gallery.
   for (let i = 0; i < 26; i++) {
     let s = -93 + i * 8,
       { p, r, f } = road(s, 22)
@@ -1819,81 +1819,6 @@ function stadium(scene, { solid, banner, rails }, tex, footprints) {
     }
     for (let j = -4; j < 4; j += 1.28)
       cube(bars, a(-2.13, 11.98, j), 0.112, 0.862, 0.28, 0x677780, r, f)
-    if (i % 3 === 0) {
-      const col = [0x095789, 0xda2733, 0x111922, 0x22665a][i % 4]
-      cube(mass, a(-10.91, 0.749), 1.21, 1.53, 6.1, 0x31333b, r, f)
-      // Timing desk end panels and equipment vents, visible along the pit lane.
-      for (const sign of [-1, 1]) {
-        cube(
-          bars,
-          a(-10.91, 0.749, 3.07 * sign),
-          1.17,
-          1.48,
-          0.048,
-          0x4b535e,
-          r,
-          f,
-        )
-        cube(mass, a(-10.91, 1.32, 3.108 * sign), 1.1, 0.149, 0.028, col, r, f)
-        for (let k = 0; k < 7; k++)
-          cube(
-            mass,
-            a(-10.91, 0.325 + 0.091 * k, 3.103 * sign),
-            0.884,
-            0.046,
-            0.043,
-            0x15171e,
-            r,
-            f,
-          )
-        cube(
-          luminaires,
-          a(-10.91, 2.387, 3.22 * sign),
-          1.68,
-          0.044,
-          0.077,
-          white,
-          r,
-          f,
-        )
-      }
-      cube(mass, a(-10.92, 2.57), 2.23, 0.26, 6.71, col, r, f)
-      cube(luminaires, a(-11.995, 2.385), 0.04, 0.076, 6.32, white, r, f)
-      for (let j = 0; j <= 4; j++) {
-        cube(
-          bars,
-          a(-11.34, 1.95, 1.5 * j - 3),
-          0.077,
-          1.21,
-          0.083,
-          0x272b35,
-          r,
-          f,
-        )
-        if (j === 4) continue
-        cube(
-          glass,
-          a(-11.36, 1.873, 1.5 * j - 2.23),
-          0.159,
-          0.65,
-          1.22,
-          0x92b6d8,
-          r,
-          f,
-        )
-        cube(
-          mass,
-          a(-11.627, 1.294, 1.5 * j - 2.23),
-          0.38,
-          0.14,
-          1.48,
-          col,
-          r,
-          f,
-        )
-      }
-      pole(bars, a(-10.41, 2.45), a(-10.391, 4.39), 0.024, grey)
-    }
   }
   equipment.finish(scene).receiveShadow = true
   bayPanel.finish(scene)
@@ -3486,6 +3411,7 @@ function surroundings(scene, { solid, rails }, tex, footprints) {
   animate(0)
   return animate
 }
+import { pitWall } from './pit-wall.js'
 import { pitSigns } from './pit-signs.js'
 export function environment(scene, tex) {
   pitSigns(scene)
@@ -3494,6 +3420,7 @@ export function environment(scene, tex) {
     mats = circuit(scene, tex),
     footprints = [],
     lights = stadium(scene, mats, tex, footprints),
+    desks = pitWall(scene, { Buff, cube, pole }),
     wheel = surroundings(scene, mats, tex, footprints)
   scene.fog = new T.FogExp2(0xc3cccf, 0.00188)
   return {
@@ -3503,6 +3430,7 @@ export function environment(scene, tex) {
       sky.position.copy(p)
       time.value = t
       lights.wind.value = t
+      desks(p, t)
       wheel(t)
     },
   }

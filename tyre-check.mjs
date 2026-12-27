@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
+import { fresh, impulse, strike } from './damage.js'
 import { session } from './session.js'
 
 function travel(actor, gap, height) {
@@ -123,6 +124,12 @@ export function checkTyres(factory, colors) {
     travel(opponent, 6, 0.01),
     travel(opponent, 42, 0.01),
   ]
+  impactSamples(driver, 0)
+  impactSamples(opponent, 6)
+  impactSamples(opponent, 42)
+  console.log(
+    'Mounted punctures, metal rim scale, support, damage clearance and replay verified',
+  )
   const drive = session({ practice: 1, paint: 0, laps: 3 })
   const p = drive.player
   let spinning, stationary
@@ -148,4 +155,96 @@ export function checkTyres(factory, colors) {
     'Tyre clearance, UV seams, lock-up, pit wear and recorded angle verified. Peak plane errors in mm',
     results.map((v) => +(v * 1000).toFixed(3)),
   )
+}
+
+// Test the actual mounted wheels, not the nominal support equation. Rotating a
+// complete axle must never squeeze the metal centre or the brake hardware.
+function impactSamples(actor, gap) {
+  const body = actor.car
+  const offset = gap ? 0.01 : 0.012
+  const q = new T.Box3()
+  const M = new T.Matrix4()
+  const A = new T.Vector3()
+  const state = (c, k) => {
+    const unit = actor.wheels[k]
+    body.rotation.z = -0.036 * c.pull
+    body.position.y = -0.023 * c.flat
+    actor.move(2, 0.37, 0.01, gap, c, 2.8)
+    actor.root.updateMatrixWorld()
+    const slick = unit.getObjectByName('Slick')
+    const hull = slick.geometry
+    assert.deepEqual(unit.parent.scale.toArray(), [1, 1, 1])
+    const low = q.setFromObject(unit, true).min.y + offset
+    assert(Math.abs(low) < 0.003, k + ' road contact ' + low)
+    const joint = body.getObjectByName('Suspension ' + k[0] + k.slice(-1))
+    assert(q.setFromObject(joint, true).min.y + offset > -0.002)
+    const tree = new MeshBVH(hull.clone())
+    for (const part of [...joint.children, ...body.children]) {
+      if (
+        !part.isMesh ||
+        !part.geometry.attributes.color ||
+        !part.geometry.index
+      )
+        continue
+      const g = part.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      if (g.boundingBox.max.x < 0.47 && g.boundingBox.min.x > -0.47) continue
+      const existing = g.boundsTree
+      g.boundsTree ??= new MeshBVH(g, { indirect: true })
+      M.copy(slick.matrixWorld).invert().multiply(part.matrixWorld)
+      assert(
+        !tree.intersectsGeometry(g, M),
+        k + ' cuts through ' + (part.parent.name || 'body'),
+      )
+      if (!existing) delete g.boundsTree
+    }
+    const normal = hull.attributes.normal
+    let lit = 0
+    for (let i = 0; i < normal.count; i++)
+      if (A.fromBufferAttribute(normal, i).lengthSq() > 0.8) lit++
+    assert(lit > normal.count * 0.96, 'Missing puncture normals')
+    return hull.attributes.position.array.slice()
+  }
+  for (const side of [-1, 1])
+    for (const end of [1, -1, 0]) {
+      const k = (end < 0 ? 'Rear' : 'Front') + (side < 0 ? 'L' : 'R')
+      const make = (j) => {
+        const c = {}
+        fresh(c)
+        const h = {
+          ...impulse(7 + j * 1.56, 15, true, end),
+          t: 2,
+          wall: 1,
+          seed: j * 8998091 + 242121,
+          x: 0.93 * side,
+          y: 0.28,
+          z: end ? -2.36 * end : ((j % 3) - 1) * 1.4,
+          nx: -side * (end ? 0.44 : 1),
+          ny: 0,
+          nz: end * 0.898,
+          dx: -0.55 * side,
+          dy: 0,
+          dz: 0.8,
+          end,
+          side,
+          wing: 1,
+        }
+        h.bits = strike(c, h, side, end)
+        c.contacts = Object.freeze([Object.freeze(h)])
+        c.frontRoll = j * 1.329
+        c.rearRoll = j * 1.189
+        return c
+      }
+      const hard = make(13)
+      const atRest = state(hard, k)
+      const other = state(make(2), k)
+      assert.notDeepEqual(other, atRest)
+      const clean = {}
+      fresh(clean)
+      state(clean, k)
+      assert.deepEqual(state(hard, k), atRest)
+    }
+  body.rotation.set(0, 0, 0)
+  body.position.y = 0
+  actor.move(0, 0, 0, gap)
 }

@@ -1,7 +1,8 @@
+import { shadows, footprint } from './ground-shadow.js'
 import { suspension, bindUprights } from './suspension.js'
 import { slicks, unwrapTyre } from './tyre-surface.js'
 import { frontSpeed, rearSpeed } from './wheel-motion.js'
-import { racingHardware } from './race-hardware.js'
+import { racingHardware, bindFrontWing } from './race-hardware.js'
 import { racingHelmet } from './helmet.js'
 import { damageVisuals, refreshFinish } from './wreck.js'
 import * as T from 'three'
@@ -236,32 +237,6 @@ export function garage(tex, roadY) {
     })
     return tyre
   }
-  const shadow = (lost) =>
-    paint(256, 512, (c, w, h) => {
-      function shade(x, y, u, v, a) {
-        c.save()
-        c.translate(x, y)
-        c.scale(u, v)
-        let g = c.createRadialGradient(0, 0, 0, 0, 0, 1)
-        g.addColorStop(0, 'rgba(0,0,0,' + a + ')')
-        g.addColorStop(0.52, 'rgba(0,0,0,' + a * 0.87 + ')')
-        g.addColorStop(1, 'rgba(0,0,0,0)')
-        c.fillStyle = g
-        c.fillRect(-1, -1, 2, 2)
-        c.restore()
-      }
-      shade(128, 267, 95, 205, 0.87)
-      shade(128, 263, 76, 216, 0.97)
-      shade(128, 273, 99, 136, 0.88)
-      if (!(lost & 3)) shade(128, 68, 105, 33, 0.94)
-      if (!(lost & 3)) shade(128, 65, 86, 19, 0.96)
-      if (!(lost & 4)) shade(128, 421, 61, 33, 0.6)
-      for (let s of [-1, 1])
-        for (let y of [129, 389]) {
-          shade(128 + s * 64, y, 41, 45, 0.91)
-          shade(128 + s * 64, y, 26, 24, 0.98)
-        }
-    })
   const woven = tile(
     paint(128, 128, (c, w, h) => {
       c.fillStyle = '#44464b'
@@ -555,7 +530,10 @@ export function garage(tex, roadY) {
         parts.Body_Aero_Centre.setAttribute('uv', g.attributes.uv)
       parts[k] = g
     }
-  for (const level of [library, smallParts]) bindUprights(level)
+  for (const level of [library, smallParts]) {
+    bindUprights(level)
+    bindFrontWing(level)
+  }
   const surface = slicks(wear)
   const matt = {},
     vinyl = {}
@@ -668,17 +646,7 @@ export function garage(tex, roadY) {
     }
     matt[type] = m
   }
-  const patches = Array.from(
-    { length: 8 },
-    (_, bits) =>
-      new T.MeshBasicMaterial({
-        map: shadow(bits),
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      }),
-  )
+  const patches = shadows()
   function wheelsFor(tyre) {
     const decals = new T.MeshStandardMaterial({
       map: tyre,
@@ -922,15 +890,10 @@ export function garage(tex, roadY) {
         panel.visible = false
         mirrors.push(panel)
       }
-    let blob = mesh(
-      root,
-      new T.PlaneGeometry(3.4, 6.95),
-      patches[0],
-      V(0, 0.012, 0),
-    )
-    blob.rotation.x = -PI / 2
+    const shade = footprint(root, patches)
     // Keep the packaged wing components separate from the displayed LOD
     // and any temporary damage geometry. A detached piece belongs to this car.
+    const showHardware = fitHardware(car, wheels, parts)
     const panelGeometry = new Map()
     for (const group of Object.values(parts))
       for (const mesh of group.children)
@@ -940,6 +903,7 @@ export function garage(tex, roadY) {
       for (const child of parts[name].children) {
         const [geo, finish] = panelGeometry.get(child)
         const o = child.clone(false)
+        o.visible = true
         o.geometry = geo
         o.material = finish
         panel.add(o)
@@ -949,9 +913,8 @@ export function garage(tex, roadY) {
     const rubber = {}
     for (const [name, wheel] of Object.entries(wheels))
       rubber[name] = dress(wheel, name)
-    const showHardware = fitHardware(car, wheels)
     const damage = damageVisuals(car, links, levels, nodes, parts)
-    const fitSuspension = suspension(car, links, wheels, nodes)
+    const fitSuspension = suspension(car, links, wheels, nodes, shade)
     const rigid = levels.filter(
       ([o]) =>
         o.parent !== car &&
@@ -991,7 +954,7 @@ export function garage(tex, roadY) {
         dt,
         distance,
       )
-      blob.material = patches[driver?.broken || 0]
+      shade.begin(driver?.broken || 0, groundOffset)
       if (control) control.update(driver, dt, angle)
       for (const [o, low, high] of rigid)
         o.geometry = distance > 26 ? low : high

@@ -1,3 +1,4 @@
+import { tyreLoad, loadedRadius } from './tyre-load.js'
 // Positions in the baked link batches are relative to the chassis. The
 // separate upright, vane and brake inlet rotate about the steering axis,
 // while each wishbone blends from its chassis bracket to the hub carrier.
@@ -212,7 +213,7 @@ function joint(mesh) {
   }
 }
 
-export function suspension(car, links, wheels, nodes) {
+export function suspension(car, links, wheels, nodes, shade) {
   const up = V(),
     align = new T.Quaternion()
   const rigs = Object.entries(wheels).map(([name, w]) => {
@@ -221,6 +222,7 @@ export function suspension(car, links, wheels, nodes) {
     group.name = 'Suspension ' + corner
     return {
       axis: w.parent,
+      load: tyreLoad(w),
       corner,
       origin: nodes[name],
       arms: group.children.map(joint),
@@ -231,13 +233,13 @@ export function suspension(car, links, wheels, nodes) {
   return (driver, height, roadY) => {
     up.set(0, 1, 0).applyQuaternion(align.copy(car.quaternion).invert())
     const jacking = driver?.pit === 2
-    for (const { axis, corner, origin, arms } of rigs) {
-      // Failed uprights already use their own bent geometry, camber and
-      // hub offsets. Do not force a collapsed wheel back into alignment.
-      if (driver?.['link' + corner] > 0.001) {
-        for (const pose of arms) pose(null)
-        continue
-      }
+    for (const { axis, corner, origin, arms, load } of rigs) {
+      const camber = axis.rotation.z
+      const loss = jacking ? 0 : axis.userData.airLoss || 0
+      const radius = loadedRadius(corner[0] === 'F', camber, loss)
+      load(loss, camber, radius)
+      const yaw = axis.rotation.y
+      let ground = -height
       if (!jacking) {
         const p = axis.position
         const left = corner[1] === 'L'
@@ -250,12 +252,11 @@ export function suspension(car, links, wheels, nodes) {
           const span = Math.abs(driver.x) > 5.8 ? 1 : 0
           let high = -Infinity
           for (let j = -span; j <= span; j++) {
-            const yaw = axis.rotation.y
             probe
               .set(
-                origin[0] + j * shoulder * Math.cos(yaw),
+                p.x + j * shoulder * Math.cos(yaw),
                 0,
-                origin[2] - j * shoulder * Math.sin(yaw),
+                p.z - j * shoulder * Math.sin(yaw),
               )
               .applyQuaternion(root.quaternion)
               .add(root.position)
@@ -266,11 +267,23 @@ export function suspension(car, links, wheels, nodes) {
         }
         // Solve wheel travel relative to the local road plane. Preserve
         // airborne motion and the reduced loaded radius of a puncture.
-        const center = 0.3623 * axis.scale.y + plane + (driver?.hop || 0)
+        ground = plane
+        const center = radius + plane + (driver?.hop || 0)
         const y = (center - car.position.y - up.x * p.x - up.z * p.z) / up.y
-        p.y += clamp(y - p.y, -0.082, 0.082)
+        const travel = driver?.['link' + corner] > 0.001 ? 0.24 : 0.082
+        p.y += clamp(y - p.y, -travel, travel)
         axis.quaternion.premultiply(align)
       }
+      shade.wheel(
+        corner,
+        axis,
+        car,
+        yaw,
+        camber,
+        loss,
+        ground,
+        jacking ? car.position.y : driver?.hop || 0,
+      )
       for (const pose of arms) pose(axis, origin)
     }
   }

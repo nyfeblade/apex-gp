@@ -2,6 +2,8 @@
 // Keep each set of fasteners in its owner's coordinate frame for replays,
 // suspension damage and the tyre hand-off in the box.
 import * as T from 'three'
+import { foreplane, nose } from './foreplane.js'
+export { bindFrontWing } from './foreplane.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { V, mesh, PI, TAU } from './base.js'
 
@@ -86,7 +88,9 @@ function hub(side, half) {
 }
 
 function chassis() {
-  const { add, ring, bolt, rod, geometry } = batch()
+  const kit = batch()
+  const { add, ring, bolt, rod, geometry } = kit
+  nose(kit)
   // Rolled heat-stained edges of the exhaust and two wastegates.
   for (const [z, r, c] of [
     [2.31, 0.064, 0x866952],
@@ -188,8 +192,23 @@ export function racingHardware() {
     side: T.DoubleSide,
   })
   const hubs = new Map()
-  return function fit(car, wheels) {
+  // Build the fittings once per garage and share the two indexed
+  // batches across liveries. Attach before the clean pit/debris snapshot.
+  const foreplanes = [-1, 1].map((side) => foreplane(batch(), side))
+  const composite = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.44,
+    metalness: 0.33,
+    side: T.DoubleSide,
+  })
+  return function fit(car, wheels, parts) {
     const detail = [mesh(car, body, metal), mesh(car, belts, webbing)]
+    for (const [i, name] of ['WingL', 'WingR'].entries()) {
+      const mount = mesh(parts[name], foreplanes[i], composite)
+      mount.name = 'Wing fittings'
+      mount.castShadow = true
+      detail.push(mount)
+    }
     for (const [name, wheel] of Object.entries(wheels)) {
       if (!hubs.has(name))
         hubs.set(

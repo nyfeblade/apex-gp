@@ -1,6 +1,7 @@
 // Render-independent clearance test. Use the real scene meshes, including
 // bases of signs, balcony overhangs and masts. Only texture drawing is stubbed.
 import * as T from 'three'
+import { assertPitWall } from './pit-wall-check.mjs'
 import { MeshBVH } from 'three-mesh-bvh'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
@@ -22,6 +23,7 @@ if (!process.argv[2]) {
   )
   const scene = new T.Scene()
   const world = environment(scene, textures)
+  assertPitWall(scene, world, { V, road })
   scene.updateMatrixWorld(true)
   // Each card maps one complete spectator. Check all widths and heights
   // including the inside and outside of bends, where bay lengths differ.

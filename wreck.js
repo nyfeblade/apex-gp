@@ -13,46 +13,63 @@ function lacerations() {
     1024,
     512,
     (g, w, h) => {
-      g.fillStyle = '#101215'
+      // Pack three independent masks. A brush along the wall leaves long
+      // rubber deposits (green) and broken parallel paint chips (red).
+      // Only crushed resin exposes the hairline fractures (blue).
+      g.fillStyle = '#000'
       g.fillRect(0, 0, w, h)
-      // Several scales of abrasion: broad rubber transfer, parallel grooves,
-      // fine graphite splinters and branching cracks. Project in chassis space.
-      for (let j = 0; j < 900; j++) {
+      g.globalCompositeOperation = 'lighter'
+      function stroke(x, y, u, v, width, color) {
+        g.strokeStyle = color
+        g.lineWidth = width
+        for (const dx of [0, x < 0 || u < 0 ? w : -w]) {
+          if (
+            (dx && Math.min(x + dx, u + dx) > w) ||
+            (dx && Math.max(x + dx, u + dx) < 0)
+          )
+            continue
+          g.beginPath()
+          g.moveTo(x + dx, y)
+          g.lineTo(u + dx, v)
+          g.stroke()
+        }
+      }
+      for (let j = 0; j < 180; j++) {
         const x = random() * w,
-          y = random() * h
-        const L = 12 + random() ** 3 * 390,
-          rise = (random() - 0.58) * 0.16
-        const b = random()
-        g.lineWidth = 1 + random() ** 4 * (b > 0.75 ? 3 : 23)
-        g.strokeStyle =
-          b < 0.58 ? '#00000070' : b < 0.89 ? '#62493960' : '#efe4d59c'
-        g.beginPath()
-        g.moveTo(x, y)
-        for (let i = 1; i < 7; i++)
-          g.lineTo(x + (L * i) / 6, y + (rise * L * i) / 6 + random() * 2)
-        g.stroke()
+          y = random() * h,
+          length = 22 + random() ** 1.6 * 400
+        const rise = (random() - 0.58) * 0.057,
+          width = 3 + 14 * random()
+        stroke(x, y, x + length, y + length * rise, width, '#001700')
+        for (let i = 0; i < 17; i++) {
+          const lead = random() * length,
+            run = (length - lead) * random() ** 1.7
+          const v = y + (random() - 0.5) * width
+          const grit = random()
+          stroke(
+            x + lead,
+            v + rise * lead,
+            x + lead + run,
+            v + rise * (lead + run) + random() * 1.7 - 0.85,
+            grit > 0.74 ? 0.7 + random() * 1.6 : random() * 3.6 + 0.85,
+            grit > 0.975 ? '#da0000' : grit > 0.74 ? '#570000' : '#003c00',
+          )
+        }
       }
       function crack(x, y, angle, steps) {
         for (let j = 0; j < steps; j++) {
-          const len = 3 + 19 * random()
-          const a = angle + random() - 0.5,
+          const len = 2 + 15 * random(),
+            a = angle + random() - 0.5,
             u = x + len * Math.cos(a),
             v = y + len * Math.sin(a)
-          g.lineWidth = steps > 5 ? 3 : 1.4
-          for (let shift of [1, 0]) {
-            g.strokeStyle = shift ? '#afb4b9' : 'black'
-            g.beginPath()
-            g.moveTo(x + shift, y + shift)
-            g.lineTo(u + shift, v + shift)
-            g.stroke()
-          }
-          if (steps > 6 && random() < 0.23) crack(u, v, a + random() * 2 - 1, 5)
+          stroke(x, y, u, v, steps > 5 ? 1.8 : 1, '#0000ff')
+          if (steps > 6 && random() < 0.17) crack(u, v, a + random() * 2 - 1, 5)
           x = u
           y = v
         }
       }
-      for (let i = 0; i < 35; i++)
-        crack(random() * w, random() * h, random() * 6.28, 13)
+      for (let j = 0; j < 27; j++)
+        crack(random() * w, random() * h, random() * 6.28, 16)
     },
     true,
   )
@@ -94,19 +111,49 @@ function scar(m) {
           `
     #include <color_fragment>
     vec2 smear=vScrape;
-    vec3 scratch=texture2D(scarMap,smear).rgb;
-    float mask=smoothstep(.0,.24,vDamage)*smoothstep(.19,.91,vDamage*.89+scratch.r*.65);
-    float fibre=sin(450.*(smear.y+smear.x))*.004;
-    vec3 exposed=vec3(.011,.012,.016)+fibre+pow(scratch,vec3(1.48))*.83;
-    diffuseColor.rgb=mix(diffuseColor.rgb,exposed,mask);
+    vec3 marks=texture2D(scarMap,smear).rgb;
+    vec3 grit=texture2D(scarMap,smear*vec2(2.71,3.28)+.134).rgb;
+    float abrasion=smoothstep(.012,.32,vDamage);
+    float soot=smoothstep(.18,.82,vDamage*.46+marks.g*.65+grit.g*.29)*abrasion;
+    float chip=smoothstep(.31,.78,vDamage*.28+marks.r+.7*grit.r)*abrasion;
+    float torn=smoothstep(.54,.86,vDamage*.68+marks.g*.31+grit.g*.22+marks.r*.17)*abrasion;
+    float split=marks.b*smoothstep(.5,.87,vDamage);
+    float rim=texture2D(scarMap,smear+vec2(.001,.002)).b*max(0.,1.-split)*smoothstep(.54,.84,vDamage);
+    // Twill underneath the paint. Fade it before it aliases in replay.
+    vec2 cord=vec2(smear.x+.49*smear.y,smear.x-.49*smear.y)*145.;
+    vec2 weave=cos(6.283185*cord);
+    float cloth=mix(.5,.5+.25*(weave.x+weave.y),1.-smoothstep(.14,.59,length(fwidth(cord))));
+    float dust=clamp(chip*.38+rim*.18,0.,1.);
+    float mask=max(max(soot*.92,torn),max(chip,split));
+    vec3 surface=mix(diffuseColor.rgb,vec3(.009,.009,.011),soot*.97);
+    surface=mix(surface,vec3(.007,.009,.013)+cloth*.024,torn);
+    surface=mix(surface,vec3(.48,.444,.362),dust);
+    diffuseColor.rgb=mix(surface,vec3(.001),split);
    `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.91,mask);',
+          '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.83-.21*torn,mask);',
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+          #include <normal_fragment_maps>
+          float gritHeight=mask*(.07*marks.r-.11*split+.037*grit.g+.01*cloth);
+          normal=normalize(normal+vec3(-dFdx(gritHeight),dFdy(gritHeight),0.));
+        `,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `
+          #include <lights_physical_fragment>
+          #ifdef USE_CLEARCOAT
+            material.clearcoat *= 1.0-mask;
+          #endif
+        `,
         )
   }
-  mat.customProgramCacheKey = () => 'impact-v4:' + m.customProgramCacheKey()
+  mat.customProgramCacheKey = () => 'impact-v5:' + m.customProgramCacheKey()
   damaged.set(m, mat)
   return mat
 }
@@ -211,13 +258,12 @@ function bend(src, d, link, panel, fields, shifts) {
       sy = 0
     if (link) {
       if (!linkDamage) continue
-      const f = sat((u - 0.14) / 0.57),
-        upper = smooth(y, 0.362, 0.406)
-      vx = shift[0] * f * (1 - 0.46 * upper)
-      vz = shift[1] * f * (1 - 0.38 * upper)
-      vy =
-        linkDamage * f * (0.027 - 0.265 * upper) +
-        Math.sin(f * Math.PI) * linkDamage * 0.078
+      // Hub displacement, camber and steering are applied once in the
+      // carrier rig. Only buckle the spans, leaving both ends seated.
+      const f = src.attributes.carrier?.getX(i) ?? sat((u - 0.14) / 0.57)
+      const flex = Math.sin(Math.PI * f) * linkDamage * linkDamage
+      vy = flex * (0.046 - 0.099 * smooth(y, 0.295, 0.458))
+      vz = flex * (0.014 + 0.048 * shift[2])
       mask = linkDamage * f * 0.76
       sx = z * 1.5 + shift[2]
       sy = y * 1.84 + x * 0.81
@@ -260,7 +306,7 @@ function bend(src, d, link, panel, fields, shifts) {
         const crumple = w * h.strength * (0.35 + 0.65 * h.strength)
         const amount =
           (panel ? 0.124 : 0.101 + 0.205 * nose + 0.127 * rear) * crumple
-        const crimp = crease * crumple * h.fold
+        const crimp = crease * crumple * h.fold * (panel ? 0.75 : 0.48)
         vx += amount * h.nx + crimp * h.tx * 0.44 + crumple * h.dx * 0.034
         vz += amount * h.nz + crimp * h.tz * 0.45 + crumple * h.dz * 0.044
         vy += crimp * (panel ? 0.53 : 0.4) + crumple * (h.y - y) * 0.13
@@ -275,7 +321,7 @@ function bend(src, d, link, panel, fields, shifts) {
           const offset = h?.x ?? d.hitSide
           const skew = offset * (front ? -0.12 : -0.093)
           const scale = (nose + rear) * k * k
-          const joint = (front ? -z : z) * 38 + 11 * y + 7 * x + (h?.angle || 0)
+          const joint = (front ? -z : z) * 26 + 7 * y + 4 * x + (h?.angle || 0)
           const knot = Math.sin(joint)
           const drive = h?.strength ?? k
           vx += scale * (skew + 0.026 * knot)
@@ -337,15 +383,57 @@ const fractured = new T.MeshStandardMaterial({
   roughness: 0.64,
   metalness: 0.33,
 })
-function fracture(car, d, fields, shifts) {
+// Find a surviving face on the nose skin, then follow its barycentric
+// coordinates through the crush. The real nose may move by almost half
+// a metre and may twist in opposite directions above and below a fold.
+function noseMount(shapes, mode, point) {
+  const tri = new T.Triangle(),
+    q = V(),
+    weights = V(),
+    full = V()
+  let best = 0.12 * 0.12,
+    hit
+  for (const { source, twisted, link, panel } of shapes) {
+    if (link || panel) continue
+    const base = source[mode] || source[0]
+    if (!base.boundingBox) base.computeBoundingBox()
+    if (base.boundingBox.min.z > -2.65 || !base.index) continue
+    const p = base.attributes.position,
+      ix = base.index.array
+    const target = (twisted || base).attributes.position
+    for (let j = 0; j < ix.length; j += 3) {
+      const a = ix[j],
+        b = ix[j + 1],
+        c = ix[j + 2]
+      if (p.getZ(a) > -2.06 || Math.abs(p.getX(a)) > 0.26) continue
+      tri.setFromAttributeAndIndices(p, a, b, c)
+      tri.closestPointToPoint(point, q)
+      const cost = point.distanceToSquared(q)
+      if (cost >= best || !tri.getBarycoord(q, weights)) continue
+      best = cost
+      full
+        .fromBufferAttribute(target, a)
+        .multiplyScalar(weights.x)
+        .addScaledVector(tri.b.fromBufferAttribute(target, b), weights.y)
+        .addScaledVector(tri.c.fromBufferAttribute(target, c), weights.z)
+      hit = { base: q.clone(), full: full.clone() }
+    }
+  }
+  return hit
+}
+
+function fracture(car, d, fields, shifts, shapes, mode) {
   let seed = 0
   const rand = () =>
     (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
   const points = [],
-    colors = []
+    colors = [],
+    anchors = []
   const graphite = [0.016, 0.017, 0.021],
-    edge = [0.129, 0.127, 0.126],
-    shiny = [0.36, 0.33, 0.27]
+    dark = [0.005, 0.005, 0.007],
+    edge = [0.066, 0.064, 0.059],
+    shiny = [0.22, 0.195, 0.152],
+    core = [0.104, 0.086, 0.063]
   function tri(a, b, c, t) {
     points.push(...a, ...b, ...c)
     colors.push(...t, ...t, ...t)
@@ -354,40 +442,79 @@ function fracture(car, d, fields, shifts) {
     tri(a, b, c, t)
     tri(c, b, f, t)
   }
-  // A torn sandwich panel has two broken skins, a pale core and long,
-  // thin splinters. The jagged free edge remains attached at the root.
-  function rip(x, y, z, sx, sy, sz, width, axis, count = 24) {
+  // Two skins turn together until the fold. Short staggered, peeled plies
+  // and the narrow intervening core are visible along the fracture face.
+  function rip(x, y, z, sx, sy, sz, width, axis, count = 16, mount) {
     const v = V(sx, sy, sz),
       across = V(...axis).normalize(),
       up = v.clone().cross(across).normalize()
+    const start = points.length
+    const length = v.length(),
+      thickness = Math.min(0.009, width * 0.057)
+    const kink = rand() * 6.28,
+      tipAngle = (rand() - 0.5) * 0.49
+    const fiber = v.clone().normalize()
+    const asPoint = (q) => [q.x, Math.max(0.026, q.y), q.z]
     let prev
     for (let i = 0; i <= count; i++) {
       const f = i / count - 0.5
-      const root = V(x, y, z).addScaledVector(across, width * f)
-      const tip = root
+      const root = V(x, y, z)
+        .addScaledVector(across, width * f)
+        .addScaledVector(fiber, -0.012)
+      const chord =
+        0.73 +
+        0.14 * Math.sin(kink + 5 * f) +
+        0.07 * Math.cos(14 * f) +
+        0.09 * (rand() - 0.5)
+      const fold = root
         .clone()
-        .addScaledVector(v, 0.58 + 0.33 * Math.sin(f * 8) + 0.34 * rand())
-        .addScaledVector(up, 0.04 * (rand() - 0.5))
-      const a = root.toArray(),
-        b = tip.toArray(),
-        c = tip.clone().addScaledVector(up, 0.007).toArray()
-      if (prev) {
-        skin(
-          prev.a,
-          a,
-          prev.b,
-          b,
-          rand() < 0.19 ? [0.046, 0.047, 0.058] : graphite,
+        .addScaledVector(v, 0.37)
+        .addScaledVector(up, 0.006 * Math.cos(6 * f + kink))
+      const end = root
+        .clone()
+        .addScaledVector(v, chord)
+        .addScaledVector(
+          up,
+          tipAngle * length + 0.006 * Math.sin(kink + 13 * f),
         )
-        skin(prev.b, b, prev.c, c, rand() < 0.25 ? shiny : edge)
-        const splint = tip
-          .clone()
-          .addScaledVector(v, rand() * 0.56)
-          .addScaledVector(up, 0.09 * (rand() - 0.4))
-        tri(prev.b, c, splint.toArray(), rand() < 0.19 ? edge : graphite)
+      const a = asPoint(root),
+        b = asPoint(fold),
+        c = asPoint(end)
+      const d = asPoint(end.clone().addScaledVector(up, thickness))
+      const e = asPoint(fold.clone().addScaledVector(up, thickness))
+      const g = asPoint(root.clone().addScaledVector(up, thickness))
+      if (prev) {
+        skin(prev.a, a, prev.b, b, dark)
+        skin(prev.b, b, prev.c, c, graphite)
+        skin(prev.c, c, prev.d, d, i % 3 === 0 ? edge : core)
+        skin(prev.d, d, prev.e, e, graphite)
+        skin(prev.e, e, prev.g, g, dark)
+        if (rand() < 0.69) {
+          const chip = end
+            .clone()
+            .addScaledVector(fiber, 0.008 + rand() ** 2 * 0.046)
+            .addScaledVector(up, 0.009 + rand() * 0.016)
+          tri(prev.d, d, asPoint(chip), rand() < 0.18 ? edge : graphite)
+          tri(
+            d,
+            asPoint(chip),
+            asPoint(chip.clone().addScaledVector(across, 0.0015)),
+            rand() < 0.13 ? shiny : edge,
+          )
+        }
       }
-      prev = { a, b, c }
+      if (i === 0 || i === count) {
+        skin(a, b, g, e, edge)
+        skin(b, c, e, d, edge)
+      }
+      prev = { a, b, c, d, e, g }
     }
+    if (mount)
+      anchors.push({
+        start,
+        end: points.length,
+        delta: mount.base.sub(mount.full),
+      })
   }
   // Fracture roots sit on the surviving mounts. Resolve each rip from the
   // hit that separated that panel, not the latest hit on the opposite side.
@@ -398,21 +525,24 @@ function fracture(car, d, fields, shifts) {
         fields.find((h) => h.wing && h.bits & bit) || dominant(fields, 1)
       seed = ((h?.seed || 1) ^ (bit * 1831565813)) >>> 0
       const load = h?.strength ?? d.front
-      const skew = -(h?.x ?? 0) * 0.119 * d.front * d.front
-      const span = (h?.side === s ? 0.152 : 0.26) + 0.055 * rand()
-      const inset = d.front * d.front * (0.092 + 0.138 * load)
-      for (let i = 0; i < 4; i++)
+      const span = (h?.side === s ? 0.095 : 0.18) + 0.055 * rand()
+      for (let i = 0; i < 4; i++) {
+        const point = V(s * 0.09, 0.18 + 0.017 * i, -2.58 + 0.079 * i)
+        const mount = noseMount(shapes, mode, point)
+        const root = mount?.full || point
         rip(
-          skew + s * 0.044,
-          0.129 + i * 0.027,
-          -2.514 + inset + i * 0.062,
-          s * span * (0.65 + rand() * 0.69),
-          clamp((rand() - 0.38) * load * 0.21 - 0.033, -0.078, 0.17),
-          0.13 * (h?.dz ?? 0) + 0.095 * (rand() - 0.5),
-          0.113,
+          root.x,
+          root.y,
+          root.z,
+          s * span * (0.6 + rand() * 0.55),
+          clamp((rand() - 0.5) * load * 0.16 - 0.023, -0.066, 0.103),
+          0.068 * (h?.dz ?? 0) + 0.041 * (rand() - 0.5),
+          0.082,
           [0, 0, 1],
-          14 + Math.floor(rand() * 16),
+          10,
+          mount,
         )
+      }
     }
     if (d.broken & 4) {
       const h = fields.find((h) => h.bits & 4) || dominant(fields, -1)
@@ -424,7 +554,7 @@ function fracture(car, d, fields, shifts) {
         0.28,
         1.884,
         s * (0.046 + 0.082 * rand()),
-        0.171 + 0.205 * rand(),
+        0.11 + 0.164 * rand(),
         dz - 0.049,
         0.199,
         [0, 0, 1],
@@ -445,7 +575,7 @@ function fracture(car, d, fields, shifts) {
         2.074,
         s * 0.05,
         0.042,
-        0.18 + 0.238 * rand(),
+        0.102 + 0.152 * rand(),
         0.34,
         [1, 0, 0],
       )
@@ -522,7 +652,21 @@ function fracture(car, d, fields, shifts) {
   const o = new T.Mesh(g, fractured)
   o.castShadow = o.receiveShadow = true
   car.add(o)
-  return o
+  const pos = g.attributes.position
+  function follow(phase) {
+    if (!anchors.length) return
+    for (const { start, end, delta } of anchors) {
+      for (let j = start; j < end; j += 3)
+        pos.setXYZ(
+          j / 3,
+          points[j] + (1 - phase) * delta.x,
+          points[j + 1] + (1 - phase) * delta.y,
+          points[j + 2] + (1 - phase) * delta.z,
+        )
+    }
+    pos.needsUpdate = true
+  }
+  return { o, follow }
 }
 // Use the simulation clock, including during a slow or reversed replay.
 // Energy is dissipated over the first fraction of a second after contact.
@@ -588,8 +732,8 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
         for (const k of corners)
           shifts[k] = wheelShift(k, d['link' + k], fields)
       if (edge) {
-        car.remove(edge)
-        edge.geometry.dispose()
+        car.remove(edge.o)
+        edge.o.geometry.dispose()
         edge = null
       }
       for (const shape of shapes) {
@@ -605,12 +749,12 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
         o.material = shape.twisted ? scar(m) : m
         o.geometry = shape.twisted || g
         shape.full = shape.base = null
-        if (shape.twisted && hits.length === 1) {
+        if (shape.twisted && !link && hits.length === 1) {
           shape.base = g.attributes.position.array
           shape.full = shape.twisted.attributes.position.array.slice()
         }
       }
-      if (d?.strikes) edge = fracture(car, d, fields, shifts)
+      if (d?.strikes) edge = fracture(car, d, fields, shifts, shapes, mode)
       fraction = 1
     }
     if (phase !== fraction) {
@@ -622,6 +766,7 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
             p[i] = base[i] + (full[i] - base[i]) * phase
           attr.needsUpdate = true
         }
+      edge?.follow(phase)
       fraction = phase
     }
   }
@@ -645,13 +790,35 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
     const flat = (d?.['loss' + key] || 0) * fraction
     const ax = w.parent
     ax.position.fromArray(nodes[k])
-    ax.position.x += x * fraction
-    ax.position.z += z * fraction
-    ax.position.y +=
-      0.012 * Math.sin(spin * 2) * flat - 0.074 * flat - 0.048 * def * fraction
-    ax.rotation.set(0, angle + skew * fraction, camber * fraction, 'YZX')
-    ax.scale.set(1 + flat * 0.12, 1 - 0.245 * flat, 1)
+    ax.userData.airLoss = flat
     w.rotation.x = spin
+    if (!def) {
+      ax.rotation.set(0, angle, 0, 'YZX')
+      return
+    }
+
+    ax.position.y += -0.074 * flat - 0.048 * def * fraction
+    const front = key[0] === 'F'
+    const lean = 0.72 * Math.tanh(1.42 * camber * fraction)
+    const toe = clamp(
+      angle * (1 - def * fraction * 0.92) + skew * fraction,
+      front ? -0.66 : -0.38,
+      front ? 0.66 : 0.38,
+    )
+    const side = Math.sign(ax.position.x)
+    // A broken upright swings around the tether. Once the inner shoulder
+    // meets the floor lip, deflect the free end away from the sidepod.
+    const offset = x * fraction * side
+    const turn = Math.acos(clamp(Math.cos(toe) * Math.cos(lean), -1, 1))
+    const sweep = 0.33 * Math.sin(turn) + 0.18 * (Math.cos(turn) - 1)
+    const outward = front ? -0.123 : 0.007 + sweep * 0.78
+    const moved = front
+      ? Math.min(z * fraction, 0.23)
+      : Math.max(z * fraction, -0.039)
+    ax.position.z += moved
+    ax.position.x +=
+      side * Math.max(offset, outward * smooth(def * fraction, 0, 0.42))
+    ax.rotation.set(0, toe, lean, 'YZX')
   }
   return { damage, wheel, panel }
 }

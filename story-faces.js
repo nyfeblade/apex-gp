@@ -296,17 +296,20 @@ function complexion(mesh, fem) {
     const under = 1 - ramp(y, -104, -70)
     const temple = ramp(x, 45, 68) * ramp(y, 21, 44)
     const fatigue =
-      gauss((x - 31) / 17, (y - 7 + 0.021 * (x - 31) ** 2) / 2.4) * face
+      gauss(
+        (x - 31) / 16,
+        (y - (fem ? 5.1 : 6.6) - 0.016 * (x - 31) ** 2) / 3.4,
+      ) * face
     const fold =
       gauss((x - (16 + 0.4 * Math.max(0, -h + 20))) / 2.7, (h - 8) / 16) * face
     const k =
       1 -
       (fem ? 0.11 : 0.096) * fatigue -
       0.068 * fold -
-      0.135 * eye -
+      0.09 * eye -
       0.19 * under -
       0.96 * mouth -
-      0.69 * nostril -
+      0.6 * nostril -
       0.21 * temple
     // Local colour bleed in skin softens the blue channel less than
     // the red one. Keep the deepest occlusion out of the moving lips.
@@ -314,7 +317,7 @@ function complexion(mesh, fem) {
       ((cavities[i] ?? 0) / 255) * (1 - 0.62 * lip) * (1 - 0.38 * eye)
     const flush = gauss((x - 8) / 16, (y + 15) / 11) * face
     const chin = gauss(x / 21, (h + 13) / 4) * face
-    const tint = k * (1 - 0.087 * chin)
+    const tint = Math.max(0.018, k) * (1 - 0.087 * chin)
     shades.set(
       [
         tint * (1 + 0.033 * cheek - 0.053 * lip) * (1 - 0.54 * cavity),
@@ -335,13 +338,13 @@ function complexion(mesh, fem) {
           19 - Math.max(0, x - 18) * 0.76,
         ) *
         (1 - ramp(-y, 90, 119))
-      const moustache = gauss(x / 23, (h - 12 + 0.009 * x * x) / 5.4) * 1.21
+      const moustache = gauss(x / 23, (h - 12 + 0.009 * x * x) / 5.4) * 0.83
       const burns =
         ramp(x, 47, 64) * (1 - ramp(y, -4, 21)) * (1 - ramp(d, 21, 58))
       stubble[i] =
         Math.max(
           burns * ramp(d, 6, 24),
-          Math.min(1, beard + 1.26 * moustache) * ramp(d, 3, 35),
+          Math.min(1, beard + 1.08 * moustache) * ramp(d, 3, 35),
         ) *
         (1 - ramp(lip, 0.21, 0.58)) *
         (1 - mouth) *
@@ -367,22 +370,42 @@ function complexion(mesh, fem) {
         '#include <begin_vertex>\nvSkin=vec4(bindPosition,growth);',
       )
     shader.fragmentShader =
-      'varying vec4 vSkin; uniform vec4 strainL, strainR; uniform float lipLine;\n' +
+      `varying vec4 vSkin;
+       uniform vec4 strainL, strainR;
+       uniform float lipLine;
+       float profile(float x){return exp(-x*x);}
+       // Continuous grain in facial coordinates remains attached to the
+       // surface during speech and fades before it aliases in medium shots.
+       float cell(vec2 p) {
+         vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
+         q+=dot(q,q.yzx+33.33);
+         return fract((q.x+q.y)*q.z);
+       }
+       float skinNoise(vec2 p){
+         vec2 ij=floor(p),f=fract(p);
+         f=f*f*(3.-2.*f);
+         return mix(mix(cell(ij),cell(ij+vec2(1.,0.)),f.x),
+                    mix(cell(ij+vec2(0.,1.)),cell(ij+1.),f.x),f.y);
+       }
+` +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-    vec3 q=fract(floor(vSkin.xyz*vec3(3530.,2390.,2700.))*.1031);
-    q+=dot(q,q.yzx+33.33);
-    float pore=fract((q.x+q.y)*q.z);
-    // Fade subpixel detail as the lens pulls away. Anchor pores and stubble
-    // in rest space so neither crawls across the lips during a performance.
-    float detail=1.-smoothstep(.42,1.25,length(fwidth(vSkin.xyz))*1000.);
-    pore=mix(.5,pore,detail);
-    float whisker=smoothstep(.60,.94,pore)*vSkin.w;
-    float mark=1.-smoothstep(.00019,.00082,length(vSkin.xyz-vec3(.032,-.018,.086)));
     vec3 mm=vSkin.xyz*1000.;
     float x0=abs(mm.x), y0=mm.y, h0=mm.y+lipLine;
+    float male=smoothstep(46.,51.,lipLine);
+    float frontZ=mm.z-9.*male;
+    float frontMask=smoothstep(47.,80.,frontZ);
+    float footprint=length(fwidth(mm));
+    float detail=1.-smoothstep(.26,.85,footprint);
+    vec2 skinUv=mm.xy + vec2(-sign(mm.x)*.24,-.14)*(mm.z-100.)*smoothstep(27.,57.,x0);
+    float pore=(skinNoise(skinUv*2.62)-.5)*detail;
+    float grain=skinNoise(skinUv*.99)-.5;
+    float undertone=skinNoise(skinUv*.255)-.5;
+    float growth=vSkin.w;
+    float whisker=(.38+smoothstep(.016,.29,pore)*.82)*growth*detail;
+    float mark=1.-smoothstep(.19,.82,length(mm-vec3(32.,-18.,86.)));
     vec4 compression=mix(strainR,strainL,smoothstep(-8.,8.,mm.x));
     float forehead=y0+.0031*x0*x0-.62*sin(mm.x*.18);
     float arc=min(abs(forehead-52.),abs(forehead-57.));
@@ -395,38 +418,85 @@ function complexion(mesh, fem) {
     float smile=(1.-smoothstep(0.,2.7,valley))*(1.-smoothstep(3.,18.,abs(h0-10.)));
     float lines=dot(compression,vec4(.145*lift,.21*knit,.215*lid,.24*smile));
     diffuseColor.rgb*=1.-mark*.43-lines*smoothstep(38.,68.,mm.z);
-    diffuseColor.rgb*=vec3(.96+pore*.08)*(1.0-vec3(.5,.47,.4)*vSkin.w-whisker*.21);
-    float central=(1.-smoothstep(12.,32.,x0)) * smoothstep(-45.,-20.,y0);
-    float mouthGloss=(1.-smoothstep(4.,9.,abs(h0))) * (1.-smoothstep(17.,29.,x0));
-    float skinOil=max(central,mouthGloss)*smoothstep(68.,84.,mm.z);
-    // Shallow labial furrows relax with the lips. Use rest space and
-    // fade by their footprint so they don't flicker on a wide shot.
-    float lipMask=mouthGloss*smoothstep(83.,95.,mm.z);
-    float furrow=sin(mm.x*4.38+.32*h0+1.18*sin(mm.x*1.77)+.84*sin(h0*.41));
-    float crease=pow(max(furrow,0.),4.)*lipMask*(1.-smoothstep(.46,.92,fwidth(mm.x)));
-    diffuseColor.rgb*=1.-.09*crease;
-    // Mild underlying pigmentation remains readable at portrait distance.
-    float blood=(sin(mm.x*.374+cos(mm.y*.45))+.62*sin(mm.y*.541+.39*mm.x)
-          +.31*cos(1.12*mm.y+1.43*mm.x))*smoothstep(37.,73.,mm.z);
-    diffuseColor.rgb*=1.+vec3(.011,-.013,-.018)*blood;
-    float freckles=smoothstep(.83,.96,pore)*(1.-smoothstep(9.,26.,abs(y0-1.)))*smoothstep(73.,86.,mm.z);
-    diffuseColor.rgb*=1.-vec3(.09,.13,.15)*freckles;
+    // Keep the broad beard shadow in wider views. At close range the
+    // relief resolves into individual, differently tinted follicles.
+    diffuseColor.rgb*=1.-vec3(.42,.395,.337)*growth-.19*whisker;
+    diffuseColor.rgb*=1.+.112*pore+.048*grain;
+    diffuseColor.rgb*=1.+vec3(.054,-.031,-.063)*undertone*frontMask;
+    float freckles=smoothstep(.16,.39,grain)*(1.-smoothstep(9.,26.,abs(y0-1.)))*frontMask;
+    // Small irregular flecks on the upper cheeks break up the even albedo.
+    vec2 field=skinUv*.45;
+    vec2 loc=floor(field);
+    float seed=cell(loc+3.);
+    vec2 offset=.62*(vec2(cell(loc),cell(loc-5.))-.5);
+    float radius=.13+.16*cell(loc+2.);
+    float spot=(1.-smoothstep(radius*.38,radius,length(fract(field)-.5-offset)))*
+      smoothstep(.65,.99,seed)*frontMask*profile((y0+4.)/14.)*smoothstep(9.,21.,x0);
+    diffuseColor.rgb*=1.-vec3(.12,.225,.256)*spot*detail;
+    diffuseColor.rgb*=1.-vec3(.105,.13,.148)*freckles*detail;
 
+    // Rest-space eyelid margins travel with the scan. The lower lid is a
+    // shallow convex roll, with a fine wet edge and a crease below it.
+    float sx=x0-30.5;
+    float under=y0-(10.53+1.8*male+.0175*sx*sx-.035*sx);
+    float arcMask=(1.-smoothstep(6.3,13.3,abs(sx)))*frontMask;
+    float rim=profile((under+.27)/.65)*arcMask;
+    float crease=profile((under+3.84+.42*sin(.35*sx))/.73)*arcMask;
+    float foldPad=profile((under+1.94)/1.34)*arcMask;
+    diffuseColor.rgb*=1.+vec3(.12,.04,.017)*foldPad-vec3(.096,.141,.15)*crease;
+    diffuseColor.rgb*=1.+vec3(.18,-.073,-.082)*rim;
+
+    // Let the colour of the nostril fade into the actual cavity depth.
+    // No projected mask on the side of the nose or at grazing angles.
+    float nares=x0-9.25;
+    float nostrilY=y0+19.+7.55*male+.18*nares;
+    float inlet=profile(nares/4.56)*profile(nostrilY/3.21)*
+      smoothstep(94.,100.,frontZ)*(1.-smoothstep(104.,110.,frontZ));
+    float nose=profile((x0-10.)/9.)*profile((y0+15.+7.*male)/10.)*frontMask;
+    diffuseColor.rgb*=1.-vec3(.42,.62,.66)*inlet;
+    diffuseColor.rgb*=1.+vec3(.035,-.044,-.03)*nose;
+
+    // Follow the Cupid's bow, vermilion roll and labial furrows. The
+    // lip boundary narrows towards the commissures on both actors.
+    float arch=7.56+1.35*profile((x0-5.)/3.75)-.013*x0*x0;
+    float base=8.78-.0154*x0*x0;
+    float border=min(arch-h0,base+h0);
+    float outer=smoothstep(91.,99.,frontZ+.019*x0*x0)*(1.-smoothstep(19.,25.,x0));
+    float lipMask=smoothstep(-1.31,1.62,border+.48*grain)*outer;
+    float seam=profile(h0/1.06)*outer;
+    float lowerLip=smoothstep(-.6,1.05,-h0)*lipMask;
+    float gloss=profile((h0+3.05)/2.31)*lowerLip;
+    float vermilion=profile((border+.27)/.89)*outer;
+    float furrow=sin(mm.x*3.72+.41*h0+1.38*sin(mm.x*1.77)+.87*sin(h0*.41)+1.3*grain);
+    float lipCuts=pow(max(furrow,0.),4.)*lipMask*(1.-smoothstep(.26,.78,fwidth(mm.x)));
+    diffuseColor.rgb*=1.+vec3(.035,-.096,-.053)*lipMask;
+    diffuseColor.rgb*=1.+vec3(.076,.04,.036)*vermilion-.095*lipCuts;
+    diffuseColor.rgb*=1.-vec3(.21,.27,.23)*seam;
+    float corners=profile((x0-22.8)/3.6)*profile((h0-.55)/2.6)*frontMask;
+    diffuseColor.rgb*=1.-vec3(.24,.31,.29)*corners;
+    float oil=(1.-smoothstep(10.,27.,x0))*smoothstep(-36.,-16.,y0)*frontMask;
    `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
       #include <roughnessmap_fragment>
-      roughnessFactor+=.055*vSkin.w+.066*(pore-.5)-.14*skinOil;`,
+      roughnessFactor+=.038*growth+.11*pore+.046*grain-.061*oil-.088*lipMask-.085*gloss-.17*rim;`,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `
       #include <normal_fragment_maps>
       vec2 skinBump=vec2(dFdx(pore),dFdy(pore));
-      normal=normalize(normal+vec3(skinBump*.081*detail+vec2(dFdx(crease),dFdy(crease))*.042,0.));
+      vec2 relief=vec2(dFdx(lipCuts),dFdy(lipCuts));
+      normal=normalize(normal+vec3(skinBump*.145+relief*.078,0.));
       `,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `#include <lights_physical_fragment>
+           material.specularColor*=.788+.24*lipMask+.18*rim;
+           material.specularF90*=.8;`,
         )
         .replace(
           '#include <opaque_fragment>',
@@ -437,11 +507,36 @@ function complexion(mesh, fem) {
       // jawline occluded where it runs into the neck and collar.
       float ear=smoothstep(.055,.076,abs(vSkin.x))*(1.-smoothstep(.018,.05,vSkin.z));
       float neck=(1.-smoothstep(-.12,-.065,vSkin.y))*(1.-smoothstep(.028,.07,vSkin.z));
-      outgoingLight+=diffuseColor.rgb*vec3(.102,.052,.047)*(.55+edgeGlow+ear*1.34);
+      // Warm diffuse wrap at the terminator. Direct reflections are
+      // kept separate so the wet lower lid and lower lip stay distinct.
+      vec3 scatter=vec3(0.);
+      #if NUM_DIR_LIGHTS > 0
+        for(int i=0;i<NUM_DIR_LIGHTS;i++){
+          float NL=dot(normal,directionalLights[i].direction);
+          float wrap=smoothstep(-.56,.11,NL)*(1.-smoothstep(.07,.62,NL));
+          scatter+=directionalLights[i].color*wrap;
+        }
+      #endif
+      outgoingLight+=diffuseColor.rgb*(vec3(.018,.016,.015)*scatter+
+        vec3(.078,.046,.038)*(.54+edgeGlow+ear*1.34));
+      outgoingLight*=1.-inlet*.36;
+      outgoingLight+=vec3(.047,.034,.035)*rim;
+      // The fringe lies close to the temple. Occlusion falls off before
+      // the edge of the hair so the individual hairs read in soft light.
+      float partX=mm.x-17.;
+      float fringe=mix(65.-max(0.,-partX)*.50-max(0.,partX)*.64,
+        71.-.005*x0*x0,male);
+      float roots=smoothstep(fringe-12.,fringe+6.,mm.y+grain*1.12)*frontMask;
+      outgoingLight*=1.-roots*vec3(.41,.465,.505);
       outgoingLight*=1.-.34*neck;
       float oral=(1.-smoothstep(0.,10.,abs(h0)))*(1.-smoothstep(16.,24.,x0))*
        (1.-smoothstep(79.,92.,mm.z-(lipLine-44.75)));
+      // The inner-mouth UV island faces away from the key light. Keep
+      // transmitted colour at the edges but occlude the deep palate.
+      float palate=smoothstep(.586,.606,vMapUv.x)*smoothstep(.77,.806,vMapUv.y)*
+        smoothstep(21.,53.,mm.z);
       outgoingLight*=1.-.72*oral;
+      outgoingLight*=1.-vec3(.934,.959,.97)*palate;
       #include <opaque_fragment>`,
         )
   }
@@ -1157,6 +1252,77 @@ function locks(root, fem) {
         )
       }
   }
+  // Short hairs and loose ends cross the front of the main bundles.
+  // The irregular curl lengths break up the line where the groom meets
+  // the forehead. Reuse the same atlas, shading and motion as the rest.
+  if (fem) {
+    for (let i = 0; i < 44; i++) {
+      const s = rand(),
+        h = rand() * 0.012,
+        o = 0.007 * (rand() - 0.5)
+      strand(
+        [
+          [0.021 + o, 0.1, 0.084],
+          [0.019 + o, 0.082 + h, 0.101],
+          [0.006 + o, 0.062 + h, 0.11],
+          [-0.017 + o, 0.049 + h - 0.012 * s, 0.11],
+          [-0.039 + o, 0.037 + h - 0.012 * s, 0.101],
+          [-0.052 + o, 0.019 + h - 0.019 * s, 0.082],
+        ],
+        0.00016 + 0.0003 * rand(),
+        0.65 + 0.95 * rand(),
+      )
+    }
+    for (let i = 0; i < 28; i++) {
+      const k = rand() * 0.014
+      strand(
+        [
+          [0.015 + k, 0.092, 0.094],
+          [0.024 + k, 0.079, 0.097],
+          [0.032 + k, 0.061 + 0.52 * k, 0.097],
+          [0.051 + k, 0.041 + k, 0.081],
+          [0.057 + k, 0.014 + k, 0.069],
+        ],
+        0.00014 + 0.00029 * rand(),
+        0.63 + 1.25 * rand(),
+      )
+    }
+  } else {
+    for (let j = 0; j < 78; j++) {
+      const x = 0.112 * (rand() - 0.5),
+        u = x / 0.061
+      const z = 0.115 - 0.026 * u * u
+      const h = 0.059 + 0.022 * rand() - 0.006 * u * u
+      const bend = 0.014 * (rand() - 0.5)
+      strand(
+        [
+          [x - 0.005, h + 0.039, z - 0.021],
+          [x + 0.01, h + 0.028, z - 0.006],
+          [x + 0.012 + bend, h + 0.011, z],
+          [x + 0.005 + bend, h + 0.004, z + 0.002],
+          [x - 0.002 + bend, h - 0.002 * rand(), z - 0.004],
+        ],
+        0.00018 + 0.00038 * rand(),
+        0.86 + 1.45 * rand(),
+      )
+    }
+    for (const side of sides)
+      for (let j = 0; j < 44; j++) {
+        const z = 0.03 + 0.026 * rand()
+        const x = 0.072 - 0.35 * (z - 0.04)
+        const h = 0.004 + 0.025 * rand()
+        strand(
+          [
+            [side * (x - 0.006), 0.076, z + 0.013],
+            [side * (x + 0.004), 0.055, z + 0.007],
+            [side * x, 0.031, z],
+            [side * (x - 0.001), h, z - 0.008],
+          ],
+          0.00022 + 0.00039 * rand(),
+          0.86 + 0.84 * rand(),
+        )
+      }
+  }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
@@ -1312,7 +1478,7 @@ function cornea(eye, skin, fem, side) {
       topLid: { value: top },
       lowerLid: { value: bottom },
       irisTone: {
-        value: fem ? V(0.074, 0.043, 0.019) : V(0.074, 0.034, 0.016),
+        value: fem ? V(0.076, 0.07, 0.053) : V(0.094, 0.048, 0.022),
       },
     })
     shader.vertexShader =
@@ -1331,9 +1497,9 @@ function cornea(eye, skin, fem, side) {
       vec3 axis=vec3(1.,sx,sx*sx);
       float topGap=dot(topLid,axis)-vSocket.y;
       float gap=vSocket.y-dot(lowerLid,axis);
-      float ao=(.4+.6*smoothstep(-.56,4.35,topGap))*
-        (.68+.32*smoothstep(-.16,1.8,gap))*(1.-.42*smoothstep(6.,13.,abs(sx)));
-      float corner=1.-smoothstep(0.,4.4,sx+13.);
+      float ao=(.29+.71*smoothstep(-.38,3.65,topGap))*
+        (.58+.42*smoothstep(-.35,1.65,gap))*(1.-.58*smoothstep(6.,13.,abs(sx)));
+      float corner=1.-smoothstep(0.,5.2,sx+13.);
       // The two irises occupy separate tiles in the eye map. Preserve
       // the fine fibres and scleral veins, with a dark limbal ring.
       vec2 a=vMapUv-vec2(.29167,.29167);
@@ -1341,15 +1507,21 @@ function cornea(eye, skin, fem, side) {
       vec2 disk=dot(a,a)<dot(b,b)?a:b;
       float radius=length(disk)/.115;
       float edge=clamp(fwidth(radius),.013,.19);
-      float pupil=smoothstep(.312-edge,.36+edge,radius);
-      float ring=1.-smoothstep(.77-edge,.986+edge,radius);
+      float pupil=smoothstep(.357-edge,.405+edge,radius);
+      float ring=1.-smoothstep(.78-edge,.94+edge,radius);
       float iris=1.-smoothstep(.96-edge,1.03+edge,radius);
       float fibre=sqrt(max(0.,diffuseColor.r));
-      float grain=clamp(.14+fibre*2.78,.35,1.53);
-      vec3 stroma=irisTone*grain*(1.06-.54*disk.y/.115);
-      vec3 pigment=mix(vec3(.006,.005,.006),mix(vec3(.022,.016,.014),stroma,ring),pupil);
-      vec3 white=mix(diffuseColor.rgb,vec3(.52,.47,.42),.25);
-      white=mix(white,vec3(.42,.145,.128),corner*.74);
+      float grain=clamp(.14+fibre*2.53,.35,1.52);
+      // Radial fibres fall off before they reach the limbal ring.
+      float theta=atan(disk.y,disk.x+.00001);
+      float radial=sin(63.*theta+.48*sin(37.*theta)+radius*6.6)+.51*sin(103.*theta);
+      radial*=1.-smoothstep(.029,.14,edge);
+      vec3 stroma=irisTone*grain*(1.08-.66*disk.y/.115+.19*radial);
+      stroma+=vec3(.046,.019,.006)*(1.-smoothstep(.36,.69,radius));
+      vec3 pigment=mix(vec3(.006,.005,.006),mix(vec3(.012,.01,.009),stroma,ring),pupil);
+      vec3 white=mix(diffuseColor.rgb,vec3(.47,.407,.38),.48);
+      white=mix(white,vec3(.38,.134,.13),corner*.89);
+      white*=1.-vec3(.13,.19,.15)*(1.-smoothstep(.23,2.2,gap));
       diffuseColor.rgb=mix(white,pigment,iris);
     `,
         )
@@ -1362,17 +1534,17 @@ function cornea(eye, skin, fem, side) {
       vec3 reflected=reflect(-viewDir,normalize(vCornea));
       float filterWidth=clamp(length(fwidth(reflected.xy))*.38,.008,.13);
       vec2 d=reflected.xy-vec2(-.291,.217);
-      float glint=1.-smoothstep(.87-filterWidth*4.,1.1+filterWidth*4.,length(d*vec2(6.35,11.6)));
+      float glint=1.-smoothstep(.87-filterWidth*4.,1.1+filterWidth*4.,length(d*vec2(6.92,12.8)));
       float seam=1.-.52*(1.-smoothstep(.003,.008+filterWidth,abs(d.x+.043)));
       vec2 strip=abs(reflected.xy-vec2(.495,.12));
       float bounce=(1.-smoothstep(.019,.04+filterWidth,strip.y))*(1.-smoothstep(.035,.145,strip.x));
-      float tear=(1.-smoothstep(.06,.19+fwidth(gap),abs(gap-.15)))*
-         smoothstep(1.,2.5,topGap)*(1.-smoothstep(5.,10.,abs(sx)));
+      float tear=(1.-smoothstep(.045,.22+fwidth(gap),abs(gap-.38)))*
+         smoothstep(1.,2.5,topGap)*(1.-smoothstep(6.,12.,abs(sx)));
       float sky=smoothstep(-.4,.49,reflected.y)*.03;
-      outgoingLight=outgoingLight*ao+diffuseColor.rgb*ao*.19;
+      outgoingLight=(outgoingLight-.44*reflectedLight.indirectSpecular)*ao+diffuseColor.rgb*ao*.15;
       outgoingLight+=vec3(.55,.69,.91)*sky*ao;
       outgoingLight+=smoothstep(-.42,1.32,topGap)*smoothstep(.18,.72,reflected.z)*
-        (vec3(1.71,1.62,1.45)*seam*glint+vec3(.32,.4,.48)*bounce+.12*tear);
+        (vec3(1.71,1.62,1.45)*seam*glint+vec3(.32,.4,.48)*bounce+.23*tear*(.67+.33*sin(sx*2.3)));
       #include <opaque_fragment>`,
         )
   }
@@ -1392,7 +1564,9 @@ function articulation(skin, fem, brows) {
     lipRound = []
   const archLeft = [],
     archRight = []
-  const { pos } = skin
+  // Add the eyelid roll and nasal rim in neutral space before computing
+  // all the pose normals. The eye opening and lip contacts stay anchored.
+  const pos = skin.pos.slice()
   const bell = (x, y) => Math.exp(-x * x - y * y)
   for (let i = 0; i < pos.length; i += 3) {
     const x = pos[i] * 0.01,
@@ -1419,15 +1593,42 @@ function articulation(skin, fem, brows) {
     // towards the bridge on a frown. Drive skin and brow cards together.
     const arch =
       bell((a - 18) / 12, (y - 34) / 10) * T.MathUtils.smoothstep(a, 2, 12)
-    delta(side > 0 ? archLeft : archRight, 0.9 * side * arch, 1.95 * arch, 0)
-    if (brows || h > 52) continue
+    // Lift the inner brow and soften the bend into the tail. The strip
+    // of brow hairs and the skin beneath it share this rest adjustment.
+    if (fem) {
+      const tail = bell((a - 38) / 10, (y - 36) / 8)
+      pos[i + 1] += Math.round(mask * (132 * arch - 84 * tail))
+    }
+    delta(
+      side > 0 ? archLeft : archRight,
+      0.84 * side * arch,
+      2.18 * arch,
+      0.25 * arch,
+    )
+    if (brows) continue
+    const offset = a - 30.5
+    const under =
+      y - (fem ? 10.53 : 12.32) - 0.0175 * offset * offset + 0.035 * offset
+    const rim = bell(offset / 10.1, (under + 1.83) / 1.48)
+    const trough = bell(offset / 12.1, (under + 4.17) / 1.36)
+    const nostrilX = a - 9
+    const nostrilY = y + (fem ? 19 : 26.55) + 0.18 * nostrilX
+    const nasal = bell(nostrilX / 5.25, nostrilY / 3.57)
+    const depth = T.MathUtils.smoothstep(d, 99, 108)
+    pos[i + 1] += Math.round(100 * nasal * (depth - 0.57) * (fem ? 1.05 : 2.56))
+    pos[i + 2] += Math.round(
+      100 * mask * (0.43 * rim - 0.22 * trough - 0.91 * nasal * (1 - depth)),
+    )
+    if (h > 52) continue
     const pad = bell((a - 35) / 15, (h - 26) / 14)
+    const wing = bell((a - 13.5) / 6, (h - 24) / 7)
+    const dimple = bell((a - 29) / 4.8, (h - 3) / 5.9)
     const fold = bell((a - 26 + 0.38 * h) / 3.8, (h - 9) / 12)
     delta(
       side > 0 ? cheekLeft : cheekRight,
-      0.64 * side * pad,
-      1.8 * pad,
-      2 * pad - 1.3 * fold,
+      side * (0.94 * pad + 0.66 * wing),
+      2.24 * pad + 0.53 * wing,
+      2.37 * pad - 1.21 * fold - 0.8 * dimple,
     )
     const draw =
       bell((a - 35) / 17, (h + 5) / 17) * T.MathUtils.smoothstep(a, 15, 30)
@@ -1437,9 +1638,10 @@ function articulation(skin, fem, brows) {
     delta(lipRound, -4.4 * side * roll, -0.23 * h * roll, 1.7 * roll)
   }
   return brows
-    ? { ...skin, archLeft, archRight }
+    ? { ...skin, pos, archLeft, archRight }
     : {
         ...skin,
+        pos,
         archLeft,
         archRight,
         cheekLeft,
@@ -1461,6 +1663,79 @@ function fixation(t, phase) {
     hold(i + 1),
     T.MathUtils.smoothstep(beat - i, 0.03, 0.12),
   )
+}
+
+// Model near-field occlusion inside the mouth using the moving lip edges.
+// The same teeth therefore read differently in an open vowel and a smile.
+function enamel(teeth, skin, fem) {
+  const { position, bindPosition: rest } = skin.geometry.attributes
+  const points = [[], []]
+  for (const side of [-1, 0, 1])
+    for (let low = 0; low < 2; low++) {
+      const x = side * 13
+      const y =
+        (fem ? -44.75 : -52.55) + (low ? -0.81 : 0.79) + Math.abs(side) * 0.42
+      const z = (fem ? 99.9 : 108.6) - 3.7 * Math.abs(side)
+      let best = Infinity,
+        idx = 0
+      for (let i = 0; i < rest.count; i++) {
+        const d =
+          (rest.getX(i) * 1000 - x) ** 2 +
+          2 * (rest.getY(i) * 1000 - y) ** 2 +
+          (rest.getZ(i) * 1000 - z) ** 2
+        if (d < best) {
+          best = d
+          idx = i
+        }
+      }
+      points[low].push(idx)
+    }
+  const high = V(),
+    low = V()
+  teeth.material.onBeforeCompile = (shader) => {
+    shader.uniforms.lipTop = { value: high }
+    shader.uniforms.lipBottom = { value: low }
+    shader.uniforms.enamelDepth = { value: fem ? 0 : 9 }
+    shader.vertexShader =
+      'varying vec3 vTooth;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvTooth=position*1000.;',
+      )
+    shader.fragmentShader =
+      'varying vec3 vTooth; uniform vec3 lipTop,lipBottom; uniform float enamelDepth;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vColor.rgb;',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+        float s=clamp(.5+vTooth.x/8.,0.,1.);
+        float d=smoothstep(0.,17.,abs(vTooth.x));
+        vec3 weights=vec3(d*(1.-s),1.-d,d*s);
+        float above=dot(lipTop,weights)-vTooth.y;
+        float below=vTooth.y-dot(lipBottom,weights);
+        float light=smoothstep(-2.,4.4,above)*smoothstep(-1.,4.5,below)*
+          (1.-.57*smoothstep(8.,19.,abs(vTooth.x)));
+        outgoingLight*=mix(vec3(.384,.31,.275),vec3(1.04,1.,.94),light);
+        outgoingLight*=1.-.98*smoothstep(13.1,20.8,abs(vTooth.x));
+        outgoingLight*=.045+.955*smoothstep(69.,79.,vTooth.z-enamelDepth);
+        #include <opaque_fragment>`,
+        )
+  }
+  function sample(indices, v) {
+    v.set(
+      position.getY(indices[0]) * 1000,
+      position.getY(indices[1]) * 1000,
+      position.getY(indices[2]) * 1000,
+    )
+  }
+  return () => {
+    sample(points[0], high)
+    sample(points[1], low)
+  }
 }
 
 export function face(who) {
@@ -1496,15 +1771,15 @@ export function face(who) {
     return mesh
   }
   const skin = make('skin', who + 'skin', {
-    roughness: 0.59,
+    roughness: 0.556,
     color: fem ? 0xf7e6d9 : 0xf2d9c9,
   })
   const creases = complexion(skin, fem)
   const bend = collar(skin.geometry, root)
   const settleHair = locks(root, fem)
   const teeth = make('teeth', 'teeth', {
-    roughness: 0.52,
-    color: 0xf4e7d6,
+    roughness: 0.424,
+    color: 0xf6ebdf,
     emissiveMap: texture('teeth'),
     emissive: 0x857970,
   })
@@ -1519,66 +1794,97 @@ export function face(who) {
           fem ? 0.074 : 0.083,
           fem ? 0.091 : 0.1,
         )
-    const light = a * (teethColor.getY(j) < (fem ? -0.046 : -0.054) ? 0.77 : 1)
+    const light = a * (teethColor.getY(j) < (fem ? -0.046 : -0.054) ? 0.732 : 1)
     shades.push(light, light * 0.95, light * 0.92)
   }
   teeth.geometry.setAttribute('color', new T.Float32BufferAttribute(shades, 3))
   teeth.material.vertexColors = true
-  // The teeth share the head's shadow but pick up a little diffuse
-  // bounce from the lips. Darken the back molars and lower teeth.
-  teeth.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vColor.rgb;',
-    )
-  }
+  const lightTeeth = enamel(teeth, skin, fem)
   const throat = new T.Mesh(
     new T.SphereGeometry(1, 20, 16),
     new T.MeshStandardMaterial({ color: 0x280c11, roughness: 1 }),
   )
-  throat.position.set(0, fem ? -0.049 : -0.056, fem ? 0.068 : 0.076)
+  throat.position.set(0, fem ? -0.049 : -0.056, fem ? 0.061 : 0.07)
   throat.scale.set(0.027, 0.018, 0.011)
   root.add(throat)
   // A soft central groove breaks up the tongue's silhouette behind the
   // incisors. The tip follows articulation while the back follows the jaw.
   const muscle = new T.SphereGeometry(1, 24, 16)
   const p = muscle.attributes.position
+  const tongueColor = []
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i),
       y = p.getY(i)
-    p.setY(i, y - 0.19 * Math.exp(-x * x * 24) * Math.max(y, 0))
+    const warmth = 0.31 + 0.69 * T.MathUtils.smoothstep(p.getZ(i), -0.32, 0.92)
+    tongueColor.push(warmth, warmth * 0.94, warmth * 0.92)
+    p.setY(i, y - 0.14 * Math.exp(-x * x * 24) * Math.max(y, 0))
   }
+  muscle.setAttribute('color', new T.Float32BufferAttribute(tongueColor, 3))
   muscle.computeVertexNormals()
   const tongue = new T.Mesh(
     muscle,
     new T.MeshStandardMaterial({
-      color: 0x672b34,
-      emissive: 0x4c1920,
+      color: 0x812a32,
+      vertexColors: true,
+      emissive: 0x531d26,
       roughness: 0.64,
     }),
   )
-  tongue.scale.set(0.017, 0.007, 0.015)
+  tongue.scale.set(0.0195, 0.0079, 0.0165)
+  // Only indirect light reaches the tongue. Its tip follows the teeth,
+  // and the sides disappear gradually into the shadow of the cheeks.
+  tongue.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+        outgoingLight=(totalEmissiveRadiance+reflectedLight.indirectDiffuse*.66+
+          reflectedLight.directDiffuse*.11)*vColor.rgb;
+        #include <opaque_fragment>`,
+    )
+  }
   tongue.receiveShadow = true
   root.add(tongue)
 
-  make('brows', 'brows' + name, {
+  const brows = make('brows', 'brows' + name, {
     roughness: 0.76,
     color: 0x4c3630,
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
   })
-  make('lashes', 'lashes', {
+  const lashes = make('lashes', 'lashes', {
     roughness: 0.74,
     color: 0x2b1712,
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
   })
+  for (const strip of [brows, lashes]) {
+    strip.material.onBeforeCompile = (shader) => {
+      shader.vertexShader =
+        'attribute vec3 bindPosition; varying vec2 vHairAnchor;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvHairAnchor=bindPosition.xy*1000.;',
+        )
+      shader.fragmentShader =
+        'varying vec2 vHairAnchor;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `
+          #include <color_fragment>
+          float base=smoothstep(8.,18.5,abs(vHairAnchor.x));
+          float top=smoothstep(11.5,17.,vHairAnchor.y);
+          diffuseColor.a*=mix(.66,.985,top)*(.34+.66*base);`,
+        )
+    }
+  }
+
   const undercoat = make('hair', 'hair' + name, {
     roughness: 0.9,
     color: fem ? 0x46342d : 0x967568,
-    alphaTest: 0.36,
+    alphaTest: 0.31,
+    alphaToCoverage: true,
     side: T.DoubleSide,
   })
   undercoat.material.onBeforeCompile = (shader) => {
@@ -1605,7 +1911,7 @@ export function face(who) {
   undercoat.geometry.computeVertexNormals()
   for (const s of sides) {
     const eye = make('eye' + s, 'eye', {
-      roughness: 0.395,
+      roughness: 0.325,
       color: 0xf1eadd,
       alphaTest: 0.28,
     })
@@ -1714,15 +2020,16 @@ export function face(who) {
       weights['mouthPress' + side] = unit(c['mouthPress' + side])
       weights['mouthDimple' + side] = unit(c['mouthDimple' + side])
     }
-    teeth.material.emissiveIntensity = 0.63 + 0.92 * jaw
+    teeth.material.emissiveIntensity = 0.85 + 0.74 * jaw
     tongue.position.set(
       weights.jawSlide * 0.003,
-      (fem ? -0.051 : -0.059) - jaw * 0.006,
-      (fem ? 0.069 : 0.078) - jaw * 0.001,
+      (fem ? -0.051 : -0.059) - jaw * 0.0107,
+      (fem ? 0.066 : 0.075) - jaw * 0.0084,
     )
-    tongue.rotation.x = 0.15 + 0.33 * jaw - 0.26 * weights.mouthRollLower
+    tongue.rotation.x = 0.05 + 0.27 * jaw - 0.22 * weights.mouthRollLower
     creases(weights)
     for (const pose of moving) pose(weights)
+    lightTeeth()
     if (root.parent) bend()
     settleHair(t)
     for (const step of sockets) step()
