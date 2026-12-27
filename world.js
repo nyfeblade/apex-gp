@@ -1,3 +1,4 @@
+import { riviera } from './riviera.js'
 import { grandstand } from './grandstand.js'
 import { garageColor, pitExterior, sheet } from './pit-exterior.js'
 import { contactSurface } from './road-contact.js'
@@ -437,7 +438,7 @@ function landscape(scene, tex) {
   ).receiveShadow = true
   return sea.material.uniforms.time
 }
-function roadMat(tex) {
+function roadMat(tex, film) {
   tile(tex.road)
   tex.road.colorSpace = T.SRGBColorSpace
   tile(tex.bump)
@@ -480,46 +481,51 @@ function roadMat(tex) {
     s.fragmentShader = 'varying vec3 run;\n' + s.fragmentShader
     s.uniforms.raceAsphalt = { value: tex.track }
     s.uniforms.raceN = { value: tex.trackNormal }
+    s.uniforms.surfaceWear = { value: film }
     s.fragmentShader =
-      'uniform sampler2D raceAsphalt;uniform sampler2D raceN;\n' +
+      'uniform sampler2D raceAsphalt;uniform sampler2D raceN;uniform sampler2D surfaceWear;\n' +
       s.fragmentShader
     s.fragmentShader = s.fragmentShader.replace(
       '#include <normal_fragment_maps>',
       T.ShaderChunk.normal_fragment_maps.replace(
         'mapN.xy *= normalScale;',
-        'mapN.xy *= normalScale; mapN.xy += (texture2D(raceN,vMapUv*.78).xy-.5)*1.45;',
+        'mapN.xy *= normalScale; mapN.xy += (texture2D(raceN,vMapUv*.88).xy-.5)*1.55; mapN.xy *= 1.18-.23*polish-.68*tar; mapN.xy-=.069*normalScale*seamSlope;',
       ),
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor=clamp(roughnessFactor-.108*build-.071*polish+.82*(lines-.05)+side*.055-.19*tar+.073*launch,.41,.95);`,
+    roughnessFactor=clamp(roughnessFactor-.087*build-.115*polish-.031*tread+.73*(lines-.05)+side*.055-.29*tar+.047*launch+.10*age.r+.042*mottled.r-.044*resurfaced,.41,.95);`,
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <map_fragment>',
       `
- vec4 t = texture2D(map,vMapUv);
- float x=(vMapUv.x*3.68);
+ vec4 t=texture2D(map,vMapUv);
+ float x=vMapUv.x*3.68;
  float z=vMapUv.y*3.68;
  float racepath=x-run.x;
  float pressure=run.y;
  float trackM=run.z;
  float striation=texture2D(map,vec2(racepath*.23,z*.014)).g;
  float build=1.-smoothstep(1.6,3.7,abs(racepath)+2.*striation);
- // Wheel paths follow the racing line. Coarse and fine layers use
- // different scales so small stone clusters survive at the driver's feet.
  float side=smoothstep(${(edge - 1.82).toFixed(3)},${edge.toFixed(3)},abs(x));
  float lines=texture2D(map,vec2(x*.81,z*.018)).r;
- float patches=texture2D(map,vMapUv*.113).r;
  float aggregate=texture2D(raceAsphalt,vMapUv*.88).r;
- float rubber=texture2D(raceAsphalt,vec2(racepath*.81,z*.013)).r;
- float longGrain=texture2D(map,vec2(x*.257,z*.027)).g;
- float traffic=clamp(1.11+.92*(rubber-.023)-2.99*(longGrain-.061)-4.46*(striation-.06),.43,1.29);
- float band=(abs(racepath)-.85+.029*sin(.24*z));
- float polish=exp(-band*band*3.4);
- float burn=1.-traffic*(.191*build+.164*polish)*(.84+.73*pressure);
- // Paired launch marks behind the paint, aligned to the rear contact
- // patches. Vary slip duration and exit angle independently per grid row.
+ vec4 age=texture2D(surfaceWear,vec2(.116*x,.022*z))-.5;
+ vec4 mottled=texture2D(surfaceWear,vec2(x*.193+.041*z,z*.197))-.5;
+ // Each visit to the apex leaves two polished paths with wide feathered
+ // shoulders. The narrower overlapping stripes turn with the racing line.
+ float path=racepath+age.r*.142+.094*sin(z*.083);
+ vec4 rub=texture2D(surfaceWear,vec2(path*.358,z*.037))-.5;
+ float band=abs(path)-.836;
+ float polish=exp(-band*band*2.91);
+ float trail=abs(abs(racepath+.37*age.r+.237*sin(z*.111))-.837);
+ float tread=1.-smoothstep(.091,.24,trail+.071*age.g);
+ float traffic=clamp(1.+.85*rub.g+.64*rub.b-3.65*(striation-.061),.47,1.44);
+ float load=.73+.73*pressure;
+ float burn=1.-traffic*load*(.142*build+.196*polish+.151*tread*clamp(.58+1.6*rub.r,.08,1.));
+ // Paired launch marks fade as the tyres hook up. Vary the slip angle
+ // and mark length for each grid slot.
  float launch=0.;
  if(trackM>-157. && trackM<5.){
     float slot=(trackM+9.91+(x>0.?${gridSpacing.toFixed(2)}:0.))/(2.*${gridSpacing.toFixed(2)});
@@ -528,31 +534,44 @@ function roadMat(tex) {
     float seed=fract(5.127*row+sign(x)*.34+.14);
     float pull=travel*(seed-.46)*.042;
     float slip=abs(abs(abs(x)-2.9+pull)-.816);
-    float tracks=1.-smoothstep(.11,.246,slip+clamp(lines-.06,-.05,.05));
+    float tracks=1.-smoothstep(.104,.219,slip+.041*mottled.a);
     float tail=1.-smoothstep(1.04,4.7+6.2*seed,travel);
-    float film=clamp(.47+3.*(patches-.056)-8.9*(lines-.055),.065,.87);
+    float film=clamp(.54+.73*mottled.g+.83*age.b-7.1*(lines-.055),.095,.91);
     launch=tracks*tail*smoothstep(-.48,.18,travel)*film*step(-8.5,row)*step(row,.5);
  }
- // Fine parallel scoring and broad discolouration from paver runs.
- float runTint=clamp(4.9*(longGrain-.061)+3.54*(patches-.061)+.46,.0,1.);
- float textureBand=.84+.16*clamp((.126-lines)*15.,.22,1.36);
- vec3 surface=vec3(.989,.992,1.)*(t.g*.77+aggregate*1.23);
- float macro=texture2D(map,vMapUv*.042+vec2(.527,.21)).g;
- float contrast=clamp(.164+patches*3.45+lines*2.2+rubber*3.4+striation*1.72+longGrain*3.35+macro*2.95,.5,1.59);
- // Worn construction seams in the asphalt, interrupted by resurfacing.
- float offset=.014*sin(z*.92)+.018*sin(z*.27)+.137*(lines-.06);
- float joint=fract((x+offset)*.239+.54);
- float seamWidth=clamp(fwidth(x)*.239,.0008,.1);
- float seam=1.-smoothstep(.0006,.0036+seamWidth,min(joint,1.-joint));
- float tar=seam*clamp(.85+4.5*(patches-.06)-.43*sin(z*.087),.06,1.)*min(.32,.0012/seamWidth);
- float scar=abs(fract(z*.027+.003*sin(x*2.)+.015*(aggregate-.02))-.52);
- float repair=(1.-smoothstep(.0007,.0025,scar))*(1.-smoothstep(.004,.027,fwidth(scar)));
- float course=fract((x+.14*sin(.04*z))*.239+.54);
- float paving=mix(.932,1.051,smoothstep(.0,.017,course)*(1.-smoothstep(.78,1.,course)));
- float fine=clamp(aggregate*12.-.22,-.13,.28);
- vec3 tint=mix(vec3(1.058,1.008,.966),vec3(.925,.964,1.024),clamp(runTint+side*.22,.0,1.));
- diffuseColor.rgb*=surface*contrast*burn*tint*paving*(1.-.68*launch);
- diffuseColor.rgb*=textureBand*(1.+fine)*(1.-.47*side*side)*(1.-tar-.16*repair);
+ // The existing asphalt maps supply aggregate and pore lighting.
+ // Break up the repeat with changes in binder colour and compaction.
+ float fine=clamp(aggregate*9.8-.196,-.14,.28);
+ vec3 surface=vec3(.994,.996,1.)*(t.g*.73+aggregate*1.28);
+ float contrast=1.067+age.r*.388+age.g*.136+mottled.r*.218+1.85*(lines-.063);
+ vec3 tint=mix(vec3(1.047,1.012,.97),vec3(.936,.976,1.031),clamp(.48+.59*age.r+.33*mottled.r+.24*side,.0,1.));
+ // Adjacent paving runs meet at narrow tar-filled joints. Repairs stop
+ // at those joints and vary in length, tone and edge wear from run to run.
+ float offset=.057*age.r+.03*mottled.r+.008*mottled.a;
+ float station=(x+offset)*.239+.54;
+ float lane=floor(station),within=fract(station);
+ float dx=clamp(fwidth(x),.001,.18);
+ float dz=clamp(fwidth(z),.001,.22);
+ float margin=min(within,1.-within)/.239;
+ float seam=(1.-smoothstep(.002,.012+dx,margin))*min(1.,.021/dx);
+ float lengthwise=clamp(.57+age.r*1.85+.46*age.b+.76*mottled.a,.03,1.);
+ float paving=1.-.061*smoothstep(.06,.46,within)+.043*fract(lane*.712+.54);
+ float cut=(z+.011*x+lane*8.9)*.023;
+ float key=fract(floor(cut)*.71231+lane*.3871);
+ float extent=1.3+7.7*fract(key*13.76);
+ float progress=(fract(cut)-.5)/.023+offset;
+ float ends=abs(progress)-extent;
+ float resurfaced=(1.-smoothstep(-.025,.036+dz,ends))*smoothstep(.39,.47,key);
+ float joins=(1.-smoothstep(.003,.019+dz,abs(ends)))*min(1.,.022/dz)*step(.39,key);
+ vec2 seamSlope=vec2(sign(.5-within)*seam*lengthwise,sign(progress)*sign(ends)*joins);
+ float tar=clamp(seam*lengthwise*.49+joins*(.335+.51*mottled.r),0.,.58);
+ paving*=1.-resurfaced*(.165+.121*age.r+.068*age.g);
+ // Loose grit and asphalt dust collect outside the racing line.
+ float apron=1.-.32*side*side;
+ float loose=smoothstep(.61,.82,.5+mottled.a+.43*age.r)*smoothstep(.51,.84,.5+age.a);
+ apron*=1.-.43*loose*side;
+ diffuseColor.rgb*=surface*contrast*burn*tint*paving*apron*(1.-.73*launch);
+ diffuseColor.rgb*=(1.+fine)*(1.-tar);
 
  `,
     )
@@ -560,7 +579,63 @@ function roadMat(tex) {
   return mat
 }
 function circuit(scene, tex) {
-  const m = roadMat(tex),
+  // Mipmapped, seamless wear shared by paint and asphalt. Red tracks
+  // mottling, green the lengthwise paver grain, blue fine rubber streaks
+  // and alpha chipped edges. No draw calls or scene RNG consumption.
+  function weathering() {
+    const n = 256
+    let seed = 43138
+    const random = () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296 - 0.5
+    const field = new Float32Array(n * n * 4)
+    const noise = new Float32Array(n * n)
+    function layer(channel, w, h, amount) {
+      const cols = n / w,
+        rows = n / h
+      for (let j = 0; j < cols * rows; j++) noise[j] = random() * amount
+      for (let j = 0; j < n; j++) {
+        const y = Math.floor(j / h)
+        const t = (j % h) / h
+        const v = t * t * (3 - 2 * t)
+        const row = y * cols,
+          next = ((y + 1) % rows) * cols
+        for (let i = 0; i < n; i++) {
+          const x = Math.floor(i / w),
+            right = (x + 1) % cols
+          const r = (i % w) / w
+          const u = r * r * (3 - 2 * r)
+          const a = noise[row + x] + (noise[row + right] - noise[row + x]) * u
+          const b =
+            noise[next + x] + (noise[next + right] - noise[next + x]) * u
+          field[(j * n + i) * 4 + channel] += a + (b - a) * v
+        }
+      }
+    }
+    layer(0, 32, 32, 0.61)
+    layer(0, 16, 16, 0.39)
+    layer(0, 4, 4, 0.27)
+    layer(1, 4, 32, 0.61)
+    layer(1, 2, 16, 0.36)
+    layer(1, 1, 4, 0.26)
+    layer(2, 1, 32, 0.54)
+    layer(2, 2, 8, 0.34)
+    layer(2, 1, 2, 0.23)
+    layer(3, 8, 8, 0.35)
+    layer(3, 2, 2, 0.48)
+    layer(3, 1, 1, 0.54)
+    const data = new Uint8Array(field.length)
+    for (let i = 0; i < data.length; i++)
+      data[i] = clamp(128 + field[i] * 255, 0, 255)
+    const texture = tile(new T.DataTexture(data, n, n, T.RGBAFormat))
+    texture.magFilter = T.LinearFilter
+    texture.minFilter = T.LinearMipmapLinearFilter
+    texture.generateMipmaps = true
+    texture.anisotropy = 2
+    texture.needsUpdate = true
+    return texture
+  }
+  const film = weathering()
+  const m = roadMat(tex, film),
     solid = makeMat({
       map: tex.wall,
       normalMap: tex.wallN,
@@ -576,7 +651,7 @@ function circuit(scene, tex) {
       polygonOffsetFactor: -1,
     }),
     rails = makeMat({ metalness: 0.46, roughness: 0.39 })
-  mark.onBeforeCompile = roadPaint
+  mark.onBeforeCompile = (shader) => roadPaint(shader, film)
   solid.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       '#include <uv_vertex>',
@@ -961,7 +1036,8 @@ function circuit(scene, tex) {
     new T.MeshBasicMaterial({
       color: 0x161719,
       transparent: true,
-      opacity: 0.19,
+      opacity: 0.455,
+      vertexColors: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -0.97,
@@ -982,36 +1058,53 @@ function circuit(scene, tex) {
       'uniform sampler2D stroke;varying vec2 strokeUV;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\n diffuseColor.a*=texture2D(stroke,strokeUV).r;',
+        'diffuseColor.a*=vColor.r*texture2D(stroke,strokeUV).r;',
       )
   }
-  rubberStrips.mat.opacity = 0.395
-  // Braking streaks
-  for (let s0 of [218, 552, 763, 1328, 1731, 1914, 2336, 2490, 2660])
+  // Some lock-ups leave two marks, some only one. A pair shares
+  // a trajectory, but each tyre has its own bite and release point.
+  // Consume the same four scene samples per strip as the rest of the
+  // environment is laid out from the same seeded stream.
+  for (const s0 of [218, 552, 763, 1328, 1731, 1914, 2336, 2490, 2660]) {
+    const middle = station(s0)
+    let start, path, loss, span
     for (let k = 0; k < 17; k++) {
-      let z = station(s0) + rnd() * 43,
-        x = (rnd() - 0.5) * 6,
-        off = (rnd() - 0.5) * 2,
-        w = 0.21 + rnd() * 0.183
-      for (let i = 0; i < 9; i++) {
-        const skid = (j) =>
-          x +
-          (off * j) / 9 +
-          0.152 * Math.sin(0.5 * j + k) +
-          0.16 * lineAt(z + j * 4)
-        let a = skid(i),
-          b = skid(i + 1),
-          t = z + i * 4
-        rubberStrips.quad(
-          at(t, a, 0.008),
-          at(t, a + w, 0.008),
-          at(t + 4, b + w, 0.008),
-          at(t + 4, b, 0.008),
-          C(0x343843).multiplyScalar(0.77 + (0.27 * Math.abs(i - 4)) / 4),
-          [0, i / 9, 1, (i + 1) / 9],
-        )
+      const a = rnd(),
+        b = rnd(),
+        c = rnd(),
+        d = rnd()
+      const twin = k < 10 && k % 2 === 1
+      if (!twin) {
+        start = middle - 12 + 64 * a
+        path = (b - 0.5) * (k < 10 ? 2.93 : 4.56)
+        loss = (c - 0.5) * 1.68
+        span = 11 + 24 * d
+      }
+      const z = start + (twin ? 3.4 * a : 0)
+      const distance = span * (twin ? 0.44 + 0.54 * b : 1)
+      const side = k % 2 === 0 ? -1 : 1
+      const w = 0.21 + 0.183 * (twin ? c : d)
+      const intensity = twin ? 0.42 + 0.57 * d : 0.53 + 0.63 * c
+      const opacity = C(white).multiplyScalar(intensity)
+      const rail = (t) => {
+        const m = z + t * distance
+        const center = 0.86 * lineAt(m) + path + loss * t * t
+        const x = clamp(center, 1.19 - edge, edge - 1.19) + side * 0.814
+        return [at(m, x - w * 0.5, 0.008), at(m, x + w * 0.5, 0.008)]
+      }
+      let prev = rail(0)
+      for (let j = 1; j <= 9; j++) {
+        const next = rail(j / 9)
+        rubberStrips.quad(prev[0], prev[1], next[1], next[0], opacity, [
+          0,
+          (j - 1) / 9,
+          1,
+          j / 9,
+        ])
+        prev = next
       }
     }
+  }
   rubberStrips.finish(scene)
   const flecks = new Buff(
     new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
@@ -2121,47 +2214,16 @@ function surroundings(
   footprints,
 ) {
   const leaves = new Buff(makeMat({ roughness: 0.9 }), false)
-  const buildings = new Buff(
-    makeMat({
-      map: tile(
-        paint(512, 512, (c, w, h) => {
-          c.fillStyle = '#cdc4b7'
-          c.fillRect(0, 0, w, h)
-          for (let j = 0; j < 8; j++)
-            for (let i = 0; i < 6; i++) {
-              let x = i * 86,
-                y = j * 64
-              c.fillStyle =
-                rnd() < 0.18
-                  ? '#e3b475'
-                  : ['#56616c', '#343d47', '#5e666c', '#3d5364'][
-                      Math.floor(rnd() * 4)
-                    ]
-              c.fillRect(x + 7, y + 7, 73, 48)
-              c.fillStyle = '#b4afa3'
-              c.fillRect(x + 42, y + 7, 3, 48)
-              let shade = c.createLinearGradient(x, y, x, y + 56)
-              shade.addColorStop(0, '#171924bc')
-              shade.addColorStop(0.83, '#191b240a')
-              shade.addColorStop(1, '#141d2c3d')
-              c.fillStyle = shade
-              c.fillRect(x, y, 86, 56)
-              c.fillStyle = '#c8c2af'
-              c.fillRect(x + 12 + (i % 2) * 48, y + 10, 12, 33)
-              c.fillStyle = '#292d33'
-              c.fillRect(x, y + 39, 86, 2)
-              for (let u = 0; u < 11; u++) c.fillRect(x + u * 8, y + 39, 1, 15)
-              c.fillStyle = '#545961'
-              c.fillRect(x, y + 49, 86, 4)
-              c.fillStyle = '#827b75'
-              c.fillRect(x, y + 60, 86, 4)
-            }
-        }),
-      ),
-      metalness: 0.19,
-      roughness: 0.42,
-    }),
-  )
+  const town = riviera(scene, {
+    Buff,
+    makeMat,
+    cube,
+    fill,
+    steel,
+    soil,
+    underTree,
+    trimRuns,
+  })
   // Bark, leaf scars and ragged frond edges use their own noise stream.
   // Keep the circuit's random stream stable for every later scenery site.
   let grainSeed = 18377
@@ -2969,44 +3031,6 @@ function surroundings(
       if (!clashes(p, 4.7) && clear(p, 13)) palm(p, 9 + rnd() * 7)
     }
   }
-  // New seafront and the older hillside apartments. Balconies share one glass atlas.
-  const glassFacade = new Buff(
-    makeMat({
-      map: tile(
-        paint(1024, 512, (c, w, h) => {
-          for (let j = 0; j < 4; j++)
-            for (let i = 0; i < 16; i++) {
-              let x = i * 64,
-                y = j * 128
-              let g = c.createLinearGradient(x, y, x + 18, y + 119)
-              let warm = Math.sin(i * 174 + j * 11) > 0.83
-              g.addColorStop(0, '#151c24')
-              g.addColorStop(0.42, warm ? '#b8b4a9' : '#738792')
-              g.addColorStop(1, warm ? '#757272' : '#3b586c')
-              c.fillStyle = g
-              c.fillRect(x, y, 64, 128)
-              if ((j * 17 + i) % 6 === 1) {
-                c.fillStyle = '#ddc7a480'
-                c.fillRect(x + 6, y + 6, 31, 114)
-              }
-              c.fillStyle = '#13202b80'
-              c.fillRect(x, y, 64, 10)
-              c.fillStyle = '#263340'
-              c.fillRect(x, y, 4, 128)
-              c.fillStyle = '#b7bac2'
-              c.fillRect(x + 4, y, 2, 128)
-              c.fillStyle = '#0b2037a6'
-              c.fillRect(x, y + 92, 64, 36)
-              c.fillStyle = '#d4dde5'
-              c.fillRect(x, y + 90, 64, 2)
-            }
-        }),
-      ),
-      metalness: 0.41,
-      roughness: 0.182,
-      envMapIntensity: 1.06,
-    }),
-  )
   const terraceSites = [
     [-47, -290, 15, 17],
     [61, -207, 18, 13],
@@ -3045,92 +3069,8 @@ function surroundings(
     z *= scale
     let p = V(x, -4, z)
     if (!clear(p, w + 20) || nearWheel(p, w + 3) || clashes(p, w + 3)) continue
-    const n = [12, 8, 6, 14, 12][idx % 5],
-      h = floors * 3.61
-    const colour = [0xdee0d9, 0xebe9e7, 0x9aafbf, 0xffebd4, 0xd5b58f][idx % 5]
-    const pt = (i, r, y) => {
-      let a = (TAU * i) / n + idx * 4.36
-      return V(x + r * Math.cos(a), y - 5, z + r * Math.sin(a) * 0.88)
-    }
-    for (let j = 0; j < n; j++) {
-      let y = 0,
-        last = 0
-      let glasscol = j % 5 === 3 ? 0xa8b6c8 : 0xe4edef
-      glassFacade.quad(
-        pt(j, w, 0),
-        pt(j + 1, w, 0),
-        pt(j + 1, w, h),
-        pt(j, w, h),
-        glasscol,
-        [0, 0, Math.round((2 * w * Math.PI) / n / 1.63) / 16, floors / 4],
-        0.4,
-      )
-      if (j % 3 === 1)
-        pole(fill, pt(j, w, 0), pt(j, w, h + 1.5), 0.65, colour, 5)
-      for (let k = 1; k <= floors; k++) {
-        let y = k * 3.61,
-          cap = k === floors
-        let r = w + (cap ? 2.22 : idx % 2 ? 1.09 : 1.7)
-        fill.quad(
-          pt(j, r, y - 0.37),
-          pt(j + 1, r, y - 0.37),
-          pt(j + 1, r, y + 0.07),
-          pt(j, r, y + 0.07),
-          colour,
-          undefined,
-          0.64,
-        )
-        fill.quad(
-          pt(j, r, y - 0.37),
-          pt(j, w, y - 0.37),
-          pt(j + 1, w, y - 0.37),
-          pt(j + 1, r, y - 0.37),
-          0x797778,
-        )
-        fill.quad(
-          pt(j, r, y + 0.07),
-          pt(j + 1, r, y + 0.07),
-          pt(j + 1, w, y + 0.07),
-          pt(j, w, y + 0.07),
-          cream,
-        )
-        if (!cap && idx % 3 !== 1) {
-          steel.quad(
-            pt(j, r, y + 0.07),
-            pt(j + 1, r, y + 0.07),
-            pt(j + 1, r, y + 0.89),
-            pt(j, r, y + 0.89),
-            0x445c6b,
-          )
-          steel.quad(
-            pt(j, r, y + 0.89),
-            pt(j + 1, r, y + 0.89),
-            pt(j + 1, r, y + 1),
-            pt(j, r, y + 1),
-            cream,
-          )
-        }
-      }
-      fill.quad(
-        pt(j, w, h),
-        pt(j + 1, w, h),
-        pt(j + 1, 0, h),
-        pt(j, 0, h),
-        cream,
-      )
-    }
-    cube(fill, V(x, h - 3.2, z), w, 3.74, w * 0.6, colour)
-    for (let j = -1; j < 2; j++)
-      pole(
-        steel,
-        V(x + j * 3, h - 3, z),
-        V(x + j * 3, h + (j === 0 ? 9 : 3), z),
-        0.123,
-        grey,
-        5,
-      )
+    town.hotel(idx, p, w, floors, !clear(p, w + 118))
   }
-  glassFacade.finish(scene)
   for (let i = 0; i < 320 * scale; i++) {
     let x = (-195 + rnd() * 1050) * scale,
       z = (-297 + rnd() * 883) * scale,
@@ -3149,29 +3089,9 @@ function surroundings(
       (x < 100 && z > 140 && z < 350)
     )
       continue
-    for (let j = 0; j < 4; j++) {
-      let a = (j * PI) / 2,
-        R = V(Math.sin(a), 0, Math.cos(a)),
-        F = V(-R.z, 0, R.x),
-        s = (r, y) =>
-          p
-            .clone()
-            .addScaledVector(R, r * w * 0.5)
-            .addScaledVector(F, w * 0.5)
-            .addScaledVector(up, y)
-      buildings.quad(
-        s(-1, -3),
-        s(1, -3),
-        s(1, h),
-        s(-1, h),
-        [0xd7b698, 0xe4e2d9, 0xabc1c9, 0xfaf2df][i % 4],
-        [0, 0, w / 21, h / 29],
-        0.51,
-      )
-    }
-    cube(fill, V(x, h, z), w + 1, 0.85, w + 1, 0xdad5cb)
-    cube(fill, V(x, h + 1.3, z), w * 0.56, 3, w * 0.53, 0xa8a296)
+    town.block(i, p, w, h, !clear(p, w + 88))
   }
+  town.finish()
   // Moor the boats along the scaled shoreline. Size the hulls in metres
   // and reserve room for the widest sail at each berth.
   for (let i = 0; i < 38; i++) {
@@ -3241,7 +3161,7 @@ function surroundings(
   sectors(fill.finish(scene))
   // The rooting pass above requires the original PlaneGeometry grid.
   if (ground) sectors(ground, { size: 925 })
-  for (let b of [buildings, contact]) b.finish(scene)
+  contact.finish(scene)
   // Blend normals across each strip of bark, including the UV seam.
   const timber = leaves.finish(scene)
   const normals = timber.geometry.attributes.normal

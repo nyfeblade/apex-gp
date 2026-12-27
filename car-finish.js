@@ -150,7 +150,7 @@ export function coatings() {
             )
       }
     },
-    paint(m, part) {
+    paint(m, part, flow) {
       const halo = part === 'Halo'
       m.metalness = halo ? 0.32 : 0.35
       m.roughness = halo ? 0.295 : 0.254
@@ -226,6 +226,7 @@ export function coatings() {
             #include <opaque_fragment>
           `,
             )
+        flow.coat(shader)
       }
     },
   }

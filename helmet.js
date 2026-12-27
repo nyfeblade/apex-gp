@@ -181,7 +181,7 @@ const lens = () =>
 // reflected rays against the cockpit hoop, its central post and coaming.
 // Work in chassis space so reflections slide over the film as the head turns.
 // Reuse the standard PMREM sample. No mirror cameras or extra passes.
-function optics(car, map) {
+function optics(car, map, flow) {
   const glass = new T.MeshStandardMaterial({
     map,
     metalness: 0.94,
@@ -248,6 +248,7 @@ function optics(car, map) {
       #include <opaque_fragment>
     `,
         )
+    flow?.coat(s)
   }
   return glass
 }
@@ -593,7 +594,7 @@ function fittings() {
   return mergeGeometries(pieces)
 }
 let shared
-export function racingHelmet(parent, hero) {
+export function racingHelmet(parent, hero, flow) {
   if (!shared) {
     shared = {
       high: shell(88),
@@ -620,8 +621,9 @@ export function racingHelmet(parent, hero) {
     clearcoatRoughness: 0.111,
     envMapIntensity: 0.77,
   })
+  if (flow) finish.onBeforeCompile = flow.coat
   const head = mesh(group, shared.high, finish)
-  const glass = mesh(group, shieldMesh, optics(parent, shared.film))
+  const glass = mesh(group, shieldMesh, optics(parent, shared.film, flow))
   const rig = mesh(group, shared.fittings, shared.hardware)
   head.castShadow = head.receiveShadow = glass.receiveShadow = true
   // Dark, padded neck seal closes the underside when seen from a low camera.

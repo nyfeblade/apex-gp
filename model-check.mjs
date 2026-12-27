@@ -1,5 +1,6 @@
 import { checkShutter } from './shutter-check.mjs'
 import { checkSeat } from './seat-check.mjs'
+import { checkRain } from './rain-check.mjs'
 import { checkRearWing } from './rear-wing-check.mjs'
 import { frameCar } from './studio.js'
 import { checkCockpit } from './cockpit-check.mjs'
@@ -370,6 +371,7 @@ validate(scene, 'race control and garage')
 const factory = garage(textures)
 checkTyres(factory, colors)
 checkRearWing(factory)
+checkRain(factory)
 checkSeat(factory, colors)
 const player = factory.create()
 // Check both lenses against the actual car, independent of the reference

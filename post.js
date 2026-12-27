@@ -149,11 +149,22 @@ export function finish(renderer, raceScene, raceCam) {
   pass.add(new T.Mesh(new T.PlaneGeometry(2, 2), shader))
   // Rendering to the half-float target uses different tone mapping and
   // output color space defines from rendering directly to the display.
-  render.prepare = (objects, quality) => {
+  render.prepare = (objects, quality, shadow) => {
     const previous = renderer.getRenderTarget()
     try {
       renderer.setRenderTarget(quality === 0 ? null : target)
       renderer.compile(objects, raceCam, raceScene)
+      if (shadow && quality !== 0) {
+        // WebGLShadowMap draws against an empty fog state. Compiling
+        // with race fog produces a second program on first contact.
+        const fog = raceScene.fog
+        try {
+          raceScene.fog = null
+          renderer.compile(shadow, raceCam, raceScene)
+        } finally {
+          raceScene.fog = fog
+        }
+      }
     } finally {
       renderer.setRenderTarget(previous)
     }

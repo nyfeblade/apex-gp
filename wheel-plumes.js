@@ -404,7 +404,9 @@ export function wheelPlumes(scene, roadY) {
   }
   function begin(r, delta) {
     dt = clamp(delta, 0, 0.09)
-    wet = r.weather === 2 || !!scene.userData.rainLens
+    wet =
+      r.weather === 2 ||
+      !!(scene.parent?.userData.rainLens || scene.userData.rainLens)
     if (wet) haze.light.setRGB(0.7, 0.74, 0.8)
     else if (r.weather === 1 || sun.y < 0.2) haze.light.setRGB(1, 0.79, 0.57)
     else haze.light.setRGB(1, 1, 1)

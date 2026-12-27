@@ -2,6 +2,8 @@ import { vehicleMask } from './shutter.js'
 import { bindRearWing } from './rear-wing.js'
 import { driverSeat } from './driver-seat.js'
 import { rivalBatches, chassisMaterial, rivalDriver } from './car-rivals.js'
+import { rainSkin } from './rain-skin.js'
+import { rainSignal } from './rain-signal.js'
 import { coatings } from './car-finish.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
@@ -93,6 +95,8 @@ export function garage(tex, roadY) {
   )
   const fitHardware = racingHardware()
   const finish = coatings()
+  const rain = rainSkin()
+  const bodyFlow = rain.car(0)
   const library = {},
     smallParts = {}
   // Tyre markings use the actual angular width of each graphic.
@@ -574,7 +578,13 @@ export function garage(tex, roadY) {
   const art = artwork(tex)
   let current = 0,
     selected = []
-  function livery(color, number, vinylSet = vinyl, cinema = false) {
+  function livery(
+    color,
+    number,
+    vinylSet = vinyl,
+    cinema = false,
+    flow = bodyFlow,
+  ) {
     const team = colors.indexOf(color),
       small = vinylSet !== vinyl
     if (!small) {
@@ -592,7 +602,10 @@ export function garage(tex, roadY) {
         small && (cinema || artwork === teamArt) && n !== 'Cowl' && n !== 'Nose'
       const key = team + '_' + n
       if (shared && sharedPaint.has(key)) {
-        vinylSet[n] = sharedPaint.get(key)
+        // Keep one uploaded map for both teammates, with separate uniforms
+        // for their speeds and the water draining across each panel.
+        vinylSet[n] = sharedPaint.get(key).clone()
+        finish.paint(vinylSet[n], n, flow)
         return
       }
       const tx = paint(
@@ -612,7 +625,7 @@ export function garage(tex, roadY) {
           vertexColors: true,
           envMapIntensity: n === 'Halo' ? 0.53 : 1.16,
         })
-        if (small) finish.paint(vinylSet[n], n)
+        if (small) finish.paint(vinylSet[n], n, flow)
         if (shared) sharedPaint.set(key, vinylSet[n])
       } else {
         vinylSet[n].map.dispose()
@@ -645,11 +658,13 @@ export function garage(tex, roadY) {
     }
     if (type === 'Aero' || type === 'Carbon' || type === 'CarbonEdge')
       finish.carbon(m)
-    if (type === 'Scarlet' || vinyl[type]) finish.paint(m, type)
+    if (type === 'Scarlet' || vinyl[type]) finish.paint(m, type, bodyFlow)
     matt[type] = m
   }
   matt.Scarlet.color.set(swatch[current])
   finish.induction(matt.Ink, matt.Scarlet.color)
+  const unpowered = matt.Tail.clone()
+  unpowered.emissiveIntensity = 0
   const patches = shadows()
   function wheelsFor(tyre) {
     const decals = new T.MeshStandardMaterial({
@@ -736,6 +751,7 @@ export function garage(tex, roadY) {
       control = paintCode
         ? null
         : instruments(car, woven, art.badges, () => current)
+    const flow = fixed < 0 ? bodyFlow : rain.car(number)
     const shopTires = cinema ? wheelsFor(createRim(0, 1, true)) : null
     let pillar, eyeMaterial, pilot
     const decals = (shopTires ?? tyres[fixed < 0 ? current : fixed])[0]
@@ -789,7 +805,7 @@ export function garage(tex, roadY) {
       }
     else {
       const team = {}
-      livery(paintCode, number, team, cinema)
+      livery(paintCode, number, team, cinema, flow)
       const layout = Object.keys(team).join('/')
       if (!traffic.has(layout))
         traffic.set(layout, [
@@ -826,7 +842,7 @@ export function garage(tex, roadY) {
         const o = child.clone(false)
         o.visible = true
         o.geometry = geo
-        o.material = finish
+        o.material = finish === matt.Tail ? unpowered : finish
         panel.add(o)
       }
       return panel
@@ -834,6 +850,7 @@ export function garage(tex, roadY) {
     const rubber = {}
     for (const [name, wheel] of Object.entries(wheels))
       rubber[name] = dress(wheel, name)
+    const lamps = rainSignal(car, parts.TailWing, matt.Tail, number)
     const damage = damageVisuals(car, links, levels, nodes, parts)
     const fitSuspension = suspension(car, links, wheels, nodes, shade)
     const rigid = levels.filter(
@@ -844,7 +861,7 @@ export function garage(tex, roadY) {
     )
     let spin = 0,
       frontSpin = 0
-    const helmet = racingHelmet(car, fixed < 0)
+    const helmet = racingHelmet(car, fixed < 0, flow)
     const seat = cinema ? null : driverSeat(car, fixed < 0 ? current : fixed)
     function inSeat(active) {
       if (seat) seat.visible = !active
@@ -890,6 +907,8 @@ export function garage(tex, roadY) {
         section.visible = !(driver?.broken & (1 << i))
         damage.panel(section, i, driver)
       }
+      flow.update(speed, driver)
+      lamps(rain.active, speed, driver, elapsed)
       const set =
         shopTires ?? compoundSet(fixed < 0 ? current : fixed, driver?.compound)
       const frontVelocity = frontSpeed(speed, driver),
@@ -933,7 +952,10 @@ export function garage(tex, roadY) {
   return {
     create,
     dress,
-    wet: surface.wet,
+    wet(on) {
+      rain.wet(on)
+      surface.wet(on)
+    },
     livery,
     badges: art.badges,
     tyre: (team, compound) => compoundSet(team, compound)[0],

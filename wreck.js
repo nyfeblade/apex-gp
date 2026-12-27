@@ -259,10 +259,104 @@ function wheelShift(k, d, fields) {
       (0.144 * fold + 0.07 * d) * Math.cos(angle),
   ]
 }
+function xyz(p) {
+  return !p.isInterleavedBufferAttribute &&
+    p.itemSize === 3 &&
+    p.array instanceof Float32Array
+    ? p.array
+    : null
+}
+// Impact geometry uses plain XYZ floats. Accumulate the same area-weighted
+// face normals in index order as Three, but only triangles adjoining a
+// reshaded vertex need to contribute. The authored normal is still used
+// on every uncrushed seam, including the packed normal on OpenWeld meshes.
+function blendNormals(g, original, crush) {
+  const p = g.attributes.position
+  g.deleteAttribute('normal')
+  const pos = xyz(p)
+  if (!g.index || !original || !pos) {
+    g.computeVertexNormals()
+    if (!original) return
+  } else {
+    const ix = g.index.array
+    const n = new Float32Array(pos.length)
+    for (let t = 0; t < ix.length; t += 3) {
+      const i = ix[t],
+        j = ix[t + 1],
+        k = ix[t + 2]
+      if (crush[i] <= 0.004 && crush[j] <= 0.004 && crush[k] <= 0.004) continue
+      const a = i * 3,
+        b = j * 3,
+        c = k * 3
+      const bx = pos[b],
+        by = pos[b + 1],
+        bz = pos[b + 2]
+      const cx = pos[c] - bx,
+        cy = pos[c + 1] - by,
+        cz = pos[c + 2] - bz
+      const ax = pos[a] - bx,
+        ay = pos[a + 1] - by,
+        az = pos[a + 2] - bz
+      const x = cy * az - cz * ay,
+        y = cz * ax - cx * az,
+        z = cx * ay - cy * ax
+      n[a] += x
+      n[a + 1] += y
+      n[a + 2] += z
+      n[b] += x
+      n[b + 1] += y
+      n[b + 2] += z
+      n[c] += x
+      n[c + 1] += y
+      n[c + 2] += z
+    }
+    for (let i = 0; i < n.length; i += 3) {
+      if (crush[i / 3] <= 0.004) continue
+      const x = n[i],
+        y = n[i + 1],
+        z = n[i + 2]
+      const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      n[i] *= scale
+      n[i + 1] *= scale
+      n[i + 2] *= scale
+    }
+    g.setAttribute('normal', new T.BufferAttribute(n, 3))
+  }
+  const out = g.attributes.normal.array
+  const packed =
+    original.normalized &&
+    !original.isInterleavedBufferAttribute &&
+    original.itemSize === 3 &&
+    original.array instanceof Int8Array
+  const values = original.array
+  for (let i = 0; i < crush.length; i++) {
+    const load = crush[i]
+    if (load >= 0.27) continue
+    const j = i * 3
+    let x = packed ? Math.max(values[j] / 127, -1) : original.getX(i)
+    let y = packed ? Math.max(values[j + 1] / 127, -1) : original.getY(i)
+    let z = packed ? Math.max(values[j + 2] / 127, -1) : original.getZ(i)
+    if (load > 0.004) {
+      const alpha = smooth(load, 0.004, 0.27)
+      x += (out[j] - x) * alpha
+      y += (out[j + 1] - y) * alpha
+      z += (out[j + 2] - z) * alpha
+      const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      x *= scale
+      y *= scale
+      z *= scale
+    }
+    out[j] = x
+    out[j + 1] = y
+    out[j + 2] = z
+  }
+}
+
 // Build damage against the original positions so UV seams and adjacent
 // pieces agree. Rebuilding the same snapshot is independent of render order.
 function bend(src, d, link, panel, fields, shifts) {
   const p = src.attributes.position
+  const positions = xyz(p)
   // Most batches remain intact. Allocate a private copy of only the
   // geometry and auxiliary buffers the pressure field actually reaches.
   let crush, fault
@@ -280,9 +374,9 @@ function bend(src, d, link, panel, fields, shifts) {
     originV = first?.phase || 0
   let g, pos
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i),
-      y = p.getY(i),
-      z = p.getZ(i)
+    const x = positions ? positions[i * 3] : p.getX(i),
+      y = positions ? positions[i * 3 + 1] : p.getY(i),
+      z = positions ? positions[i * 3 + 2] : p.getZ(i)
     const u = Math.abs(x),
       side = x < 0 ? -1 : 1
     let vx = 0,
@@ -323,7 +417,8 @@ function bend(src, d, link, panel, fields, shifts) {
         ? 1
         : Math.max(nose, rear, flank * (1 - smooth(Math.abs(z), 1.22, 1.6)))
       if (!free && !vx) continue
-      for (const h of fields) {
+      for (let j = 0; j < fields.length; j++) {
+        const h = fields[j]
         if (frontWing && !h.wing) continue
         const ax = x - h.x,
           ay = y - h.y,
@@ -418,31 +513,16 @@ function bend(src, d, link, panel, fields, shifts) {
   if (!g) return
   const uv = new Float32Array(p.count * 2)
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i),
-      z = p.getZ(i)
+    const x = positions ? positions[i * 3] : p.getX(i),
+      y = positions ? positions[i * 3 + 1] : p.getY(i),
+      z = positions ? positions[i * 3 + 2] : p.getZ(i)
     uv[2 * i] = z * 0.62 + x * 0.84 + originU
-    uv[2 * i + 1] = p.getY(i) * 1.8 + x * 0.156 + z * 0.061 + originV
+    uv[2 * i + 1] = y * 1.8 + x * 0.156 + z * 0.061 + originV
   }
   g.setAttribute('crush', new T.BufferAttribute(crush, 1))
   g.setAttribute('rupture', new T.BufferAttribute(fault, 2))
   g.setAttribute('scrapeUV', new T.BufferAttribute(uv, 2))
-  g.deleteAttribute('normal')
-  g.computeVertexNormals()
-  // Keep the authored shading across untouched seams on this same mesh.
-  // A small scuff on one side should not relight the opposite flank.
-  const original = src.attributes.normal,
-    n = g.attributes.normal
-  if (original) {
-    const a = V(),
-      b = V()
-    for (let i = 0; i < n.count; i++) {
-      const blend = smooth(crush[i], 0.004, 0.27)
-      if (blend >= 1) continue
-      a.fromBufferAttribute(original, i)
-      if (blend > 0) a.lerp(b.fromBufferAttribute(n, i), blend).normalize()
-      n.setXYZ(i, a.x, a.y, a.z)
-    }
-  }
+  blendNormals(g, src.attributes.normal, crush)
   g.computeBoundingSphere()
   return g
 }
@@ -467,6 +547,51 @@ const fractured = new T.MeshStandardMaterial({
   roughness: 0.64,
   metalness: 0.33,
 })
+
+// Authoring order keeps adjacent facets together. An index of short runs
+// culls whole regions during mount lookups. Only intact geometry goes in
+// this cache. It can be shared by successive contacts, rewinds and repairs.
+const boundsByMesh = new WeakMap()
+const runLength = 3 * 32
+const mountReach = 0.084
+function compileSurface(base) {
+  let boxes = boundsByMesh.get(base)
+  if (boxes) return boxes
+  const p = base.attributes.position,
+    ix = base.index.array
+  const pos = xyz(p)
+  boxes = new Float64Array(6 * Math.ceil(ix.length / runLength))
+  for (let k = 0, b = 0; k < ix.length; k += runLength, b += 6) {
+    let minX = Infinity,
+      minY = Infinity,
+      minZ = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity,
+      maxZ = -Infinity
+    const end = Math.min(k + runLength, ix.length)
+    for (let j = k; j < end; j++) {
+      const i = ix[j]
+      const x = pos ? pos[i * 3] : p.getX(i)
+      const y = pos ? pos[i * 3 + 1] : p.getY(i)
+      const z = pos ? pos[i * 3 + 2] : p.getZ(i)
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      minZ = Math.min(minZ, z)
+      maxX = Math.max(maxX, x)
+      maxY = Math.max(maxY, y)
+      maxZ = Math.max(maxZ, z)
+    }
+    boxes[b] = minX - mountReach
+    boxes[b + 1] = minY - mountReach
+    boxes[b + 2] = minZ - mountReach
+    boxes[b + 3] = maxX + mountReach
+    boxes[b + 4] = maxY + mountReach
+    boxes[b + 5] = maxZ + mountReach
+  }
+  boundsByMesh.set(base, boxes)
+  return boxes
+}
+
 // Find a surviving skin triangle. Follow its barycentric coordinates
 // through the deformation instead of anchoring a torn flange in free air.
 function skinMount(shapes, mode, point) {
@@ -474,7 +599,7 @@ function skinMount(shapes, mode, point) {
     q = V(),
     weights = V(),
     full = V()
-  let best = 0.084 * 0.084,
+  let best = mountReach * mountReach,
     hit
   for (const { source, twisted, link, panel } of shapes) {
     if (link || panel) continue
@@ -485,28 +610,41 @@ function skinMount(shapes, mode, point) {
     const p = base.attributes.position,
       ix = base.index.array
     const target = (twisted || base).attributes.position
-    for (let j = 0; j < ix.length; j += 3) {
-      const a = ix[j],
-        b = ix[j + 1],
-        c = ix[j + 2]
+    const boxes = compileSurface(base)
+    for (let k = 0, b = 0; k < ix.length; k += runLength, b += 6) {
       if (
-        point.z < Math.min(p.getZ(a), p.getZ(b), p.getZ(c)) - 0.084 ||
-        point.z > Math.max(p.getZ(a), p.getZ(b), p.getZ(c)) + 0.084 ||
-        point.x < Math.min(p.getX(a), p.getX(b), p.getX(c)) - 0.084 ||
-        point.x > Math.max(p.getX(a), p.getX(b), p.getX(c)) + 0.084
+        point.z < boxes[b + 2] ||
+        point.z > boxes[b + 5] ||
+        point.x < boxes[b] ||
+        point.x > boxes[b + 3] ||
+        point.y < boxes[b + 1] ||
+        point.y > boxes[b + 4]
       )
         continue
-      tri.setFromAttributeAndIndices(p, a, b, c)
-      tri.closestPointToPoint(point, q)
-      const cost = point.distanceToSquared(q)
-      if (cost >= best || !tri.getBarycoord(q, weights)) continue
-      best = cost
-      full
-        .fromBufferAttribute(target, a)
-        .multiplyScalar(weights.x)
-        .addScaledVector(tri.b.fromBufferAttribute(target, b), weights.y)
-        .addScaledVector(tri.c.fromBufferAttribute(target, c), weights.z)
-      hit = { base: q.clone(), full: full.clone() }
+      const end = Math.min(k + runLength, ix.length)
+      for (let j = k; j < end; j += 3) {
+        const a = ix[j],
+          b = ix[j + 1],
+          c = ix[j + 2]
+        if (
+          point.z < Math.min(p.getZ(a), p.getZ(b), p.getZ(c)) - mountReach ||
+          point.z > Math.max(p.getZ(a), p.getZ(b), p.getZ(c)) + mountReach ||
+          point.x < Math.min(p.getX(a), p.getX(b), p.getX(c)) - mountReach ||
+          point.x > Math.max(p.getX(a), p.getX(b), p.getX(c)) + mountReach
+        )
+          continue
+        tri.setFromAttributeAndIndices(p, a, b, c)
+        tri.closestPointToPoint(point, q)
+        const cost = point.distanceToSquared(q)
+        if (cost >= best || !tri.getBarycoord(q, weights)) continue
+        best = cost
+        full
+          .fromBufferAttribute(target, a)
+          .multiplyScalar(weights.x)
+          .addScaledVector(tri.b.fromBufferAttribute(target, b), weights.y)
+          .addScaledVector(tri.c.fromBufferAttribute(target, c), weights.z)
+        hit = { base: q.clone(), full: full.clone() }
+      }
     }
   }
   return hit
@@ -525,8 +663,8 @@ function fracture(car, d, fields, shapes, mode) {
     shiny = [0.22, 0.195, 0.152],
     core = [0.104, 0.086, 0.063]
   function tri(a, b, c, t) {
-    points.push(...a, ...b, ...c)
-    colors.push(...t, ...t, ...t)
+    points.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    colors.push(t[0], t[1], t[2], t[0], t[1], t[2], t[0], t[1], t[2])
   }
   function skin(a, b, c, f, t) {
     tri(a, b, c, t)
@@ -739,16 +877,23 @@ function fracture(car, d, fields, shapes, mode) {
         strength: T.MathUtils.lerp(stress.getY(a), stress.getY(b), f),
       }
     }
+    const pressure = stress.array
     let budget = 92
     for (let i = 0; i < triangles.length && budget; i += 3) {
       const a = triangles[i],
         b = triangles[i + 1],
         c = triangles[i + 2]
-      if (Math.max(stress.getY(a), stress.getY(b), stress.getY(c)) < 0.36)
+      if (
+        Math.max(
+          pressure[2 * a + 1],
+          pressure[2 * b + 1],
+          pressure[2 * c + 1],
+        ) < 0.36
+      )
         continue
-      const sa = stress.getX(a) > 0,
-        sb = stress.getX(b) > 0,
-        sc = stress.getX(c) > 0
+      const sa = pressure[2 * a] > 0,
+        sb = pressure[2 * b] > 0,
+        sc = pressure[2 * c] > 0
       if (sa === sb && sb === sc) continue
       const x = p.getX(a),
         z = p.getZ(a),
@@ -1029,7 +1174,10 @@ export function damageVisuals(car, links, levels, nodes, panels = {}) {
   function damagePreview() {
     const preview = new T.Group()
     const seen = new Set()
-    for (const { source, m } of shapes) {
+    // Prepare the intact high-detail support index during the menu's
+    // shader preview. Lower LODs and unpreviewed rigs build it on demand.
+    for (const { source, m, link, panel } of shapes) {
+      if (!link && !panel && source[0].index) compileSurface(source[0])
       if (seen.has(m)) continue
       seen.add(m)
       preview.add(new T.Mesh(source[0], scar(m)))

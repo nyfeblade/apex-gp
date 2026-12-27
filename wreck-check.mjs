@@ -31,6 +31,15 @@ function shell(divisions) {
 const car = new T.Group(),
   g = shell(30),
   low = shell(10)
+// Exercise both Float32 and OpenWeld's normalized signed byte normals.
+low.setAttribute(
+  'normal',
+  new T.Int8BufferAttribute(
+    Int8Array.from(low.attributes.normal.array, (v) => Math.round(v * 127)),
+    3,
+    true,
+  ),
+)
 const m = new T.MeshPhysicalMaterial({
   color: swatch[0],
   map: new T.Texture(),
@@ -64,6 +73,29 @@ function mark(side, z, normal = 7, seed = 81) {
   d.contacts = Object.freeze([Object.freeze(h)])
   return d
 }
+// Compare the sparse impact normal pass with a full Three recomputation.
+// An untouched seam keeps its artist normal even next to a hard crease.
+function checkNormals(base) {
+  const ref = o.geometry.clone()
+  ref.deleteAttribute('normal')
+  ref.computeVertexNormals()
+  const n = ref.attributes.normal
+  const a = new T.Vector3(),
+    b = new T.Vector3()
+  for (let i = 0; i < n.count; i++) {
+    const mix = T.MathUtils.smoothstep(
+      ref.attributes.crush.getX(i),
+      0.004,
+      0.27,
+    )
+    if (mix === 1) continue
+    a.fromBufferAttribute(base.attributes.normal, i)
+    if (mix > 0) a.lerp(b.fromBufferAttribute(n, i), mix).normalize()
+    n.setXYZ(i, a.x, a.y, a.z)
+  }
+  assert.deepEqual(o.geometry.attributes.normal.array, n.array)
+  ref.dispose()
+}
 const coords = () => o.geometry.attributes.position.array.slice()
 const base = coords()
 const preview = rig.damagePreview()
@@ -77,6 +109,7 @@ const hit = mark(1, -0.48)
 rig.damage(hit)
 assert.equal(o.material, preview.children[0].material)
 const crushed = coords()
+checkNormals(g)
 assert.notDeepEqual(crushed, base)
 for (const team of [5, 2, 1, 3, 4, 0]) {
   const prior = m.map
@@ -91,6 +124,7 @@ for (const team of [5, 2, 1, 3, 4, 0]) {
   assert.equal(o.geometry, g)
   assert.deepEqual(coords(), base)
   rig.damage(hit, true, 2.2)
+  checkNormals(low)
   assert.equal(
     o.geometry.attributes.position.count,
     low.attributes.position.count,

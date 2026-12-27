@@ -301,8 +301,11 @@ async function init() {
     camLean = 0,
     heading = 0,
     lookIn = 0
-  const marks = contactMarks(scene, env.roadY),
-    fx = effects(scene, env.roadY),
+  const contactLayer = new T.Group()
+  contactLayer.name = 'Tyre effects'
+  scene.add(contactLayer)
+  const marks = contactMarks(contactLayer, env.roadY),
+    fx = effects(contactLayer, env.roadY),
     hud = display(scene),
     audio = new AudioDrive(options)
   const radio = teamRadio(audio, options)
@@ -1277,8 +1280,24 @@ async function init() {
   // Queue damage shaders after first paint, without delaying menu input
   // or making the first wall strike wait for every paint variant to link.
   const prepareDamage = () => {
-    if (!renderer.getContext().isContextLost())
-      post.prepare(hero.damagePreview(), options.quality)
+    if (renderer.getContext().isContextLost()) return
+    const preview = hero.damagePreview()
+    // The first sparks typically appear just before the strike, with the
+    // first marks and smoke following it. Compile the hidden batches too.
+    for (const mesh of contactLayer.children) preview.add(mesh.clone(false))
+    // Depth passes for detached textured panels use the reversed
+    // winding of the shadow camera, including when the panel flips.
+    const printed = preview.children.find((o) => o.material.map)
+    let shadow
+    if (printed) {
+      const depth = new T.MeshDepthMaterial({
+        map: printed.material.map,
+        side: T.BackSide,
+        depthPacking: T.RGBADepthPacking,
+      })
+      shadow = new T.Mesh(printed.geometry, depth)
+    }
+    post.prepare(preview, options.quality, shadow)
   }
   if (window.requestIdleCallback)
     window.requestIdleCallback(prepareDamage, { timeout: 240 })
