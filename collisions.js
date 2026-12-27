@@ -1,6 +1,14 @@
 import { impulse, strike, keepContact } from './damage.js'
 import { clamp, mod, length } from './math.js'
 
+export const carLength = 5.38
+export function contactWidth(a, b) {
+  return (
+    1.99 +
+    1.55 * (Math.abs(Math.sin(a.rotation)) + Math.abs(Math.sin(b.rotation)))
+  )
+}
+
 // Damage bits map directly to the three wing groups in the OpenWeld bake.
 export const panels = ['WingL', 'WingR', 'TailWing']
 export function resetMotion(c) {
@@ -285,7 +293,7 @@ export function collisions(r, options, gap, event) {
     const ds = gap(a, b),
       x = a.x - b.x
     if (
-      Math.abs(ds) > 5.38 ||
+      Math.abs(ds) > carLength ||
       a.finish ||
       b.finish ||
       a.cleared ||
@@ -293,13 +301,11 @@ export function collisions(r, options, gap, event) {
       (a.retired && b.retired)
     )
       return
-    const width =
-      1.99 +
-      1.55 * (Math.abs(Math.sin(a.rotation)) + Math.abs(Math.sin(b.rotation)))
+    const width = contactWidth(a, b)
     if (Math.abs(x) > width) return
     const rear = ds < 0 ? a : b,
       lead = rear === a ? b : a
-    const along = 5.38 - Math.abs(ds),
+    const along = carLength - Math.abs(ds),
       across = width - Math.abs(x)
     const side = rear.x < lead.x ? 1 : -1
     const closing = Math.max(

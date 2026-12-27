@@ -1,7 +1,7 @@
 // Wrap fabric, seams and team artwork on continuous sections of the suit.
 // A single dynamic mesh per crew deforms around the knees and elbows.
 import * as T from 'three'
-import { V, paint, label, lerp, clamp } from './base.js'
+import { V, paint, label, clamp, updateBatch } from './base.js'
 import { names, swatch, short } from './livery.js'
 const cloths = new Map(),
   dark = '#12151c',
@@ -329,21 +329,182 @@ function weave(c, w, h) {
     c.stroke()
   }
 }
+
+// Profile and seam coordinates depend on the cut of the garment only.
+// Compute these once for each detail level, never while posing the crew.
+function pattern(type, count, segments) {
+  const torso = type === 0,
+    arm = type === 1
+  return Array.from({ length: segments + 1 }, (_, j) => {
+    const t = arm ? (j / segments) * 1.139 - 0.139 : j / segments
+    const joint = Math.exp(-((t - 0.5) ** 2) * 88)
+    let w, h
+    if (torso) {
+      w =
+        0.179 -
+        0.029 * Math.sin(t * Math.PI * 1.98) +
+        0.008 * Math.sin(t * Math.PI)
+      h =
+        0.127 +
+        0.013 * Math.cos(t * 8.4) +
+        0.012 * Math.exp(-77 * (t - 0.7) ** 2)
+      if (t > 0.82) {
+        w *= 1 - ((t - 0.82) / 0.18) ** 2 * 0.52
+        h *= 1 - ((t - 0.82) / 0.18) ** 2 * 0.38
+      }
+      if (t < 0.08) w *= 0.85 + 1.875 * t
+    } else if (arm) {
+      // The armhole, deltoid and sleeve are one uninterrupted surface.
+      const cap = Math.sqrt(
+        clamp(1 - (Math.min(0, t - 0.044) / 0.183) ** 2, 0.022, 1),
+      )
+      w =
+        (0.08 +
+          0.009 * Math.sin(t * 11.1) -
+          0.03 * t +
+          0.008 * Math.exp(-40 * t * t) +
+          0.009 * joint) *
+        cap
+      h = w * (1.046 + 0.042 * Math.cos(4 * t))
+    } else {
+      w =
+        0.106 +
+        0.009 * Math.sin(t * 10.8) -
+        0.046 * t -
+        0.005 * joint +
+        0.006 * Math.exp(-145 * (t - 0.72) ** 2)
+      h = w * 1.057
+    }
+    const cuff = Math.exp(-205 * (t - 0.891) ** 2)
+    const waist = Math.exp(-110 * (t - 0.316) ** 2)
+    const crease = torso
+      ? 0.016 + 0.052 * waist
+      : 0.026 + joint * 0.054 + 0.029 * cuff
+    const cowl = torso ? Math.exp(-42 * (t - 0.99) ** 2) : 0
+    const root = arm ? Math.exp(-45 * t * t) : 0
+    const falloff = Math.exp(-22 * (t - 0.95) ** 2)
+
+    // Interleave the ring direction, radii, pleat, shading and flank
+    // widths. Keep the five seed-dependent inputs out of the pose loop.
+    const shape = new Float64Array((count + 1) * 8)
+    const waves = new Float64Array((count + 1) * 5)
+    for (let i = 0, k = 0, l = 0; i <= count; i++, k += 8, l += 5) {
+      const sn = Math.sin((TAU * i) / count - Math.PI / 2)
+      const cs = Math.cos((TAU * i) / count - Math.PI / 2)
+      shape[k] = sn
+      shape[k + 1] = cs
+      shape[k + 2] = w * sn
+      shape[k + 3] = h * cs
+      shape[k + 4] = 0.5 + 0.5 * Math.sin(166 * t + sn * 1.4)
+      shape[k + 5] = torso
+        ? 0.22 * Math.abs(sn) + cowl * (0.69 - 0.31 * Math.abs(sn))
+        : 0.16 * root
+      shape[k + 6] = 1 + (torso ? 0.15 * cs * cs : 0)
+      shape[k + 7] = 1 + (torso ? 0.18 * sn * sn : 0)
+      waves[l] = t * 62 + sn * 2.92 + cs * 1.83
+      waves[l + 1] = t * 24 + cs * 2.21
+      waves[l + 2] = t * 51 - sn * 2.4
+      waves[l + 3] = t * 111 + sn * 3.52 + cs * 3.04
+      waves[l + 4] = 0.5 + 0.5 * Math.cos(t * 14 - sn * 1.8)
+    }
+    return { t, shape, waves, crease, root, joint, waist, cuff, falloff }
+  })
+}
+
+// Each mechanic has distinct ripples. Cache just the two seeded terms
+// for each vertex. Reuse is independent of time, orientation and bend.
+function folds(rows, seed, dest) {
+  for (let j = 0, n = 0; j < rows.length; j++) {
+    const v = rows[j].waves
+    for (let k = 0; k < v.length; k += 5) {
+      dest[n++] =
+        (Math.sin(v[k] + seed) * Math.sin(v[k + 1] - seed) +
+          0.71 * Math.cos(v[k + 2] + seed)) *
+        rows[j].crease
+      dest[n++] = Math.sin(v[k + 3] + seed) * v[k + 4]
+    }
+  }
+}
+
+// Match indexed, area-weighted normals, including accumulation order,
+// without traversing unused capacity or dispatching per-attribute methods.
+function clothNormals(p, n, ix, length, vertices, count) {
+  n.fill(0, 0, vertices * 3)
+  for (let i = 0; i < length; i += 3) {
+    const a = ix[i] * 3,
+      b = ix[i + 1] * 3,
+      c = ix[i + 2] * 3
+    const ux = p[c] - p[b],
+      uy = p[c + 1] - p[b + 1],
+      uz = p[c + 2] - p[b + 2]
+    const vx = p[a] - p[b],
+      vy = p[a + 1] - p[b + 1],
+      vz = p[a + 2] - p[b + 2]
+    const x = uy * vz - uz * vy,
+      y = uz * vx - ux * vz,
+      z = ux * vy - uy * vx
+    n[a] += x
+    n[a + 1] += y
+    n[a + 2] += z
+    n[b] += x
+    n[b + 1] += y
+    n[b + 2] += z
+    n[c] += x
+    n[c + 1] += y
+    n[c + 2] += z
+  }
+  for (let i = 0; i < vertices * 3; i += 3) {
+    const x = n[i],
+      y = n[i + 1],
+      z = n[i + 2],
+      s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+    n[i] = x * s
+    n[i + 1] = y * s
+    n[i + 2] = z * s
+  }
+  // Weld the duplicate UV seam after normalisation, as in the original.
+  for (let a = 0; a < vertices * 3; a += (count + 1) * 3) {
+    const b = a + 3 * count
+    const x = n[a] + n[b],
+      y = n[a + 1] + n[b + 1],
+      z = n[a + 2] + n[b + 2]
+    const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+    n[a] = n[b] = x * s
+    n[a + 1] = n[b + 1] = y * s
+    n[a + 2] = n[b + 2] = z * s
+  }
+}
+
 // Radii vary around the perimeter and from ring to ring. V follows
 // longitudinal distance so a seam folds across a bent joint with the suit.
 export function wardrobe(root, detailed) {
   const count = detailed ? 20 : 10,
     segments = detailed ? 42 : 17
-  const rings = [[], [], []]
+  const section = (count + 1) * (segments + 1)
+  const rings = []
+  const P = V(),
+    Y = V(),
+    X = V(),
+    Z = V(),
+    v1 = V(),
+    v2 = V(),
+    d1 = V(),
+    d2 = V(),
+    rp = V(),
+    normal = V()
   for (let type = 0; type < 3; type++) {
     const n = type === 0 ? 20 : 40
     const geo = new T.BufferGeometry(),
-      size = n * (count + 1) * (segments + 1)
+      size = n * section
     const xyz = new T.BufferAttribute(new Float32Array(size * 3), 3)
     xyz.setUsage(T.DynamicDrawUsage)
     const tint = new T.BufferAttribute(new Float32Array(size * 3), 3)
+    const normals = new T.BufferAttribute(new Float32Array(size * 3), 3)
+    normals.setUsage(T.DynamicDrawUsage)
+    tint.setUsage(T.DynamicDrawUsage)
     const uv = new T.BufferAttribute(new Float32Array(size * 2), 2),
-      ix = []
+      ix = new Uint16Array(n * count * segments * 6)
+    let index = 0
     for (let m = 0, k = 0; m < n; m++)
       for (let j = 0; j <= segments; j++)
         for (let i = 0; i <= count; i++, k++) {
@@ -352,30 +513,36 @@ export function wardrobe(root, detailed) {
             type === 0 ? i / count : 1 - i / count,
             type === 0 ? j / segments : 1 - j / segments,
           )
-          if (j < segments && i < count)
-            ix.push(
-              k,
-              k + 1,
-              k + 1 + count,
-              k + 1,
-              k + count + 2,
-              k + 1 + count,
-            )
+          if (j < segments && i < count) {
+            ix[index++] = k
+            ix[index++] = k + 1
+            ix[index++] = k + 1 + count
+            ix[index++] = k + 1
+            ix[index++] = k + count + 2
+            ix[index++] = k + 1 + count
+          }
         }
+    geo.setAttribute('normal', normals)
     geo.setAttribute('position', xyz)
     geo.setAttribute('uv', uv)
     geo.setAttribute('color', tint)
-    geo.setIndex(ix)
+    geo.setIndex(new T.BufferAttribute(ix, 1))
     const o = new T.Mesh(geo)
     o.castShadow = o.receiveShadow = true
     o.frustumCulled = false
     root.add(o)
-    rings[type] = { geo, xyz, tint, o, index: 0 }
+    rings[type] = {
+      geo,
+      xyz,
+      tint,
+      normals,
+      o,
+      index: 0,
+      rows: pattern(type, count, segments),
+      seeds: new Float64Array(n).fill(NaN),
+      creases: new Float64Array(size * 2),
+    }
   }
-  const trig = Array.from({ length: count + 1 }, (_, i) => [
-    Math.sin((TAU * i) / count - Math.PI / 2),
-    Math.cos((TAU * i) / count - Math.PI / 2),
-  ])
   const start = (kit) => {
     for (const [i, k] of rings.entries()) {
       k.index = 0
@@ -385,16 +552,24 @@ export function wardrobe(root, detailed) {
   // A curved spine and four continuous limb surfaces per person.
   function dress(type, a, b, c, right, size, seed) {
     const batch = rings[type],
-      { xyz, tint } = batch
+      { rows, seeds, creases } = batch
+    const slot = batch.index / section
+    if (seeds[slot] !== seed) {
+      folds(rows, seed, creases.subarray(batch.index * 2))
+      seeds[slot] = seed
+    }
+    const xyz = batch.xyz.array,
+      tint = batch.tint.array
+    let index = batch.index * 3,
+      crease = batch.index * 2
     const torso = type === 0,
       arm = type === 1
-    const v1 = b.clone().sub(a),
-      v2 = c.clone().sub(b),
-      d1 = v1.clone().normalize(),
-      d2 = v2.clone().normalize()
-    const rp = right.clone()
-    // Parallel transport around the bend keeps the seam on the outside.
-    const normal = d1.clone().cross(d2)
+    v1.subVectors(b, a)
+    v2.subVectors(c, b)
+    d1.copy(v1).normalize()
+    d2.copy(v2).normalize()
+    rp.copy(right)
+    normal.crossVectors(d1, d2)
     if (!torso && normal.lengthSq() > 0.008) {
       normal.normalize()
       if (normal.dot(right) < 0) normal.negate()
@@ -404,12 +579,8 @@ export function wardrobe(root, detailed) {
     // inside. Blend over a larger span on deep bends to avoid hard creases.
     const flex = clamp((1 - d1.dot(d2)) * 0.68, 0, 1)
     const width = torso ? 0.25 : 0.25 + 0.106 * flex
-    const P = V(),
-      Y = V(),
-      X = V(),
-      Z = V()
     for (let j = 0; j <= segments; j++) {
-      const t = arm ? (j / segments) * 1.139 - 0.139 : j / segments,
+      const { shape, t, joint, waist, cuff, root, falloff } = rows[j],
         f = t * 2
       const turn = clamp((t - 0.5) / width + 0.5, 0, 1)
       const rounded = turn > 0 && turn < 1
@@ -422,116 +593,54 @@ export function wardrobe(root, detailed) {
       Y.copy(d1).lerp(d2, turn).normalize()
       Z.crossVectors(rp, Y).normalize()
       X.crossVectors(Y, Z)
-      const joint = Math.exp(-((t - 0.5) ** 2) * 88)
-      let w, h
-      if (torso) {
-        w =
-          0.179 -
-          0.029 * Math.sin(t * Math.PI * 1.98) +
-          0.008 * Math.sin(t * Math.PI)
-        h =
-          0.127 +
-          0.013 * Math.cos(t * 8.4) +
-          0.012 * Math.exp(-77 * (t - 0.7) ** 2)
-        if (t > 0.82) {
-          w *= 1 - ((t - 0.82) / 0.18) ** 2 * 0.52
-          h *= 1 - ((t - 0.82) / 0.18) ** 2 * 0.38
-        }
-        if (t < 0.08) w *= 0.85 + 1.875 * t
-      } else if (arm) {
-        // The armhole, deltoid and sleeve are one uninterrupted surface.
-        const cap = Math.sqrt(
-          clamp(1 - (Math.min(0, t - 0.044) / 0.183) ** 2, 0.022, 1),
-        )
-        w =
-          (0.08 +
-            0.009 * Math.sin(t * 11.1) -
-            0.03 * t +
-            0.008 * Math.exp(-40 * t * t) +
-            0.009 * joint) *
-          cap
-        h = w * (1.046 + 0.042 * Math.cos(4 * t))
-      } else {
-        w =
-          0.106 +
-          0.009 * Math.sin(t * 10.8) -
-          0.046 * t -
-          0.005 * joint +
-          0.006 * Math.exp(-145 * (t - 0.72) ** 2)
-        h = w * 1.057
-      }
-      const cuff = Math.exp(-205 * (t - 0.891) ** 2)
-      const waist = Math.exp(-110 * (t - 0.316) ** 2)
-      const crease = torso
-        ? 0.016 + 0.052 * waist
-        : 0.026 + joint * 0.054 + 0.029 * cuff
       const inward = Math.sign(Z.dot(d2) - Z.dot(d1))
-      const cowl = torso ? Math.exp(-42 * (t - 0.99) ** 2) : 0
-      const root = arm ? Math.exp(-45 * t * t) : 0
-      const falloff = Math.exp(-22 * (t - 0.95) ** 2)
-      for (let i = 0; i <= count; i++) {
-        const [sn, cs] = trig[i]
-        const pinch = joint * flex * Math.max(0, inward * cs)
-        const fold =
-          Math.sin(t * 62 + sn * 2.92 + cs * 1.83 + seed) *
-            Math.sin(t * 24 + cs * 2.21 - seed) +
-          0.71 * Math.cos(t * 51 - sn * 2.4 + seed)
-        const crinkle =
-          Math.sin(t * 111 + sn * 3.52 + cs * 3.04 + seed) *
-          (0.5 + 0.5 * Math.cos(t * 14 - sn * 1.8))
-        // Ribbed protection on the outside of the joint. Squeeze folds
-        // into the inside of the elbow, where the fabric bunches up.
-        const guard = !torso ? Math.max(0, -inward * cs) * joint : 0
-        const pleat = 0.5 + 0.5 * Math.sin(166 * t + sn * 1.4)
+      const pinchScale = joint * flex
+      for (let k = 0; k < shape.length; k += 8) {
+        const sn = shape[k],
+          cs = shape[k + 1]
+        const pinch = pinchScale * Math.max(0, inward * cs)
+        const guard = torso ? 0 : Math.max(0, -inward * cs) * joint
         const detail =
-          0.045 * guard * pleat +
-          fold * crease +
-          crinkle * (0.017 + 0.043 * pinch + 0.025 * waist + 0.013 * cuff)
+          0.045 * guard * shape[k + 4] +
+          creases[crease++] +
+          creases[crease++] *
+            (0.017 + 0.043 * pinch + 0.025 * waist + 0.013 * cuff)
         const bulge = (1 + detail - 0.18 * pinch + 0.092 * guard * flex) * size
-        const flank = torso ? 0.15 * cs * cs : 0
-        const x = w * sn * bulge * (1 + flank),
-          y = h * cs * bulge * (1 + (torso ? 0.18 * sn * sn : 0))
+        const x = shape[k + 2] * bulge * shape[k + 6],
+          y = shape[k + 3] * bulge * shape[k + 7]
         const underarm = arm ? root * (sn * X.y + cs * Z.y) : 0
-        // Occlusion from the helmet, armpits, cuffs and the inside of
-        // the joint gives the seams depth even under a diffuse sky.
         const occlusion = torso
-          ? 0.22 * Math.abs(sn) + cowl * (0.69 - 0.31 * Math.abs(sn))
-          : 0.16 * root + 0.36 * pinch + 0.179 * falloff
+          ? shape[k + 5]
+          : shape[k + 5] + 0.36 * pinch + 0.179 * falloff
         const shade = clamp(
           0.86 + detail * 3.86 - occlusion - 0.111 * joint + underarm * 0.23,
           0.18,
           1.065,
         )
-        const k = batch.index++
-        xyz.setXYZ(
-          k,
-          P.x + x * X.x + y * Z.x,
-          P.y + x * X.y + y * Z.y,
-          P.z + x * X.z + y * Z.z,
-        )
-        tint.setXYZ(k, shade, shade, shade)
+        xyz[index] = P.x + x * X.x + y * Z.x
+        xyz[index + 1] = P.y + x * X.y + y * Z.y
+        xyz[index + 2] = P.z + x * X.z + y * Z.z
+        tint[index] = tint[index + 1] = tint[index + 2] = shade
+        index += 3
       }
     }
+    batch.index += section
   }
   function end() {
     for (const b of rings) {
-      const indices =
-        (b.index / ((count + 1) * (segments + 1))) * count * segments * 6
+      const indices = (b.index / section) * count * segments * 6
       b.geo.setDrawRange(0, indices)
-      b.xyz.needsUpdate = b.tint.needsUpdate = true
-      b.geo.computeVertexNormals()
-      // The first and last vertices share position but have different UVs.
-      // Weld their normals to remove the travelling light seam on bent arms.
-      const normal = b.geo.attributes.normal
-      const n = V(),
-        m = V()
-      for (let i = 0; i < b.index; i += count + 1) {
-        n.fromBufferAttribute(normal, i)
-        m.fromBufferAttribute(normal, i + count)
-        n.add(m).normalize()
-        normal.setXYZ(i, n.x, n.y, n.z)
-        normal.setXYZ(i + count, n.x, n.y, n.z)
-      }
+      clothNormals(
+        b.xyz.array,
+        b.normals.array,
+        b.geo.index.array,
+        indices,
+        b.index,
+        count,
+      )
+      updateBatch(b.xyz, b.index)
+      updateBatch(b.tint, b.index)
+      updateBatch(b.normals, b.index)
     }
   }
   return { start, dress, end }

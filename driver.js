@@ -63,9 +63,12 @@ export function driverLimit(c, tyre, curve, reserve = 1) {
   )
 }
 export function deploy(c, throttle, limit, braking, curve) {
+  // Spend a full battery earlier on corner exit. Keep the lower reserve
+  // for fast straights and allow for a little gamepad trigger travel.
   if (
-    c.v < 48 ||
-    throttle < 0.92 ||
+    c.v < 39 ||
+    (c.v < 48 && c.boost < 68) ||
+    throttle <= 0.84 ||
     braking > 0.018 ||
     c.boost < 24 ||
     limit < c.v + 4.7 ||

@@ -1,3 +1,4 @@
+import { driverMotion } from './driver-motion.js'
 import { wheelMotion } from './wheel-motion.js'
 // A narrow, renderer-independent interface. A native or WebAssembly adapter
 // can implement makeKernel without changing the race screen, sound or replay.
@@ -127,6 +128,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
   )
   const persistent = options.damage !== 0
   const controls = new Float64Array(inputFields.length)
+  const hands = driverMotion()
   const grid = entryList(options.paint)
   const log = cornerLog()
   const r = { incidents, cars: [], order: [], corners: log.completed }
@@ -189,6 +191,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
     controls[11] = options.energy ?? 0
     controls[12] = options.response ?? 1
     read(run(n, controls))
+    hands.move(r.player, n / 120, driver.boost)
     if (n && r.elapsed > 0) log.record(r.cars)
   }
   r.finishTable = () => {
@@ -201,7 +204,9 @@ export function session(options, emit = () => {}, make = makeKernel) {
   r.box = (command = 1) => {
     controls[8] = controls[9] = 0
     controls[13] = command
+    const requested = r.player.requested
     read(run(0, controls))
+    if (requested !== r.player.requested) hands.box()
     controls[13] = 0
   }
   r.recover = () => {
@@ -268,11 +273,19 @@ export function localSession(options = {}, emit = () => {}) {
     if (!events.length) return
     for (const [type, arg, seat] of events.splice(0)) emit(type, arg, seat)
   }
+  const hands = r.players.map((p) => {
+    const motion = driverMotion()
+    motion.move(p, 0, false)
+    return motion
+  })
   const box = r.box,
     advance = r.tick,
     end = r.endRace
   r.box = (command = 1, seat = 0) => {
+    const p = r.players[seat]
+    const requested = p?.requested
     box(command, seat)
+    if (requested !== p?.requested) hands[seat].box()
     flush()
   }
   r.endRace = () => {
@@ -310,6 +323,8 @@ export function localSession(options = {}, emit = () => {}) {
       +(second.assist > 0)
     for (let i = 0; i < ticks && !r.finished; i++) {
       advance(driver, driver2)
+      hands[0].move(r.player, 1 / 120, driver.boost)
+      hands[1].move(r.player2, 1 / 120, driver2.boost)
       if (r.elapsed > 0)
         for (const c of r.cars) if (!c.finish) wheelMotion(c, 1 / 120)
     }

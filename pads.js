@@ -95,8 +95,8 @@ export function controller(options, action) {
           label +
           '    ·    A Start     X Setup     Y Inspect     R3 Split screen'
       prompt.textContent = sony
-        ? 'PS5     R2 Gas    L2 Brake    □ Camera    Options Pause'
-        : label + '     RT Gas    LT Brake    X Camera    Menu Pause'
+        ? 'PS5     R2 Gas    L2 Brake    L1 R1 Shift    Options Pause'
+        : label + '     RT Gas    LT Brake    LB RB Shift    Menu Pause'
     }
     const button = (i) => clamp(pad.buttons[i]?.value || 0, 0, 1)
     const bits = mask(pad),

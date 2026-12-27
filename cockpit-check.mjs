@@ -190,17 +190,19 @@ export function checkCockpit(player) {
   ].map(find)
   const paddles = ['Downshift', 'Upshift'].map(find)
   for (const hand of paddles) cloth.push(hand.getObjectByName('Index glove'))
-  for (const hand of paddles) {
-    const finger = hand.getObjectByName('Index glove')
-    const blade = hand.getObjectByName('Shift blade')
-    const distance = new MeshBVH(blade.geometry.clone()).closestPointToGeometry(
-      finger.geometry,
-      blade.matrix.clone().invert(),
-    )
-    assert(
-      distance && distance.distance < 0.05,
-      'index fingertip misses shift blade',
-    )
+  const blades = paddles.map(
+    (hand) => new MeshBVH(hand.getObjectByName('Shift blade').geometry.clone()),
+  )
+  const driver = {
+    gear: 3,
+    compound: 0,
+    v: 24,
+    temperature: 99,
+    boost: 60,
+    wear: 0,
+    rpm: 9000,
+    throttle: 0,
+    pressure: 0,
   }
   const bvh = new Map()
   for (const o of [...fixed, ...cloth])
@@ -209,10 +211,14 @@ export function checkCockpit(player) {
   const samples = 32
   for (let step = 0; step <= samples; step++) {
     const angle = 1.94 * ((2 * step) / samples - 1)
-    player.move(0, angle / 7.5, 0)
-    for (const [i, hand] of paddles.entries()) {
-      hand.rotation.y = ((2 * i - 1) * 0.108 * step) / samples
-    }
+    const pull = step % 8 === 4 ? 0 : Math.cos((Math.PI * step) / 8)
+    Object.assign(driver, {
+      wheelAngle: angle,
+      shiftPull: pull,
+      boxPress: Math.abs(pull),
+      boostPress: 1 - Math.abs(pull),
+    })
+    player.move(0, 0, 0, 0, driver)
     car.updateMatrixWorld(true)
     for (const o of cloth) {
       if (o.geometry.attributes.position.usage === T.DynamicDrawUsage) {
@@ -228,11 +234,51 @@ export function checkCockpit(player) {
         assert(!hit, o.name + ' cuts into ' + root.name + ' at ' + angle)
       }
     }
+    for (const [i, hand] of paddles.entries()) {
+      const blade = hand.getObjectByName('Shift blade')
+      const finger = hand.getObjectByName('Index glove')
+      const active = Math.max(0, (2 * i - 1) * pull)
+      assert(
+        Math.abs(blade.rotation.y + (2 * i - 1) * 0.138 * active) < 1e-6,
+        'paddle direction or travel',
+      )
+      const glove = bvh.get(finger)
+      glove.geometry.boundsTree = glove
+      const dist = blades[i].closestPointToGeometry(
+        glove.geometry,
+        mat.copy(blade.matrix).invert(),
+      ).distance
+      assert(dist > 0 && dist < 0.05, 'finger contact with ' + hand.name)
+      if ((i ? driver.boostPress : driver.boxPress) === 1) {
+        const pad = find('Thumb panels').geometry.attributes.position
+        const tip = ((i + 1) * pad.count) / 2 - 1
+        assert(
+          new T.Vector3()
+            .fromBufferAttribute(pad, tip)
+            .distanceTo(new T.Vector3((2 * i - 1) * 91, 18.3, 26.45)) < 0.1,
+          'thumb misses button',
+        )
+      }
+    }
   }
+  // A legacy car only supplied gear changes. A seek to a recorded frame
+  // must immediately replace that transient, including at zero time step.
+  const left = paddles[0].getObjectByName('Shift blade')
+  const right = paddles[1].getObjectByName('Shift blade')
+  delete driver.shiftPull
+  driver.gear++
+  player.move(0, 0, 1 / 60, 0, driver)
+  assert(right.rotation.y < 0 && !left.rotation.y, 'legacy upshift')
+  driver.gear--
+  player.move(0, 0, 1 / 60, 0, driver)
+  assert(left.rotation.y > 0 && !right.rotation.y, 'legacy downshift')
+  driver.shiftPull = 0
+  player.move(0, 0, 0, 0, driver)
+  assert(!left.rotation.y && !right.rotation.y, 'replay reset')
   player.move(0, 0, 0)
   console.log(
     'Both mirrors and glove, knee, wheel and seat clearance across',
     samples + 1,
-    'steering poses verified',
+    'steering poses verified with paddle and switch contact',
   )
 }

@@ -15,7 +15,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve))
 const encode = (s) => Buffer.from(s).toString('base64')
 const ids = ['air', 'garage', 'result', 'impact', 'win']
 globalThis.DATA = {
-  score: Object.fromEntries(ids.map((id) => [id, encode(id)])),
+  score: Object.fromEntries([...ids, 'ticking'].map((id) => [id, encode(id)])),
   pulse: Object.fromEntries(ids.map((id) => [id, encode(id + '-pulse')])),
 }
 
@@ -64,6 +64,9 @@ class Context {
   }
   createGain() {
     return new Gain()
+  }
+  createBiquadFilter() {
+    return Object.assign(new Gain(), { frequency: { value: 350 } })
   }
   createBufferSource() {
     const node = {
@@ -275,12 +278,77 @@ async function battles() {
   assert(score.active())
   assert(ctx.last('air').offset > song.offset)
   assert(ctx.last('air-pulse').out.target > 0)
+  assert(!ctx.decoded.includes('ticking'))
+}
+
+async function opening() {
+  const { p, c, r, ctx, opts, score, frames, start } = setup()
+  c.s += 200
+  await start()
+  frames(30)
+  const song = ctx.last('ticking'),
+    bass = song.out,
+    attack = bass.out,
+    master = attack.out,
+    output = master.out
+  near(song.offset, 0)
+  assert.equal(bass.type, 'lowshelf')
+  assert.equal(attack.type, 'highshelf')
+  near(bass.target, 0)
+  near(attack.target, 0)
+  near(master.level(ctx.currentTime), cues.ticking.trim)
+  assert.deepEqual(ctx.decoded, ['ticking'])
+  const base = output.target
+  c.s -= 200
+  frames(90)
+  assert(bass.target > 1 && attack.target > 0.7 && output.target > base)
+  p.flag = 1
+  frames(80)
+  assert(bass.target < 0.01 && attack.target < 0.01)
+  p.flag = 0
+  p.laps = r.laps - 1
+  p.s = (p.laps + 0.95) * length
+  frames(80)
+  assert(bass.target > 1 && attack.target > 0.7 && output.target > base)
+  assert.equal(ctx.sources.length, 1)
+  const mark = ctx.currentTime - song.origin
+  score.pause()
+  ctx.currentTime += 30
+  frames()
+  near(ctx.last('ticking').offset, mark)
+  opts.battleMusic = 1
+  frames()
+  await flush()
+  frames(10)
+  assert.deepEqual(
+    ctx.live().map((s) => s.buffer.id),
+    ['air'],
+  )
+  opts.battleMusic = 2
+  frames(20)
+  near(ctx.last('ticking').offset, 0)
+  assert.deepEqual(
+    ctx.live().map((s) => s.buffer.id),
+    ['ticking'],
+  )
+}
+
+// Advance through the new pickup before exercising all original stem tests.
+async function firstStem(ctx, frames) {
+  const song = ctx.last('ticking')
+  ctx.currentTime = song.origin + cues.ticking.change - 2
+  frames()
+  await flush()
+  frames()
+  ctx.currentTime = song.origin + cues.ticking.end + 2
+  frames()
 }
 
 async function continuous() {
   const { p, r, ctx, audio, opts, score, frames, start } = setup()
   r.solo = true
   await start()
+  await firstStem(ctx, frames)
   frames(30)
   const song = ctx.last('air'),
     output = song.out.out
@@ -338,15 +406,24 @@ async function continuous() {
     frames(5)
     assert.equal(ctx.live().length, 2)
   }
-  assert.deepEqual(ctx.decoded, ['air', 'air-pulse'])
+  assert.deepEqual(ctx.decoded, ['ticking', 'air', 'air-pulse'])
 }
 
-async function transitions() {
-  const { ctx, start, frames } = setup()
+async function transitions(mode) {
+  const { ctx, opts, start, frames } = setup()
+  opts.battleMusic = mode
   await start()
-  for (const id of ['air', 'garage', 'result']) {
-    const d = cues[id],
-      song = ctx.last(id)
+  frames(15)
+  const order =
+    mode === 1
+      ? ['air', 'garage', 'result']
+      : ['ticking', 'air', 'garage', 'result']
+  for (const id of order) {
+    const d =
+      id === 'result' && mode === 2
+        ? { ...cues.result, next: 'ticking', pickup: 0, rise: 2.64 }
+        : cues[id]
+    const song = ctx.last(id)
     const change = song.origin + d.change,
       end = song.origin + d.end
     ctx.currentTime = change - 10
@@ -359,14 +436,16 @@ async function transitions() {
     near(incoming.at, change)
     near(incoming.offset, d.pickup)
     near(song.until, end + 0.015)
-    near(incoming.out.level(change), 0)
-    near(incoming.out.level(change + d.rise), cues[d.next].trim)
-    near(song.out.level(change), d.trim)
-    near(song.out.level(end), 0)
+    const master = (source) =>
+      source.buffer.id === 'ticking' ? source.out.out.out : source.out
+    near(master(incoming).level(change), 0)
+    near(master(incoming).level(change + d.rise), cues[d.next].trim)
+    near(master(song).level(change), d.trim)
+    near(master(song).level(end), 0)
     // Advance the sample clock across the whole overlap without a render.
     for (let t = change; t < end; t += 0.1) {
-      const out = song.out.level(t),
-        into = incoming.out.level(t)
+      const out = master(song).level(t),
+        into = master(incoming).level(t)
       assert(out >= 0 && into >= 0 && Math.hypot(out, into) > 0.57)
     }
     ctx.currentTime = end + 0.1
@@ -381,17 +460,19 @@ async function transitions() {
       incoming.origin + cues[d.next].start,
     )
     frames(5)
-    assert.equal(ctx.live().length, 2)
+    assert.equal(ctx.live().length, d.next === 'ticking' ? 1 : 2)
     assert.equal(
       ctx.live().find((s) => !s.loop),
       incoming,
     )
   }
+  if (mode === 1) assert(!ctx.decoded.includes('ticking'))
 }
 
 async function lateDecode() {
   const { ctx, start, frames, score } = setup()
   await start()
+  await firstStem(ctx, frames)
   const song = ctx.last('air'),
     change = song.origin + cues.air.change
   ctx.currentTime = change + 1.15
@@ -432,7 +513,7 @@ async function silence() {
     assert(!score.active(), guard)
     assert.equal(audio.space, 0)
     assert.equal(ctx.live().length, 0)
-    assert.equal(ctx.sources.length, 2)
+    assert.equal(ctx.sources.length, 1)
     document.hidden = false
   }
   const { r, opts, ctx, score, frames, start } = setup()
@@ -447,7 +528,12 @@ async function silence() {
   assert(score.active())
   assert.deepEqual(
     ctx.live().map((s) => s.buffer.id),
-    ['garage'],
+    ['ticking'],
+  )
+  await firstStem(ctx, frames)
+  assert.deepEqual(
+    ctx.live().map((s) => s.buffer.id),
+    ['air'],
   )
   opts.sound = 0
   frames(10)
@@ -473,27 +559,41 @@ async function sceneOptions() {
     await flush()
     cut.drive(r, 0.05)
     ctx.currentTime += 0.3
-    assert.equal(ctx.live().length, mode === 2 ? 2 : 0)
+    assert.equal(ctx.live().length, mode === 2 ? 1 : 0)
     if (mode === 2) {
-      const air = ctx.last('air')
-      near(air.offset, cues.air.start - 0.07)
+      const opening = ctx.last('ticking')
+      near(opening.offset, 0)
       ctx.currentTime += 10
       cut.stop()
       ctx.currentTime += 2
       const restart = session()
       cut.drive(restart, 0.05)
       // Restarting a race should get a new cue, not the old bookmark.
-      near(ctx.last('air').offset, air.offset)
+      near(ctx.last('ticking').offset, opening.offset)
     }
   }
 }
 
 async function movie() {
+  for (const mode of [0, 1])
+    for (const qualifying of [false, true]) {
+      const { r, opts, audio, ctx } = setup()
+      r.qualifying = qualifying
+      opts.battleMusic = mode
+      const cut = director(opts, audio)
+      assert(cut.play('intro', r))
+      await flush()
+      assert(
+        voices.at(-1).src.endsWith(DATA.score[qualifying ? 'garage' : 'air']),
+      )
+      assert(!ctx.decoded.includes('ticking'))
+      cut.stop()
+    }
   for (const qualifying of [false, true]) {
     const { r, opts, audio, ctx } = setup()
     r.qualifying = qualifying
     const cut = director(opts, audio),
-      id = qualifying ? 'garage' : 'air'
+      id = 'ticking'
     assert(cut.play('intro', r))
     await flush()
     const song = voices.at(-1)
@@ -545,7 +645,7 @@ async function movie() {
     assert(cut.over())
     cut.stop()
     cut.drive(r, 0.05)
-    assert(Math.abs(ctx.last('air').offset - 11.3) < 0.055)
+    assert(Math.abs(ctx.last('ticking').offset - 11.3) < 0.055)
   }
   {
     const { r, opts, audio } = setup()
@@ -582,8 +682,10 @@ async function movie() {
 
 pressure()
 await battles()
+await opening()
 await continuous()
-await transitions()
+await transitions(1)
+await transitions(2)
 await lateDecode()
 await silence()
 await sceneOptions()

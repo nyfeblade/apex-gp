@@ -73,3 +73,56 @@ export function steady(ctx, source) {
   }
   return output
 }
+
+// Short, one-shot mechanical impulses. The paddle hits a stop and springs
+// back. The selector has a dry detent, a hydraulic shush and a much lower
+// casing resonance. Synthesize once per context, never in a driving frame.
+export function shiftImpulses(ctx) {
+  const hz = ctx.sampleRate
+  let seed = 8543
+  function strike(duration, tones, air) {
+    const out = ctx.createBuffer(1, Math.ceil(duration * hz), hz)
+    const samples = out.getChannelData(0)
+    const random = () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2147483648 - 1
+    let low = 0,
+      high = 0
+    for (let i = 0; i < samples.length; ++i) {
+      const t = i / hz
+      const grain = random()
+      low += 0.09 * (grain - low)
+      high += 0.51 * (grain - high)
+      let value = (high - low) * Math.exp(-t / air)
+      for (const [f, amplitude, decay, drop] of tones) {
+        // Integrate a falling instantaneous frequency as the case relaxes.
+        const phase = f * t + drop * 0.014 * (1 - Math.exp(-t / 0.014))
+        value +=
+          amplitude * Math.sin(2 * Math.PI * phase) * Math.exp(-t / decay)
+      }
+      const edge = Math.min(1, t / 0.00048, (duration - t) / 0.006)
+      samples[i] = Math.tanh(value) * edge
+    }
+    return out
+  }
+  return {
+    switch: strike(
+      0.032,
+      [
+        [710, 0.72, 0.004, 90],
+        [1730, 0.58, 0.0033, 250],
+        [3390, 0.39, 0.0018, 320],
+      ],
+      0.0032,
+    ),
+    selector: strike(
+      0.097,
+      [
+        [73, 0.92, 0.024, 89],
+        [202, 0.51, 0.012, 31],
+        [482, 0.31, 0.009, 60],
+        [1043, 0.18, 0.005, 120],
+      ],
+      0.0105,
+    ),
+  }
+}

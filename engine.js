@@ -1,4 +1,4 @@
-import { combustion, steady } from './power.js'
+import { combustion, steady, shiftImpulses } from './power.js'
 // Real-time, throttle-driven engine, air, transmission and tyre noise.
 import { stages, gap } from './race.js'
 import { clamp, length, mod } from './base.js'
@@ -139,7 +139,7 @@ export class AudioDrive {
           .connect(pan)
           .connect(
             ['motor', 'bark', 'underload', 'overrun'].includes(k)
-              ? this.motorBed
+              ? this.driveline
               : this.master,
           )
         source.start(0, k === 'motor' ? 0.41 : 0)
@@ -173,6 +173,9 @@ export class AudioDrive {
     this.master.gain.value = 0
     this.master.connect(compressor)
     this.motorBed = c.createGain()
+    // Cut torque on this car without ducking opponents, crew or music.
+    this.driveline = c.createGain()
+    this.driveline.connect(this.motorBed)
     this.carve = c.createBiquadFilter()
     this.carve.type = 'peaking'
     this.carve.frequency.value = 1440
@@ -190,8 +193,8 @@ export class AudioDrive {
     this.breath = 0
     this.exhaust = combustion(c)
     this.speakers = new Map()
-    this.pipes = this.bank(-0.075, 0)
-    this.intake = this.bank(0.15, 0)
+    this.pipes = this.bank(-0.075, 0, this.driveline)
+    this.intake = this.bank(0.15, 0, this.driveline)
     this.intake.f.type = 'bandpass'
     this.intake.f.Q.value = 1.28
     this.pipes.f.Q.value = 0.68
@@ -254,13 +257,12 @@ export class AudioDrive {
     this.rush = voice('noise', 1050, 'lowpass', 0.97, 0.62)
     this.bleed = voice('noise', 2450, 'bandpass', 2.13, 0.34)
     this.road = voice('noise', 202, 'bandpass', 1.12, -0.07)
-    this.shiftNoise = voice('noise', 1300, 'bandpass', 1.05)
-    this.shiftBody = voice('sine', 220, 'lowpass', 0.31)
+    this.gearSounds = shiftImpulses(c)
     this.turbo = voice('sine', 4200, 'lowpass', 0.11, 0.1)
-    this.previousGear = 1
+    this.lastPaddle = -1
     this.hit = voice('noise', 215, 'lowpass', 2)
   }
-  bank(position, offset) {
+  bank(position, offset, bus = this.motorBed) {
     const ctx = this.ctx,
       src = ctx.createBufferSource(),
       g = ctx.createGain(),
@@ -270,7 +272,7 @@ export class AudioDrive {
     src.loop = true
     pan.pan.value = position
     g.gain.value = 0
-    src.connect(f).connect(g).connect(pan).connect(this.motorBed)
+    src.connect(f).connect(g).connect(pan).connect(bus)
     src.start(0, offset)
     return { src, f, pan, g }
   }
@@ -299,6 +301,8 @@ export class AudioDrive {
   }
   mute() {
     this.pitMusic(null)
+    this.previousGear = undefined
+    this.blipUntil = this.surge = this.prevLift = 0
     if (this.ctx)
       this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.022)
   }
@@ -461,25 +465,60 @@ export class AudioDrive {
     osc.start()
     osc.stop(t + 0.65)
   }
-  change(t, down) {
-    // Brief mechanical thump and actuator click. Downshifts also blip the throttle.
-    const hit = this.shiftBody.g.gain,
-      tick = this.shiftNoise.g.gain
-    for (let g of [hit, tick]) {
-      g.cancelScheduledValues(t)
-      g.setValueAtTime(0.001, t)
-      g.linearRampToValueAtTime(
-        g === hit ? (down ? 0.095 : 0.15) : 0.117,
-        t + 0.004,
-      )
-      g.exponentialRampToValueAtTime(0.0001, t + (g === hit ? 0.098 : 0.061))
-    }
-    const pitch = this.shiftBody.source.frequency
-    pitch.cancelScheduledValues(t)
-    pitch.setValueAtTime(down ? 123 : 103, t)
-    pitch.exponentialRampToValueAtTime(49, t + 0.084)
-    if (!down && Math.random() < 0.55) this.pop(t, 0.13)
-    this.blipUntil = down ? t + 0.105 : 0
+  strike(key, time, gain, rate, pan) {
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    const amp = ctx.createGain()
+    const pos = ctx.createStereoPanner()
+    src.buffer = this.gearSounds[key]
+    src.playbackRate.value = rate
+    amp.gain.value = gain
+    pos.pan.value = pan
+    src.connect(amp).connect(pos).connect(this.master)
+    src.start(time)
+  }
+  paddle(t, down, p, rejected = false) {
+    if (!p.manual || t - this.lastPaddle < 0.046) return
+    this.lastPaddle = t
+    const side = down ? -0.37 : 0.37
+    const force = this.options.camera === 1 ? 0.41 : 0.24
+    const rate = (down ? 0.94 : 1.05) * (0.96 + 0.08 * Math.random())
+    this.strike('switch', t, force, rate, side)
+    // The spring return is lighter and higher than the initial pull.
+    this.strike(
+      'switch',
+      t + (rejected ? 0.034 : down ? 0.063 : 0.052),
+      force * 0.54,
+      rate * 1.26,
+      side,
+    )
+  }
+  change(t, down, p, trackside) {
+    if (!trackside) this.paddle(t, down, p)
+    const load = clamp(p.v / 46, 0, 1)
+    const strength = down ? 0.13 + 0.2 * load : 0.15 + 0.22 * p.throttle
+    const scale = trackside ? 0.42 * trackside.level : 1
+    const rate =
+      (down ? 1.07 : 0.98) + (p.gear - 4) * 0.016 + Math.random() * 0.051
+    this.strike(
+      'selector',
+      t + (down ? 0.021 : 0.012),
+      strength * scale,
+      rate,
+      down ? -0.06 : 0.07,
+    )
+    // Set the ignition cut and recovery on the audio clock. Do not gate
+    // the exhaust phase or hold a low gain until the next animation frame.
+    const gain = this.driveline.gain
+    gain.setTargetAtTime(
+      down ? 1 + load * 0.12 : 0.76 - 0.18 * p.throttle,
+      t,
+      0.004,
+    )
+    gain.setTargetAtTime(1, t + (down ? 0.049 : 0.029), 0.011)
+    const jump = down ? p.v / stages[p.gear] - p.v / stages[p.gear + 1] : 0
+    this.blipScale = clamp(jump * 4.6, 0, 1)
+    this.blipUntil = down ? t + 0.102 : 0
   }
   update(r, on, trackside = null) {
     if (!this.ctx) return
@@ -510,16 +549,33 @@ export class AudioDrive {
     let p = r.player,
       t = this.ctx.currentTime,
       rev = revs(p, r.countdown > 0)
-    if (
-      p.gear !== this.previousGear &&
+    // Ignore the first frame, resets and replay seeks. A blocked
+    // downshift only moves the paddle, never the engine or selector.
+    const elapsed = r.elapsed - this.previousElapsed
+    const connected =
+      this.previousGear !== undefined &&
+      elapsed > 0 &&
+      elapsed < 0.24 &&
       r.countdown <= 0 &&
       !p.retired &&
-      Math.abs(p.gear - this.previousGear) === 1
+      !p.reverse &&
+      p.pit !== 2
+    if (
+      connected &&
+      Math.abs(p.gear - this.previousGear) === 1 &&
+      (p.shift > 0 || elapsed >= 0.075)
     )
-      this.change(t, p.gear < this.previousGear)
+      this.change(t, p.gear < this.previousGear, p, trackside)
+    else if (connected && !trackside && p.overRev > this.previousOverRev + 0.02)
+      this.paddle(t, true, p, true)
     this.previousGear = p.gear
+    this.previousElapsed = r.elapsed
+    this.previousOverRev = p.overRev || 0
     const lift = p.throttle ?? 0,
-      blip = t < this.blipUntil ? clamp((this.blipUntil - t) / 0.097, 0, 1) : 0
+      blip =
+        t < this.blipUntil
+          ? this.blipScale * clamp((this.blipUntil - t) / 0.081, 0, 1)
+          : 0
     const throttle = clamp(lift + blip * 0.65, 0, 1)
     const start = r.countdown > 0
     const launch = start
@@ -558,7 +614,7 @@ export class AudioDrive {
       0.0032 * Math.sin(18.7 * t + 0.44 * Math.sin(7.31 * t)) +
       0.0027 * (Math.random() - 0.5)
     const limiter = p.limiter ? 0.63 + 0.36 * Math.sin(84 * t) : 1
-    let f = (181 * fraction + blip * 10 + 3 * (p.slipRatio || 0)) * flutter
+    let f = (181 * fraction + blip * 7.5 + 3 * (p.slipRatio || 0)) * flutter
     if (trackside) f *= trackside.doppler
     const running = p.retired
       ? 0
@@ -569,7 +625,7 @@ export class AudioDrive {
     const load =
       running *
       (0.62 + 0.38 * throttle) *
-      (p.shift > 0.021 && blip === 0 ? 0.83 : 1) *
+      (p.shift > 0.021 && blip === 0 ? 0.92 : 1) *
       limiter
     const set = (param, v, soft = 0.034) => param.setTargetAtTime(v, t, soft)
     const bite = clamp(1 - 0.9 * fraction, 0.16, 1)
@@ -667,6 +723,7 @@ export class AudioDrive {
     const roadV = clamp(p.v / 65, 0, 1.15)
     const wheel = Math.abs(p.x)
     const rough = p.kerb || 0
+    const shoulder = (p.kerbR || 0) - (p.kerbL || 0)
     if (kerb) {
       set(
         kerb.g.gain,
@@ -675,7 +732,7 @@ export class AudioDrive {
           (trackside ? 0.53 : 1),
       )
       set(kerb.source.playbackRate, 0.53 + roadV * 1.47)
-      set(kerb.pan.pan, clamp(p.x * 0.067, -0.7, 0.7))
+      set(kerb.pan.pan, clamp(p.x * 0.061 + shoulder * 0.21, -0.7, 0.7))
     }
     for (let a of r.cars)
       if (p !== a && !a.finish && !a.retired) {
@@ -686,7 +743,10 @@ export class AudioDrive {
       }
     sound(this.bass, 0.39 * load, null, 90 + f * 0.97)
     sound(this.fire, 0.137 * load, null, 670 + throttle * 471 + rev * 547)
-    sound(this.whine, 0.014 * load, p.v * 13.15 + f * 2.18)
+    // Gear mesh winds down with the shaft. Unloading the dogs briefly
+    // takes its edge off. A stationary gearbox cannot sustain this tone.
+    const mesh = clamp(p.v / 28, 0, 1) * (p.shift > 0.028 ? 0.34 : 1)
+    sound(this.whine, mesh * 0.014 * load, p.v * 13.15 + f * 2.18)
     sound(
       this.turbo,
       running * (0.004 + 0.011 * throttle) * fraction * fraction,
@@ -718,6 +778,8 @@ export class AudioDrive {
       this.hiss,
       (p.firing ? 0.036 : 0) + 0.069 * blip + 0.044 * rev * (1 - throttle),
     )
+    // Follow the wheel on the serrations, including both entry and exit.
+    set(this.kerbs.st.pan, shoulder * 0.57, 0.021)
     sound(this.kerbs, (0.024 + rough * 0.13) * roadV, null, 129 + roadV * 82)
     sound(
       this.tyre,

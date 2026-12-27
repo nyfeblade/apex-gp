@@ -433,12 +433,16 @@ export function display(scene) {
     $('#hint').textContent = options.auto
       ? 'Auto-throttle on'
       : matchMedia('(pointer:coarse)').matches
-        ? 'Hold gas to launch'
-        : options.assist === 2 && options.brakeHelp
-          ? 'Hold W · A / D to pass · Full assists'
-          : options.assist
-            ? '↑  Throttle    A D  Steer    ↓  Brake'
-            : '↑ / ↓  Pedals     A / D  Steer'
+        ? p.manual
+          ? 'Hold gas · Tap + to shift up'
+          : 'Hold gas to launch'
+        : p.manual
+          ? '↑ ↓  Pedals · A D  Steer · Q E  Shift'
+          : options.assist === 2 && options.brakeHelp
+            ? 'Hold W · A / D to pass · Full assists'
+            : options.assist
+              ? '↑  Throttle    A D  Steer    ↓  Brake'
+              : '↑ / ↓  Pedals     A / D  Steer'
     if (r.elapsed - last > 0.12 || r.elapsed === 0) {
       const from = clamp(p.rank - 3, 0, 7)
       const pitting = r.cars.filter((c) => c !== p && c.pit && !c.retired)

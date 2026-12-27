@@ -1,11 +1,12 @@
 import { audioSource, hostedClip, seekClip } from './audio-source.js'
 import { clamp, lerp } from './base.js'
 import { filmCamera } from './film-camera.js'
-import { raceScore } from './race-score.js'
+import { cues, opener, raceScore } from './race-score.js'
 import { $ } from './ui.js'
 const sat = (x) => clamp(x, 0, 1)
 const mix = (a, b, t) => lerp(a, b, sat(t))
 const title = {
+  ticking: 'Dry Metallic Ticking',
   air: 'Half-Beat Silence',
   win: 'Finish Line Burst',
   garage: 'Pre-Qualifying Garage',
@@ -13,7 +14,14 @@ const title = {
   impact: 'Dead Silence After Impact',
 }
 // These trims target a similar loudness across actual excerpts, not peak samples.
-const baseGain = { air: 1, win: 0.91, garage: 0.84, result: 0.9, impact: 0.75 }
+const baseGain = {
+  ticking: cues.ticking.trim,
+  air: 1,
+  win: 0.91,
+  garage: 0.84,
+  result: 0.9,
+  impact: 0.75,
+}
 export function director(options, audio) {
   const music = raceScore(options, audio)
   const shots = filmCamera({ caption })
@@ -125,11 +133,11 @@ export function director(options, audio) {
     let id
     lead = 0
     if (kind === 'intro') {
-      id = r.qualifying ? 'garage' : 'air'
+      id = opener(options.battleMusic, r.qualifying)
       // The first kick of the guitar cue is 11.30. Preserve the pickup
       // in the long edit and cut from the first riff in the short edit.
-      origin = id === 'air' ? (long ? 0.08 : 2.69) : long ? 0.16 : 13.09
-      limit = id === 'air' ? 11.3 : 21.7
+      origin = r.qualifying ? (long ? 0.16 : 13.09) : long ? 0.08 : 2.69
+      limit = r.qualifying ? 21.7 : 11.3
     } else {
       if (!clips.ready()) return false
       if (kind === 'crash') {
@@ -292,7 +300,9 @@ export function director(options, audio) {
     return shots.sample(r, clips, dt, edit, track, clock, origin, impact)
   }
   function direct(cam, r, frame) {
-    return shots.direct(cam, r, frame, edit, track, clock, origin)
+    // Keep the grid camera edit independent of the Continuous soundtrack.
+    const cut = edit === 'intro' ? opener(0, r.qualifying) : track
+    return shots.direct(cam, r, frame, edit, cut, clock, origin)
   }
   return {
     play,

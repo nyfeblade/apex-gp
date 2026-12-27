@@ -24,7 +24,16 @@ import { colors, names } from './car.js'
 import { medal } from './race.js'
 import { format } from './hud.js'
 const mobile = matchMedia('(pointer:coarse)').matches
+const unassisted = {
+  assist: 0,
+  brakeHelp: 0,
+  line: 0,
+  auto: 0,
+  manual: 1,
+  energy: 0,
+}
 export const options = {
+  ...unassisted,
   music: 70,
   battleMusic: 0,
   effects: 85,
@@ -38,17 +47,11 @@ export const options = {
   deadzone: 0.105,
   laps: 3,
   difficulty: 1,
-  assist: 2,
-  brakeHelp: 1,
-  manual: 0,
-  energy: 1,
   response: 1,
   compound: 1,
   bias: 56,
   damage: 1,
-  line: 1,
   solo: 0,
-  auto: 0,
   motion: 1,
   quality: mobile ? 1 : 2,
   sound: 1,
@@ -60,7 +63,7 @@ try {
   if (data) Object.assign(options, data)
   else {
     const legacy = JSON.parse(localStorage.getItem('apex-riviera-v3'))
-    if (legacy) Object.assign(options, legacy, { assist: 2, line: 1 })
+    if (legacy) Object.assign(options, legacy)
   }
 } catch {}
 if (options.music > 0 && options.music <= 3)
@@ -674,14 +677,26 @@ export function controls(api) {
     if (name === 'classification') {
       const r = api.session()
       const table = r.finished && r.finishTable ? r.finishTable() : r.order
+      const peak = (c) => Math.round(c.peakSpeed * 3.6)
+      const fastest = Math.max(
+        0,
+        ...table.filter((c) => c.id !== r.player.id).map(peak),
+      )
+      para(
+        'Peak speed in km/h  ·  You ' +
+          peak(r.player) +
+          '  ·  Fastest rival ' +
+          fastest,
+      )
       dataTable(
-        ['Pos', 'Driver', 'Grid', 'Best', 'Stops', 'Status'],
+        ['Pos', 'Driver', 'Grid', 'Best', 'Peak', 'Stops', 'Status'],
         table.map((c) => [
           c.id === r.player.id,
           c.rank,
           c.name,
           c.gridSlot + 1,
           c.best ? format(c.best) : '—',
+          peak(c) || '—',
           c.stops,
           c.timedOut
             ? 'NC'
@@ -760,6 +775,17 @@ export function controls(api) {
           row('Pit strategy', 'strategy', ['Free', 'One stop'])
       }
       assist()
+      if (
+        Object.keys(unassisted).some((key) => options[key] !== unassisted[key])
+      ) {
+        action('Turn off all assists · Manual gears & ERS', () => {
+          const top = $('article').scrollTop
+          Object.assign(options, unassisted)
+          refresh()
+          open('setup')
+          $('article').scrollTop = top
+        })
+      }
       if (!options.solo && options.laps > 1)
         para(
           'On the approach to the pit straight, look right for the blue PIT IN lane. Steer across its line or press B before the split for automatic entry. T selects tires. ' +
@@ -912,7 +938,7 @@ export function controls(api) {
         'Tap ↑ or ↓ for a light pedal input. Hold for full travel. Release ↑ to lift. Braking takes priority. Hold ↓ or S after stopping to reverse, then press ↑ or W to drive forward.',
       )
       para(
-        'With steering assist off, tap to adjust your line or hold to turn tighter. Q / E takes over shifting for this race. In replay, C changes the view and P pauses.',
+        'With steering assist off, tap to adjust your line or hold to turn tighter. Q shifts down and E shifts up. G switches to automatic for this race. In replay, C changes the view and P pauses.',
       )
       para(
         'Xbox / PS5  ·  RT / R2 accelerates and LT / L2 brakes. A / Cross boosts, B / Circle drifts, X / Square changes camera, Y / Triangle looks back. Click the right stick to reposition. Click the left stick for automatic gears. D-pad up calls the crew. Right changes tires. Menu / Options pauses.',

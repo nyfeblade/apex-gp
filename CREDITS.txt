@@ -573,7 +573,8 @@ Final prompt
 Create a transparent widescreen game texture sheet, 3:2 landscape. EXACTLY THREE independent horizontal strips of spectators, one strip per equal third of the canvas, separated by thin clean transparent gutters. In EACH strip a single horizontal line of about 10 diverse adult motorsport fans sitting shoulder to shoulder facing us on a bench watching a formula race a little below camera level. Realistic candid sports photography in warm afternoon sunlight with slightly shaded faces. Seen from thighs up, natural seated proportions, forearms resting in laps, some looking to the side, a few taking photos or clapping. Varied summer racewear, splashes of scarlet and orange, white shirts, dark navy shirts, sunglasses and caps and headphones, WITHOUT words, logos, signs, flags or text. All three independent strips span the full width and are evenly spaced, next row never touches or covers previous row. No seats, scenery, backdrop, floor, shadows on ground, or drop shadow, just the cutout people. Genuine transparent background including between people. High detail photographic realism with believable anatomy, no celebrities.
 
 MUSIC
-Five recordings supplied by the player in M4A format for this project. Embedded MP3 versions and cue edits are derived from these recordings.
+Six recordings supplied by the player in M4A format for this project. Embedded MP3 versions and cue edits are derived from these recordings.
+Dry Metallic Ticking — media/dry-metallic-ticking.mp3
 Pre-Qualifying Garage — media/pre-qualifying-garage.mp3
 Half-Beat Silence — media/half-beat.mp3 and media/pit-cue.mp3 (pit excerpt from 00:48)
 Post-Race Drift — media/post-race-drift.mp3

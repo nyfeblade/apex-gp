@@ -1734,6 +1734,20 @@ article .ghost {
     padding: 0.58em 0.25em;
   }
 }
+#overlay[data-page='classification'] article {
+  width: min(96%, 41em);
+}
+@media (max-width: 540px) {
+  #overlay[data-page='classification'] article {
+    padding-inline: 0.8em;
+  }
+  #overlay[data-page='classification'] .trace {
+    font-size: min(0.81em, 2.85vw);
+  }
+  #overlay[data-page='classification'] .trace :is(td, th) {
+    padding-inline: 0.2em;
+  }
+}
 .trace .rodeCurb {
   color: #ffc164;
 }

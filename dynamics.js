@@ -1,3 +1,4 @@
+import { carLength, contactWidth } from './collisions.js'
 import { wearRate } from './strategy.js'
 import { retire } from './damage.js'
 import { edge } from './course-data.js'
@@ -12,6 +13,9 @@ import {
 // Positions are road-relative metres. Velocity, yaw and brake forces use SI units.
 import { clamp, mix, lerp } from './math.js'
 
+const baseSpeed = 91
+const boostSpeed = 5
+export const topGearSpeed = baseSpeed + boostSpeed
 export const rubber = [
   { name: 'Soft', target: 94, grip: 1.044, wear: 0.00343, heat: 1.102 },
   { name: 'Medium', target: 99, grip: 1, wear: 0.00195, heat: 1 },
@@ -145,7 +149,7 @@ export function handling(
       (1 - 0.32 * c.flat)
     const aeroLoss = 0.28 * c.front + 0.22 * c.rear + 0.33 * c.floor
     const vmax =
-      91 -
+      baseSpeed -
       6 * c.front -
       7 * c.rear -
       9 * Math.abs(c.alignment) -
@@ -170,9 +174,16 @@ export function handling(
         wake,
         clamp((42 - d) / 32, 0, 1) * clamp(1 - Math.abs(dx) / 2.14, 0, 1),
       )
+      // At overlap use the collision envelope, including a spinning car.
+      // A parallel pass doesn't need the wider following buffer. Keep
+      // braking if the projected paths intersect in the next 140 ms.
+      const projected = dx + (a.dx - c.dx) * 0.14
       if (
         speedHelp &&
-        Math.abs(dx + (a.dx - c.dx) * 0.14) < 2.07 &&
+        (d < carLength
+          ? Math.min(Math.abs(dx), Math.sign(dx) * projected) <=
+            contactWidth(a, c)
+          : Math.abs(projected) < 2.07) &&
         d < 25 &&
         d > 3.65 &&
         !c.reverse
@@ -274,7 +285,11 @@ export function handling(
     const clutch = c.gear === 1 ? 0.27 + 0.27 * c.throttle : 0.245
     const rev = Math.max(clutch, ratio)
     c.rpm = Math.round(12400 * Math.min(1.025, rev))
-    c.limiter = +(c.manual && ratio >= 0.996 && c.throttle > 0.56)
+    c.limiter = +(
+      (c.manual || c.gear === 8) &&
+      ratio >= 0.996 &&
+      c.throttle > 0.56
+    )
     const engineBrake =
       1.2 +
       0.00118 * v * v +
@@ -330,9 +345,11 @@ export function handling(
     let requested = c.reverse
       ? lerp(-3.8, 6.8, c.throttle) - 19 * c.pressure
       : lerp(Math.min(engine, driveLimit), -brakingLimit, brakeEff)
-    if (c.manual && v > stages[c.gear] * 1.002)
+    // Only a missed upshift needs a separate limiter. Eighth gear uses
+    // the same power, damage and ERS ceiling in every gearbox mode.
+    if (c.manual && c.gear < 8 && v > stages[c.gear] * 1.002)
       requested = Math.min(requested, -2.6)
-    if (v > vmax + (c.firing ? 5 : 0))
+    if (v > vmax + (c.firing ? boostSpeed : 0))
       requested = Math.min(requested, -0.82 - (v - vmax) * 0.81)
     requested -=
       clamp((edge - 7.52) / 1.14, 0, 1) * (2.9 + v * 0.3) +

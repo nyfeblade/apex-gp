@@ -5,6 +5,15 @@ import { clamp, length, mix, mod } from './math.js'
 // sits under the decay. The incoming downbeat is clear of the old kit.
 // The pulse tracks were extracted from the player's original recordings.
 export const cues = {
+  ticking: {
+    start: 0.07,
+    trim: 0.89,
+    change: 175.58,
+    end: 179.1,
+    next: 'air',
+    pickup: 7.34,
+    rise: 2.76,
+  },
   air: {
     beat: 0.34561,
     start: 11.236,
@@ -36,6 +45,11 @@ export const cues = {
     rise: 3.34,
   },
 }
+// Only Continuous is a four-song rotation. The battle cues keep their
+// original loop, including the guitar pickup at the end of Post-Race Drift.
+const restart = { ...cues.result, next: 'ticking', pickup: 0, rise: 2.64 }
+export const opener = (mode, qualifying) =>
+  mode === 2 ? 'ticking' : qualifying ? 'garage' : 'air'
 
 // Use unwrapped race distance and adjacent positions. A backmarker can
 // be right beside us, and two cars fighting for P2 can straddle the line.
@@ -116,11 +130,12 @@ export function raceScore(options, audio) {
     const ctx = audio.ctx
     // A missing or slow optional stem cannot delay the main recording.
     const main = decodeClip(ctx, DATA.score[id])
-    decodeClip(ctx, DATA.pulse[id])
-      .then((pulse) => {
-        data.pulse = pulse
-      })
-      .catch(() => {})
+    if (DATA.pulse[id])
+      decodeClip(ctx, DATA.pulse[id])
+        .then((pulse) => {
+          data.pulse = pulse
+        })
+        .catch(() => {})
     main
       .then((song) => {
         data.song = song
@@ -134,7 +149,7 @@ export function raceScore(options, audio) {
   function prepare(r) {
     if (!audio?.ctx || !options.sound || !options.music || !options.battleMusic)
       return
-    const id = r.qualifying && options.battleMusic === 2 ? 'garage' : 'air'
+    const id = opener(options.battleMusic, false)
     // Keep the offline head start. Hosted stems wait for an active race
     // or an actual battle, avoiding a second download during the movie.
     if (!hostedClip(DATA.score[id])) load(id)
@@ -145,11 +160,9 @@ export function raceScore(options, audio) {
     const ctx = audio.ctx,
       cue = cues[id]
     const master = ctx.createGain(),
-      extra = ctx.createGain(),
       sources = []
+    let extra, bass, attack
     master.connect(bus.output)
-    extra.connect(master)
-    extra.gain.value = 0
     const start = when - offset
     const end = start + cue.end
     function source(buffer, gain, at, pos, loop = 0) {
@@ -164,8 +177,24 @@ export function raceScore(options, audio) {
       node.stop(end + 0.015)
       sources.push(node)
     }
-    source(data.song, master, when, offset)
+    // Ticking's mechanical hits and orchestral swells are already in the
+    // recording. Open up the low end and the transients in place so their
+    // timing survives seeks, without adding a second rhythm or buffer.
+    if (id === 'ticking') {
+      bass = ctx.createBiquadFilter()
+      bass.type = 'lowshelf'
+      bass.frequency.value = 125
+      attack = ctx.createBiquadFilter()
+      attack.type = 'highshelf'
+      attack.frequency.value = 4200
+      bass.connect(attack)
+      attack.connect(master)
+    }
+    source(data.song, bass || master, when, offset)
     if (data.pulse) {
+      extra = ctx.createGain()
+      extra.connect(master)
+      extra.gain.value = 0
       const period = cue.beat * 32
       const lead = cue.start - 0.02
       source(
@@ -194,7 +223,7 @@ export function raceScore(options, audio) {
         fadeStart + (end - fadeStart) * t,
       )
     }
-    return { id, start, end, extra, sources }
+    return { id, start, end, extra, bass, attack, sources }
   }
   function pause(seconds = 0.16) {
     if (!bus) return
@@ -255,7 +284,7 @@ export function raceScore(options, audio) {
     const now = ctx.currentTime
     if (!bus) {
       const saved = state.saved
-      const id = saved?.id ?? (r.qualifying ? 'garage' : 'air')
+      const id = saved?.id ?? opener(mode, r.qualifying)
       if (!load(id).song) return
       const start =
         saved?.position ??
@@ -273,7 +302,7 @@ export function raceScore(options, audio) {
       bus.since = now
       state.saved = null
     }
-    const cue = cues[deck.id],
+    const cue = mode === 2 && deck.id === 'result' ? restart : cues[deck.id],
       time = now - deck.start
     if (time > cue.change - 16 && !next) {
       const data = load(cue.next)
@@ -305,9 +334,15 @@ export function raceScore(options, audio) {
         const phrase =
           clamp((now - d.start - a.start) / 1.2, 0, 1) *
           clamp((d.start + a.change + 0.75 - now) / 2, 0, 1)
-        const amount =
-          { air: 0.39, garage: 0.53, result: 0.62 }[d.id] * intensity * phrase
-        d.extra.gain.setTargetAtTime(amount, now, 0.14)
+        const push = intensity * phrase
+        if (d.bass) {
+          d.bass.gain.setTargetAtTime(1.6 * push, now, 0.18)
+          d.attack.gain.setTargetAtTime(1.15 * push, now, 0.18)
+        }
+        if (d.extra) {
+          const amount = { air: 0.39, garage: 0.53, result: 0.62 }[d.id] * push
+          d.extra.gain.setTargetAtTime(amount, now, 0.14)
+        }
       }
     const tail = mode === 1 ? clamp(state.release / 2.6, 0, 1) : 1
     const level = (mode === 2 ? 0.89 : 0.62) + heat * 0.19

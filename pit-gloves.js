@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { V, paint, label } from './base.js'
+import { V, paint, label, updateBatch } from './base.js'
 
 // One deforming batch for both hands of all nineteen crew. Each finger
 // has its own continuous, tapered surface from the knuckle to the pad.
@@ -133,15 +133,32 @@ export function gloves(root) {
   const normals = new T.BufferAttribute(new Float32Array(size * 3), 3).setUsage(
     T.DynamicDrawUsage,
   )
-  const colors = new T.BufferAttribute(new Float32Array(size * 3), 3).setUsage(
-    T.DynamicDrawUsage,
-  )
+  const colors = new T.BufferAttribute(new Float32Array(size * 3), 3)
+  const palmJoints = [0, 0, 0, 0, 0, 0, 0, 0, 0.09, 0.09, 0, 0, 0]
+  const fingerJoints = [
+    0, 0.03, 0.09, 0.12, -0.07, 0.12, 0.1, -0.09, 0.05, 0.07, 0.04, 0.01, 0,
+  ]
   const uv = new T.BufferAttribute(new Float32Array(size * 2), 2)
+  const trig = Array.from({ length: stride }, (_, i) => [
+    Math.sin((2 * Math.PI * i) / sectors),
+    Math.cos((2 * Math.PI * i) / sectors),
+  ])
   const ix = []
   for (let n = 0, k = 0; n < 38 * 6; n++)
     for (let j = 0; j <= rows; j++)
       for (let i = 0; i <= sectors; i++, k++) {
         uv.setXY(k, (n % 6 ? 0.5 : 0) + (i / sectors) * 0.5, j / rows)
+        // Shading follows the sewn panel, independent of the hand pose.
+        const palm = n % 6 === 0
+        const joint = (palm ? palmJoints : fingerJoints)[j]
+        const cs = trig[i][1]
+        const shade =
+          (0.84 - 0.29 * cs) *
+          (palm ? 1 : 0.57 + 0.43 * cs * cs) *
+          (1 + joint * 0.7) *
+          (palm && j === 2 ? 1.25 : 1) *
+          (j === 0 ? 0.65 : 1)
+        colors.setXYZ(k, shade, shade, shade)
         if (j < rows && i < sectors)
           ix.push(k, k + 1, k + stride, k + 1, k + 1 + stride, k + stride)
       }
@@ -160,10 +177,6 @@ export function gloves(root) {
     Z = V(),
     vertex = V(),
     surface = V()
-  const trig = Array.from({ length: stride }, (_, i) => [
-    Math.sin((2 * Math.PI * i) / sectors),
-    Math.cos((2 * Math.PI * i) / sectors),
-  ])
   let k = 0
   function surfaceOf(points, across, palm = false) {
     for (let j = 0; j <= rows; j++) {
@@ -175,14 +188,7 @@ export function gloves(root) {
       Z.crossVectors(across, Y).normalize()
       X.crossVectors(Y, Z)
       const end = j < 10 ? 0 : j === 10 ? 0.12 : j === 11 ? 0.53 : 1.75
-      const joint = palm
-        ? j === 8 || j === 9
-          ? 0.09
-          : 0
-        : [
-            0, 0.03, 0.09, 0.12, -0.07, 0.12, 0.1, -0.09, 0.05, 0.07, 0.04,
-            0.01, 0,
-          ][j]
+      const joint = (palm ? palmJoints : fingerJoints)[j]
       for (const [sn, cs] of trig) {
         const x = sn * w,
           z = cs * h * (1 + joint * Math.max(0, -cs))
@@ -193,15 +199,9 @@ export function gloves(root) {
           .addScaledVector(Z, cs)
           .addScaledVector(Y, end)
           .normalize()
-        const shade =
-          (0.84 - 0.29 * cs) *
-          (palm ? 1 : 0.57 + 0.43 * cs * cs) *
-          (1 + joint * 0.7) *
-          (palm && j === 2 ? 1.25 : 1) *
-          (j === 0 ? 0.65 : 1)
         xyz.setXYZ(k, vertex.x, vertex.y, vertex.z)
         normals.setXYZ(k, surface.x, surface.y, surface.z)
-        colors.setXYZ(k++, shade, shade, shade)
+        k++
       }
     }
   }
@@ -288,7 +288,8 @@ export function gloves(root) {
     end() {
       if (k > size) throw new Error('Pit glove capacity exceeded')
       g.setDrawRange(0, (k / ((rows + 1) * stride)) * rows * sectors * 6)
-      xyz.needsUpdate = normals.needsUpdate = colors.needsUpdate = true
+      updateBatch(xyz, k)
+      updateBatch(normals, k)
     },
   }
 }

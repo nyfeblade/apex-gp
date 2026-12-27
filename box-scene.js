@@ -86,9 +86,6 @@ export function service(scene, hero, factory, detailed = true) {
       }
     }),
   )
-  const top = new T.SpotLight(0xe6f6ff, 67, 8, 1.09, 0.79, 1.8)
-  top.position.set(-0.5, 3.46, 0.63)
-  if (detailed) root.add(top, top.target)
   function clear() {
     root.visible = false
     for (const w of wheels) w.real.visible = true
@@ -281,5 +278,38 @@ export function service(scene, hero, factory, detailed = true) {
     cam.updateProjectionMatrix()
     return cam.position.distanceTo(dest)
   }
-  return { work, direct, clear }
+  // A staging pose creates the instance batches and fabrics. Stay far
+  // enough from the marks that no axle, wheel spin or wing is reposed.
+  function prepare(team, post) {
+    if (root.visible) return
+    const visibility = wheels.map((w) => w.real.visible)
+    try {
+      work({
+        team,
+        pit: 1,
+        pitPos: -12,
+        pitWing: 1,
+        broken: 0,
+        wear: 0,
+        temperature: 78,
+        oldTyre: 1,
+        nextTyre: 0,
+      })
+      root.visible = false
+      post.prepare(root)
+    } finally {
+      root.visible = false
+      wheels.forEach((w, i) => (w.real.visible = visibility[i]))
+    }
+  }
+  function light(lamp) {
+    lamp.intensity = root.visible ? 67 : 0
+    if (!root.visible) return
+    lamp.position
+      .set(-0.5, 3.46, 0.63)
+      .applyQuaternion(root.quaternion)
+      .add(root.position)
+    lamp.target.position.copy(root.position)
+  }
+  return { work, direct, clear, prepare, light }
 }

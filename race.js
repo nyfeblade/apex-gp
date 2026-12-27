@@ -6,7 +6,7 @@ import { pitLane } from './pit.js'
 import { steward } from './steward.js'
 import { pilot, idealLine } from './racecraft.js'
 import { contactPatch } from './driver.js'
-import { handling } from './dynamics.js'
+import { handling, topGearSpeed } from './dynamics.js'
 import { fresh, degrade, retire } from './damage.js'
 import { resetMotion, collisions } from './collisions.js'
 import { length, mod, clamp, lerp } from './math.js'
@@ -89,7 +89,7 @@ export function medal(t) {
         ? 'Bronze'
         : 'Finish'
 }
-export const stages = [0, 29, 38, 47, 55, 63, 71, 80, 94]
+export const stages = [0, 29, 38, 47, 55, 63, 71, 80, topGearSpeed]
 function accelerate(v) {
   return Math.max(1, 12.95 - 0.048 * v - 0.00101 * v * v)
 }
@@ -492,12 +492,9 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       } else if (isDriver(c) && !automated)
         drive(c, dt, c === player ? input : input2)
       else robot(c, dt)
-      c.v = clamp(
-        c.v + c.a * dt,
-        0,
-        c.reverse ? 11.1 : c.firing || c.v > 90.1 ? 97.2 : 90.1,
-      )
-      if (isDriver(c)) c.peakSpeed = Math.max(c.peakSpeed, c.v)
+      c.v = clamp(c.v + c.a * dt, 0, c.reverse ? 11.1 : 97.2)
+      if (!c.retired && !c.reverse && !c.spin)
+        c.peakSpeed = Math.max(c.peakSpeed, c.v)
       let ds =
         (c.v * Math.cos(c.angle)) / clamp(1 + corner(c.s) * c.x, 0.84, 1.16)
       c.s += (c.reverse ? -1 : 1) * ds * dt

@@ -50,6 +50,7 @@ export async function bundleGame({
       ['air', 'garage', 'result'].map((id) => [id, song(id + '-pulse')]),
     ),
     score: {
+      ticking: song('dry-metallic-ticking'),
       air: song('half-beat'),
       pit: song('pit-cue'),
       win: song('finish-burst'),

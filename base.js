@@ -31,6 +31,14 @@ export function tile(tex, n = 1, m = n) {
   tex.repeat.set(n, m)
   return tex
 }
+// Dynamic crew batches share storage across wheel-only and wing stops.
+// Upload just the live prefix, even after a skipped or hidden frame.
+export function updateBatch(attribute, count) {
+  if (!count) return
+  attribute.clearUpdateRanges()
+  attribute.addUpdateRange(0, count * attribute.itemSize)
+  attribute.needsUpdate = true
+}
 export const mesh = (root, g, m, p) => {
   const o = new T.Mesh(g, m)
   root.add(o)

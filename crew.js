@@ -15,7 +15,7 @@ import {
 import { wardrobe, livery } from './suit.js'
 import { swatch } from './livery.js'
 import * as T from 'three'
-import { V, paint, clamp, lerp } from './base.js'
+import { V, paint, clamp, lerp, updateBatch } from './base.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 const ink = 0x111521,
   rubber = 0x161a21,
@@ -890,8 +890,8 @@ export function teamRig(root, badges, detailed) {
     tailoring.end()
     fingers?.end()
     for (const list of sets.values()) {
-      list.instanceMatrix.needsUpdate = true
-      list.instanceColor.needsUpdate = true
+      updateBatch(list.instanceMatrix, list.count)
+      updateBatch(list.instanceColor, list.count)
     }
   }
   const treadShadow = (p) => {

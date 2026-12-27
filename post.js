@@ -58,6 +58,21 @@ export function finish(renderer, raceScene, raceCam) {
    return mix(result,vec3(bright),.07*smoothstep(.74,1.,bright));
  }
  void main(){
+ // Low keeps the film render target, with only a small edge filter and
+ // the colour transform on the road. No depth taps or shutter samples.
+ if(taps<1.){
+   vec3 center=texture2D(src,screenUV).rgb;
+   vec2 stepUV=.5/dims;
+   vec3 edge=.25*(texture2D(src,screenUV+stepUV).rgb+
+                  texture2D(src,screenUV-stepUV).rgb+
+                  texture2D(src,screenUV+vec2(stepUV.x,-stepUV.y)).rgb+
+                  texture2D(src,screenUV+vec2(-stepUV.x,stepUV.y)).rgb);
+   vec3 diff=abs(edge-center);
+   float weight=.6*smoothstep(.03,.21,max(max(diff.r,diff.g),diff.b));
+   gl_FragColor=vec4(film(mix(center,edge,weight)),1.);
+   #include <colorspace_fragment>
+   return;
+ }
  vec2 q=screenUV-.5;
  // Small wide-angle lens distortion anchored to the T-camera housing.
  vec2 v=.5+q*(1.+mount*(.14*dot(q,q)-.07));
@@ -147,15 +162,15 @@ export function finish(renderer, raceScene, raceCam) {
  }`,
   })
   pass.add(new T.Mesh(new T.PlaneGeometry(2, 2), shader))
-  // Rendering to the half-float target uses different tone mapping and
-  // output color space defines from rendering directly to the display.
-  render.prepare = (objects, quality, shadow) => {
+  // Use one output colour space throughout. A switch to direct rendering
+  // would force every visible material to link again on a camera cut.
+  render.prepare = (objects, shadow) => {
     const previous = renderer.getRenderTarget()
     let materials
     try {
-      renderer.setRenderTarget(quality === 0 ? null : target)
+      renderer.setRenderTarget(target)
       materials = renderer.compile(objects, raceCam, raceScene)
-      if (shadow && quality !== 0) {
+      if (shadow) {
         // WebGLShadowMap draws against an empty fog state. Compiling
         // with race fog produces a second program on first contact.
         const fog = raceScene.fog
@@ -183,8 +198,16 @@ export function finish(renderer, raceScene, raceCam) {
       const { currentProgram, uniforms } = cache.get(m)
       if (currentProgram?.isReady && currentProgram.getUniforms)
         programs.add(currentProgram)
-      for (const map of [uniforms?.scarMap?.value, uniforms?.field?.value])
-        if (map?.isTexture) textures.add(map)
+      for (const map of [
+        uniforms?.scarMap?.value,
+        uniforms?.field?.value,
+        m.map,
+        m.bumpMap,
+        m.normalMap,
+        m.roughnessMap,
+        m.alphaMap,
+      ])
+        if (map?.isTexture && !map.isRenderTargetTexture) textures.add(map)
     }
     function schedule() {
       if (window.requestIdleCallback)
@@ -210,6 +233,7 @@ export function finish(renderer, raceScene, raceCam) {
           if (!entry.isReady()) continue
           programs.delete(entry)
           entry.getUniforms()
+          entry.getAttributes()
           break
         }
       }
@@ -234,10 +258,6 @@ export function finish(renderer, raceScene, raceCam) {
     const scene = shot?.scene ?? raceScene,
       cam = shot?.camera ?? raceCam
     u.drama.value = shot && !shot.studio ? 1 : 0
-    if (quality === 0 && playing && !replay) {
-      renderer.render(scene, cam)
-      return
-    }
     renderer.getDrawingBufferSize(u.dims.value)
     // Render only the pixels in this viewport. Each half gets its own depth,
     // motion blur and lens pass without sampling across the divider.
@@ -252,6 +272,11 @@ export function finish(renderer, raceScene, raceCam) {
     renderer.setRenderTarget(target)
     renderer.render(scene, cam)
     renderer.setRenderTarget(null)
+    if (quality === 0 && playing && !replay) {
+      u.taps.value = 0
+      renderer.render(pass, pCam)
+      return
+    }
     const p = V().copy(cam.position).addScaledVector(sun, 1200).project(cam)
     u.solar.value.copy(p).multiplyScalar(0.5).addScalar(0.5)
     u.sunny.value = shot

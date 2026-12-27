@@ -47,9 +47,8 @@ let renderer
 try {
   renderer = new T.WebGLRenderer({
     canvas: $('#screen'),
-    // High and Ultra render through a full-screen pass. Only the scene
-    // target needs MSAA, sampling the completed image four times wastes VRAM.
-    antialias: options.quality === 0,
+    // Only the scene target needs MSAA, never the final screen quad.
+    antialias: false,
     powerPreference: 'high-performance',
   })
 } catch (e) {
@@ -244,12 +243,18 @@ async function init() {
   const post = finish(renderer, scene, cam)
   const flags = marshals(scene),
     box = service(scene, hero, factory)
+  // Keep one spotlight in the race lighting layout. Adding a light when
+  // the crew comes into view would relink every lit shader mid-approach.
+  const pitLamp = new T.SpotLight(0xe6f6ff, 0, 8, 1.09, 0.79, 1.8)
+  pitLamp.position.y = 3.46
+  scene.add(pitLamp, pitLamp.target)
   // Draw a nearby rival box as well. Keep one crew active per bay and
   // reuse each rig on replays. The player camera always stays on their stop.
   const rivalRigs = new Map()
   let otherBox, secondBox, factory2, hero2, mirror2
   function endService() {
     box.clear()
+    pitLamp.intensity = 0
     secondBox?.clear()
     otherBox?.clear()
     otherBox = null
@@ -763,6 +768,7 @@ async function init() {
     }
     flags(r)
     animateStops(r)
+    box.light(pitLamp)
     const n = r.countdown > 0 ? Math.floor((4.25 - r.countdown) / 0.635) : 0
     env.lights.forEach((m, i) => m.color.set(i < n ? 0xff1017 : 0x381215))
   }
@@ -1038,6 +1044,8 @@ async function init() {
       hud.guide(p, r, options.line && !back)
       env.update(cam.position, time)
       conditions.update(options.weather, cam, frame, time, dt, options.quality)
+      // Each split view gets its own bay without adding another light.
+      if (i && secondBox) secondBox.light(pitLamp)
       pane.mirror(false, p, mounted && options.quality === 2)
       const speed =
         options.motion && !p.finish ? clamp((p.v - 17) / 64, 0, 1) : 0
@@ -1297,11 +1305,20 @@ async function init() {
       })
       shadow = new T.Mesh(printed.geometry, depth)
     }
-    post.prepare(preview, options.quality, shadow)
+    post.prepare(preview, shadow)
   }
   if (window.requestIdleCallback)
     window.requestIdleCallback(prepareDamage, { timeout: 240 })
   else setTimeout(prepareDamage, 100)
+  // Warm the crew once, after the first garage frame. Materials share
+  // programs across liveries. Never pose the preview over an active stop.
+  const preparePit = () => {
+    if (renderer.getContext().isContextLost() || document.hidden) return
+    box.prepare(options.paint, post)
+  }
+  if (window.requestIdleCallback)
+    window.requestIdleCallback(preparePit, { timeout: 650 })
+  else setTimeout(preparePit, 320)
   if (globalThis.finishPreview) {
     $('#loading').hidden = true
     globalThis.finishPreview()
