@@ -444,9 +444,9 @@ for (const brakeHelp of [0, 1])
       if (keys && brakeHelp) assert(peak < (delta ? 3.5 : 1))
     }
   }
-// Isolate input timing from speed changes. There must be fine control
-// through the middle of the rack, plus enough lock for slow hairpins.
-for (const v of [20, 75]) {
+// Isolate input timing from speed changes. Leave room for a small tap
+// on entry, but let the driver tighten the turn without a second press.
+for (const v of [20, 32, 50, 75]) {
   const sim = setup()
   const drive = handling(
     sim,
@@ -462,13 +462,41 @@ for (const v of [20, 75]) {
     gear: stages.findIndex((speed) => speed >= v),
     temperature: 96,
   })
-  for (let i = 1; i <= 60; i++) {
-    drive(p, dt, { steer: 1, throttle: 0.5 })
-    if (i === 24 && v === 75) assert(p.turn > 0.31 && p.turn < 0.51)
+  function hold(ticks) {
+    for (let i = 0; i < ticks; i++) drive(p, dt, { steer: 1, throttle: 0.5 })
+    return p.turn
   }
-  if (v === 75) assert(p.angle > 0.095 && p.angle < 0.14 && p.turn < 0.65)
-  else assert(p.turn > 0.98)
+  const tap = hold(12) // 100 ms
+  const short = hold(12) // 200 ms total
+  const sustained = hold(36) // 500 ms total
+  if (v === 75) {
+    assert(short > 0.31 && short < 0.51)
+    assert(p.angle > 0.095 && p.angle < 0.14 && sustained < 0.65)
+  }
+  if (v === 50) {
+    assert(tap > 0.25 && tap < 0.32)
+    assert(sustained > 0.65 && sustained < 0.74)
+  }
+  if (v === 32) {
+    assert(tap > 0.31 && tap < 0.38)
+    assert(sustained > 0.8 && sustained < 0.87)
+    assert(hold(42) > 0.99) // 850 ms total
+  }
+  if (v === 20) assert(sustained > 0.98)
+}
+// Normal analog input is already normalized by the controller dead zone.
+// Keep mid-stick useful at speed and both ends of the range accessible.
+for (const side of [-1, 1]) {
+  const sim = setup({ response: 1, manual: 1 })
+  const p = sim.player
+  Object.assign(p, { v: 75, gear: 7, temperature: 96 })
+  run(sim, 0.1, { steer: side * 0.5, analog: true })
+  assert(side * p.turn > 0.39 && side * p.turn < 0.43)
+  run(sim, 0.1, { steer: side, analog: true })
+  assert(side * p.turn > 0.99)
+  run(sim, 0.15, { steer: 0 })
+  assert.equal(p.turn, 0)
 }
 console.log(
-  'Early and late apexes, 200–500 ms key holds and low-speed lock verified',
+  'Early and late apexes, short taps, sustained lock and analog range verified',
 )

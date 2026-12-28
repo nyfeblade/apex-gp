@@ -388,23 +388,21 @@ export function handling(
         // still command the full usable range, even in Fine.
         const exponent = [
           1.48,
-          lerp(1.11, 1.42, clamp((v - 30) / 40, 0, 1)),
+          lerp(1.08, 1.31, clamp((v - 30) / 40, 0, 1)),
           0.951,
         ][style]
         c.rack = sign * Math.abs(steer) ** exponent
       } else {
         // A reversal starts a fresh press. Never carry the travel from a
         // right key into the left or an equal correction will overshoot.
-        const speed = clamp((v - 39) / 27, 0, 1)
+        const speed = clamp((v - 33) / 33, 0, 1)
         const held = Math.max(0, c.rack * sign)
-        // A key needs to bite soon enough for the driver to see the turn.
-        // Ease through the middle of the rack instead of accelerating into
-        // full lock as the driver decides when to release a 200–500 ms tap.
-        // Low-speed hairpins still need the last part of the travel quickly.
-        const initial = lerp(4.5, 2.52, speed)
-        const travel = lerp(0.68, 0.5, speed)
+        // Give short taps less bite on entry. A deliberate hold keeps
+        // winding on lock through the apex, especially in slow corners.
+        const initial = lerp(3.9, 2.52, speed)
+        const travel = lerp(0.7, 0.5, speed)
         const sustained =
-          lerp(0.42, 0.31, speed) + 0.9 * clamp((30 - v) / 10, 0, 1)
+          lerp(0.54, 0.31, speed) + 0.9 * clamp((30 - v) / 10, 0, 1)
         const rate = clamp((travel - held) * 22, sustained, initial) * scale
         c.rack = sign * Math.min(Math.abs(steer), held + rate * dt)
       }
