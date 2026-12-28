@@ -52,10 +52,12 @@ export function finish(renderer, raceScene, raceCam) {
  }
  float z(vec2 uv){return nearPlane/(1.+nearPlane/2500.-texture2D(depth,uv).x);}
  vec3 film(vec3 x){
-   vec3 y=max(x*.901-vec3(.0075),vec3(.0));
-   vec3 result=(y*(2.03*y+.26))/(y*(1.98*y+.94)+.212);
+   // Compress bright reflections without bleaching the entire paint
+   // colour. Retain a low toe for rubber, suede and unlit carbon weave.
+   vec3 y=max(x*.956-vec3(.0052),vec3(.0));
+   vec3 result=(y*(2.10*y+.207))/(y*(2.07*y+.872)+.222);
    float bright=max(result.r,max(result.g,result.b));
-   return mix(result,vec3(bright),.07*smoothstep(.74,1.,bright));
+   return mix(result,vec3(bright),.045*smoothstep(.78,1.,bright));
  }
  void main(){
  // Low keeps the film render target, with only a small edge filter and
@@ -80,6 +82,18 @@ export function finish(renderer, raceScene, raceCam) {
  vec2 units=vec2(dims.y/dims.x,1.);
  vec4 resolved=texture2D(src,v);
  vec3 c=resolved.rgb;
+ // Recover local contrast in the source before the shutter integrates
+ // it. Bound the correction by the centre luminance to avoid ringing
+ // against silhouettes, instrument text or the edge of the sky.
+ if(strong>.5 && drama<.5 && d<320.){
+   vec2 px=1./dims;
+   vec3 neighbours=.25*(texture2D(src,v+vec2(px.x,0.)).rgb+texture2D(src,v-vec2(px.x,0.)).rgb+
+                         texture2D(src,v+vec2(0.,px.y)).rgb+texture2D(src,v-vec2(0.,px.y)).rgb);
+   vec3 weights=vec3(.2126,.7152,.0722);
+   float baseY=dot(c,weights);
+   float edge=(baseY-dot(neighbours,weights))/(baseY+.033);
+   c*=1.+.43*clamp(edge,-.29,.32)*(1.-smoothstep(.35,.92,abs(edge)));
+ }
  vec2 rnd=vec2(cos(n*6.283),sin(n*6.283));
  mat2 golden=mat2(-.73737,-.67549,.67549,-.73737);
  if(d<78.&&strong>.5){
@@ -113,8 +127,12 @@ export function finish(renderer, raceScene, raceCam) {
     float tap=(float(i)-.5)*stepSize+.5;
     dir=golden*dir;
     vec2 off=dir*sqrt(tap)*mix(.00182,.00325,drama)*units;
-    vec3 s=texture2D(src,v+off).rgb;
-    glow+=max(min(s,vec3(5.))-vec3(1.07),vec3(0.));
+    // Every other sample is enough for broad highlights on the road.
+    // Reserve the dense pattern for close-up shots.
+    if(lens>.0||i%2==1){
+       vec3 s=texture2D(src,v+off).rgb;
+       glow+=max(min(s,vec3(5.))-vec3(1.07),vec3(0.))*(lens>.0?1.:2.);
+    }
     if(blur>.03||abs(pan)>.0001){
        vec2 uv=v+off*blur;
        uv.x+=pan*background*(tap+n-7.5)/14.;
@@ -139,7 +157,7 @@ export function finish(renderer, raceScene, raceCam) {
  c=sum/tot+glow*(.013*stepSize);
  vec2 g=(solar.xy-v)/units;float l=length(g);
  float lit=smoothstep(600.,1100.,z(clamp(solar.xy,vec2(.002),vec2(.998))));
- c+=vec3(1.,.842,.641)*sunny*lit*(.031/(.045+pow(l,1.98))+.075*exp(-l*3.));
+ c+=vec3(1.,.842,.641)*sunny*lit*(.019/(.044+pow(l,1.98))+.043*exp(-l*3.));
  if(mount>.5){
    // Sub-pixel colour fringe at the edge of the action lens.
    vec2 edge=q*dot(q,q)*.0023;
@@ -154,8 +172,8 @@ export function finish(renderer, raceScene, raceCam) {
       c*=mix(vec3(.91,.98,1.09),vec3(1.055,1.01,.975),smoothstep(.015,.38,max(c.r,max(c.g,c.b))));
     }
  c=film(c);
- c=mix(vec3(dot(c,vec3(.23,.68,.09))),c,1.034);
- c+=vec3(.0027,.0038,.0062);
+ c=mix(vec3(dot(c,vec3(.23,.68,.09))),c,1.027);
+ c+=vec3(.0019,.0024,.0031);
  gl_FragColor=vec4(c,1.);
  #include <colorspace_fragment>
  gl_FragColor.rgb+=(n-.5)*.012;

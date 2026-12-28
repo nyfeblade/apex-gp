@@ -5,8 +5,107 @@ import * as T from 'three'
 import { sleeveJoin, armhole } from './driver-seat.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { V, TAU, paint, mesh, clamp, label, tile } from './base.js'
+import { V, TAU, paint, mesh, clamp, label } from './base.js'
 import { swatch, short, numbers, colors } from './livery.js'
+
+// Press the same seams, padded ribs and closure into both the dyed cloth
+// and the relief map. Coordinates are in the flat cutting pattern.
+function tailoring(c, relief) {
+  c.lineCap = c.lineJoin = 'round'
+  function tuck(width, ...xy) {
+    c.beginPath()
+    c.moveTo(xy[0], xy[1])
+    for (let i = 2; i < xy.length; i += 4)
+      c.quadraticCurveTo(...xy.slice(i, i + 4))
+    for (const [factor, dye, height] of [
+      [1.7, '#05061314', '#747474'],
+      [1, '#08081727', '#626262'],
+      [0.38, '#090d1821', '#525252'],
+      [0.14, '#ffffff18', '#898989'],
+    ]) {
+      c.strokeStyle = relief ? height : dye
+      c.lineWidth = width * factor
+      c.stroke()
+    }
+  }
+  for (const side of [-1, 1]) {
+    c.save()
+    c.translate(512, 0)
+    c.scale(side, 1)
+    tuck(14, 144, 162, 85, 186, 71, 219)
+    tuck(7, 142, 176, 105, 195, 96, 219)
+    tuck(8, 137, 309, 89, 316, 69, 341)
+    tuck(12, 120, 361, 58, 396, 25, 435)
+    tuck(6, 134, 576, 91, 590, 69, 585)
+    tuck(9, 161, 655, 124, 643, 86, 664)
+    tuck(9, 183, 716, 138, 780, 158, 873, 174, 926, 164, 1012)
+    c.setLineDash([4, 5])
+    for (const dx of [-8, 40]) {
+      c.strokeStyle = relief ? '#bcbcbc' : '#f3f6fb80'
+      c.lineWidth = 1.8
+      c.beginPath()
+      c.moveTo(119 + dx, 707)
+      c.lineTo(65 + dx, 810)
+      c.lineTo(87 + dx, 1024)
+      c.stroke()
+    }
+    c.restore()
+  }
+  for (let y of [446, 554, 694, 706]) tuck(12, 0, y, 512, y, 1024, y)
+  // Ribs in the closure tape, bounded by the two lines of lockstitch.
+  c.fillStyle = relief ? '#909090' : '#b5bfd428'
+  for (let x = 0; x < 1024; x += 7) c.fillRect(x, 462, 2.5, 74)
+  if (!relief) return
+  c.lineWidth = 4
+  c.setLineDash([5, 5])
+  c.strokeStyle = '#d4d4d4'
+  for (let y of [458, 541, 560, 681, 719]) {
+    c.beginPath()
+    c.moveTo(0, y)
+    c.lineTo(1024, y)
+    c.stroke()
+  }
+}
+
+// A single mipmapped normal lookup replaces three bump samples on the
+// sleeves. All teams and both seats share the same two cutting patterns.
+let gloveRelief, suedeRelief
+function embossed(w, h, pattern, scale = 1) {
+  return paint(
+    w,
+    h,
+    (c) => {
+      c.fillStyle = '#808080'
+      c.fillRect(0, 0, w, h)
+      c.save()
+      c.scale(scale, scale)
+      pattern(c, true)
+      c.restore()
+      const pixels = c.getImageData(0, 0, w, h),
+        data = pixels.data
+      // Keep the blue height channel intact until its neighbours read it.
+      // Canvas rows run downward, opposite to the direction of texture V.
+      let seed = 141
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const j = 4 * (x + y * w)
+          seed = (Math.imul(1664525, seed) + 1013904223) | 0
+          const fibre = ((seed >>> 24) - 128) * 0.16
+          const dx =
+            data[j + (x ? -4 : 0) + 2] - data[j + (x + 1 < w ? 4 : 0) + 2]
+          const dy =
+            data[j + (y + 1 < h ? w * 4 : 0) + 2] -
+            data[j + (y ? -w * 4 : 0) + 2]
+          data[j] = 128 + dx * 0.81 + fibre
+          data[j + 1] = 128 + dy * 0.81 + ((seed & 255) - 128) * 0.13
+          data[j + 3] = 255
+        }
+      for (let j = 2; j < data.length; j += 4) data[j] = 247
+      c.putImageData(pixels, 0, 0)
+    },
+    true,
+  )
+}
 
 function gloveTexture(team, badges, size = 1024, number = numbers[team][0]) {
   const accent = [
@@ -206,6 +305,8 @@ function gloveTexture(team, badges, size = 1024, number = numbers[team][0]) {
       c.fillRect(0, y - 9, w, 19)
     }
     if (size < 1024) return
+    c.setLineDash([])
+    tailoring(c, false)
     // A fine piqué grain. No use of the shared track random stream.
     const pix = c.getImageData(0, 0, w, h),
       data = pix.data
@@ -213,12 +314,13 @@ function gloveTexture(team, badges, size = 1024, number = numbers[team][0]) {
     for (let i = 0; i < data.length; i += 4) {
       const x = (i >> 2) % w,
         y = i >> 12
-      seed = (seed * 16807) % 2147483647
+      seed = (Math.imul(1664525, seed) + 1013904223) | 0
+      const rib = (x + (y % 8 < 4 ? 3 : 0)) % 6
       const f =
-        0.93 +
-        0.22 * (seed / 2147483647) -
-        ((x + y) % 5 === 0 ? 0.26 : 0) +
-        ((x - y) % 4 === 0 ? 0.13 : 0)
+        0.89 +
+        0.25 * ((seed >>> 24) / 255) -
+        (rib === 0 ? 0.26 : 0) +
+        (rib === 2 ? 0.12 : 0)
       for (let j = 0; j < 3; j++) data[i + j] *= f
     }
     c.putImageData(pix, 0, 0)
@@ -258,19 +360,19 @@ const fullProfile = [
   [177, -32, 142, 45, 42, 0.11, 686],
   [178, -33, 144, 44, 41, 0.11, 705],
   [178, -34, 146, 44, 41, 0.1, 710],
-  [179, -35, 149, 46, 43, 0.1, 717],
-  [180, -36, 153, 47, 44, 0.1, 731],
-  [181, -37, 157, 45, 42, 0.1, 745],
-  [182, -39, 160, 47, 44, 0.1, 756],
-  [183, -42, 166, 49, 46, 0.095, 773],
-  [184, -43, 172, 48, 45, 0.09, 792],
-  [186, -47, 180, 46, 46, 0.08, 810],
-  [187, -48, 184, 49, 48, 0.08, 826],
-  [188, -50, 188, 49, 47, 0.07, 841],
-  [189, -51, 191, 47, 44, 0.07, 859],
-  [191, -54, 197, 49, 47, 0.07, 870],
-  [193, -56, 203, 51, 49, 0.065, 883],
-  [194, -60, 213, 49, 47, 0.06, 896],
+  [179, -35, 149, 45.8, 43, 0.1, 717],
+  [180, -36, 153, 46.6, 43.5, 0.1, 731],
+  [181, -37, 157, 46.6, 43, 0.1, 745],
+  [182, -39, 160, 47.1, 43.7, 0.1, 756],
+  [183, -42, 166, 48.3, 45.5, 0.095, 773],
+  [184, -43, 172, 48.4, 45.8, 0.09, 792],
+  [186, -47, 180, 47.8, 45.9, 0.08, 810],
+  [187, -48, 184, 48, 46.2, 0.08, 826],
+  [188, -50, 188, 48.3, 46.5, 0.07, 841],
+  [189, -51, 191, 48.3, 46.6, 0.07, 859],
+  [191, -54, 197, 49, 47.3, 0.07, 870],
+  [193, -56, 203, 49.8, 47.9, 0.065, 883],
+  [194, -60, 213, 50.2, 48.5, 0.06, 896],
   [196, -67, 225, 51, 49, 0.05, 912],
   [199, -71, 238, 53, 49, 0.045, 928],
   [201, -78, 255, 51, 51, 0.035, 950],
@@ -310,14 +412,18 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
       const f =
         z > 143
           ? 1 +
-            0.043 * Math.sin(0.18 * z + 4 * a) +
-            0.032 * Math.cos(a * 7 - z * 0.089)
+            0.025 * Math.sin(0.075 * z + 4 * a) +
+            0.016 * Math.cos(a * 7 - z * 0.052)
           : 1 + 0.016 * Math.sin(z * 0.49 + a * 2)
       // Moulded knuckles. Short transverse creases radiate into the
       // thumb socket. Thin folds run obliquely across the fireproof sleeve.
       const across = Math.sin(a) * s
       const back = Math.max(0, Math.cos(a))
       const scallop = Math.sin(13 * Math.cos(a) + 0.47)
+      // The station spacing opens up along the forearm. Let the cloth
+      // gather at the cuff and stretch along the arm, keeping several
+      // cross sections per crease so none collapses into a sharp zigzag.
+      const gather = ease(z, 144, 155) * (1 - ease(z, 174, 238))
       const folds =
         z < 82
           ? (1.2 * Math.sin(0.52 * z + Math.sin(3 * a)) +
@@ -326,10 +432,9 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
             back
           : z < 145
             ? 0.4 * Math.cos(z * 0.65 + 3 * a)
-            : (2.3 * Math.sin(z * 0.29 + across * 4) +
-                1.4 * Math.cos(z * 0.48 - 3 * across) +
-                0.65 * Math.cos(z * 0.8 + 2 * a)) *
-              ease(z, 141, 171)
+            : gather *
+              (1.5 * Math.sin(z * 0.194 + across * 3.6) +
+                0.7 * Math.cos(z * 0.148 - 4.2 * across))
       const knuckle = ease(across, 0.21, 0.92) * (1 - ease(z, 7, 38))
       const socket =
         Math.max(0, -across) * ease(z, 16, 44) * (1 - ease(z, 50, 84))
@@ -343,9 +448,22 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
         (1 -
           0.25 * cuff -
           0.22 * socket +
-          0.024 * folds -
+          0.045 * folds -
           0.25 * knuckle * (1 + scallop) * 0.5)
-      ambient.push(tone, tone, tone)
+      // The thumb socket sits in a permanent hollow, even when the
+      // fingertip leaves the grip to press a switch. Shade its inner wall.
+      const socketShadow =
+        1 -
+        0.48 *
+          Math.exp(
+            -(
+              (across + 0.59) ** 2 * 9 +
+              (back - 0.64) ** 2 * 4 +
+              (z - 55) ** 2 * 0.0018
+            ),
+          )
+      const light = tone * socketShadow
+      ambient.push(light, light, light)
       // Slightly square knuckle section with raised padded ridges.
       const yN = Math.cos(a)
       const t = clamp((36 - z) / 35, 0, 1)
@@ -366,7 +484,7 @@ function forearm(mount, s, mat, profile = fullProfile, N = 48) {
               dx,
               dy,
               z > 144
-                ? 2.1 * Math.sin(a * 2 + j * 0.42) * (1 - ease(z, 330, 497))
+                ? 1.34 * Math.sin(a * 2 + j * 0.34) * (1 - ease(z, 330, 497))
                 : 0,
             ]
       if (profile === trackProfile) point.push(Math.sin(a), Math.cos(a))
@@ -708,8 +826,8 @@ function finger(s, j, detail = 4) {
 function thumbPad(s, detail = 4) {
   return digit(
     [
-      [159, -11, 51, 10],
-      [149, -2, 52, 17],
+      [159, -11, 49, 6],
+      [149, -2, 51, 15.5],
       [137, 10, 51, 17.3],
       [124, 21, 47, 15],
       [117, 26, 39, 13],
@@ -785,8 +903,8 @@ function indexPull(d, s) {
 function switchPose(s) {
   return digit(
     [
-      [159, -11, 51, 10],
-      [146, -1, 50, 17],
+      [159, -11, 49, 6],
+      [146, -1, 50, 15.5],
       [131, 7, 49, 16],
       [116, 13, 46, 14],
       [104, 17, 42, 13],
@@ -833,81 +951,118 @@ function flexDigit(geometry, target, offset = 0, arc = false) {
   }
 }
 
+// Wrapped suede over a black friction pad. The stitched boundary ends
+// in the palm, so the tip can roll over the switch collar without moving
+// the thread relative to the knuckle.
+function suede(c, relief, colour) {
+  c.fillStyle = relief ? '#686868' : '#11141b'
+  c.fillRect(0, 0, 512, 256)
+  c.fillStyle = relief ? '#909090' : '#444853'
+  c.beginPath()
+  c.moveTo(0, 70)
+  c.bezierCurveTo(111, 97, 190, 65, 263, 68)
+  c.quadraticCurveTo(391, 76, 413, 128)
+  c.quadraticCurveTo(391, 180, 263, 188)
+  c.bezierCurveTo(190, 191, 111, 159, 0, 186)
+  c.closePath()
+  c.fill()
+  c.save()
+  c.clip()
+  // Slightly sunken, staggered grip dots with a raised lip.
+  for (let y = 61; y < 194; y += 11)
+    for (let x = (y % 2) * 5; x < 418; x += 11) {
+      c.fillStyle = relief ? '#737373' : '#989ba55a'
+      c.beginPath()
+      c.arc(x, y + 1.5, 2.3, 0, TAU)
+      c.fill()
+      c.fillStyle = relief ? '#494949' : '#0c0d16b5'
+      c.beginPath()
+      c.arc(x, y, 2.2, 0, TAU)
+      c.fill()
+    }
+  c.restore()
+  c.lineCap = 'round'
+  for (const s of [-1, 1]) {
+    c.save()
+    c.translate(0, 128)
+    c.scale(1, s)
+    for (const [edge, dye, height, width] of [
+      [0, '#060910', '#5a5a5a', 9],
+      [1, '#747680', '#b9b9b9', 3],
+      [-9, '#ced1d0', '#dadada', 2.5],
+    ]) {
+      if (edge < 0) c.setLineDash([7, 6])
+      c.strokeStyle = relief ? height : dye
+      c.lineWidth = width
+      c.beginPath()
+      c.moveTo(0, 58 + edge)
+      c.bezierCurveTo(111, 31 + edge, 190, 63 + edge, 263, 60 + edge)
+      c.quadraticCurveTo(391, 52 + edge, 413 + edge, 0)
+      c.stroke()
+    }
+    c.restore()
+  }
+  // The rib sections follow the knuckle and catch highlights at the bend.
+  for (let x = 156; x <= 212; x += 27) {
+    for (const [offset, width, dye, height] of [
+      [0, 17, '#141721', '#707070'],
+      [2, 11, '#282d38', '#c4c4c4'],
+      [5, 2, '#797f8b', '#cccccc'],
+    ]) {
+      c.strokeStyle = relief ? height : dye
+      c.lineWidth = width
+      c.beginPath()
+      c.moveTo(x + offset, 90)
+      c.quadraticCurveTo(x + offset - 27, 128, x + offset, 166)
+      c.stroke()
+    }
+  }
+  // The coloured heel wraps the side of the hand. Keep the joining
+  // seam on the outside of the socket throughout a switch press.
+  c.beginPath()
+  c.moveTo(0, 0)
+  c.lineTo(124, 0)
+  c.bezierCurveTo(125, 65, 139, 98, 103, 128)
+  c.bezierCurveTo(139, 158, 125, 191, 124, 256)
+  c.lineTo(0, 256)
+  c.closePath()
+  c.fillStyle = relief ? '#878787' : colour
+  c.fill()
+  for (const [width, col, level] of [
+    [12, '#12141d', '#616161'],
+    [6, '#424858', '#a6a6a6'],
+    [1.85, '#d3d6da', '#dcdcdc'],
+  ]) {
+    c.strokeStyle = relief ? level : col
+    c.lineWidth = width
+    if (width < 3) c.setLineDash([7, 6])
+    c.stroke()
+  }
+  if (!relief) {
+    const pixels = c.getImageData(0, 0, 512, 256),
+      data = pixels.data
+    let seed = 219
+    for (let i = 0; i < data.length; i += 4) {
+      seed = (Math.imul(1664525, seed) + 1013904223) | 0
+      const nap = ((seed >>> 24) - 128) * 0.12
+      for (let j = i; j < i + 3; j++) data[j] += nap
+    }
+    c.putImageData(pixels, 0, 0)
+  }
+}
+
 export function driversArms(mount, pivot, badges, getTeam) {
-  const knit = tile(
-    paint(
-      96,
-      96,
-      (c, w, h) => {
-        c.fillStyle = '#808080'
-        c.fillRect(0, 0, w, h)
-        for (let y = 0; y < h; y += 6)
-          for (let x = 0; x < w; x += 6) {
-            c.fillStyle = '#cfcfcf'
-            c.fillRect(x + (y % 12 ? 2 : 0), y, 3, 4)
-            c.fillStyle = '#595959'
-            c.fillRect(x + (y % 12 ? 2 : 0), y + 4, 3, 1)
-          }
-      },
-      true,
-    ),
-    7,
-    10,
-  )
   const cloth = new T.MeshStandardMaterial({
     vertexColors: true,
-    bumpMap: knit,
-    bumpScale: 0.09,
-    roughness: 0.84,
+    normalMap: (gloveRelief ??= embossed(512, 512, tailoring, 0.5)),
+    roughness: 0.8,
     envMapIntensity: 0.61,
   })
-
   const thumb = new T.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.72,
-    map: paint(256, 128, (c, w, h) => {
-      c.fillStyle = '#313640'
-      c.fillRect(0, 0, w, h)
-      c.fillStyle = '#3c4047'
-      c.fillRect(81, 0, 59, h)
-      for (let x of [88, 100, 112]) {
-        c.fillStyle = '#14171b'
-        c.fillRect(x, 0, 7, h)
-        c.fillStyle = '#555a62'
-        c.fillRect(x + 7, 0, 2, h)
-      }
-      for (let x = 0; x < w; x += 5) {
-        for (let y = 0; y < h; y += 5) {
-          c.fillStyle = '#17191c77'
-          c.fillRect(x, y, 2, 2)
-        }
-      }
-      // A curved double seam connects the suedette thumb to the palm.
-      for (let i = 0; i < 4; i++) {
-        c.strokeStyle = ['#080b11', '#575e68', '#101218', '#d3d7e2'][i]
-        c.lineWidth = [9, 5, 3, 1.8][i]
-        if (i === 3) c.setLineDash([5, 4])
-        c.beginPath()
-        const x = [60, 60, 56, 66][i]
-        c.moveTo(x, 34)
-        c.quadraticCurveTo(x - 14, 64, x, 94)
-        c.stroke()
-      }
-      // Surface-locked piping and a rubberised grip panel. A separate
-      // raised strip can float clear of the knuckle when seen edge-on.
-      for (const sign of [-1, 1]) {
-        const edge = 64 + sign * 21
-        c.fillStyle = '#141821'
-        c.fillRect(0, edge, w, sign * 44)
-        c.fillStyle = '#999ea6'
-        c.fillRect(0, edge, w, sign * 2)
-        c.fillStyle = '#c9cdd4'
-        for (let x = 4; x < 241; x += 10)
-          c.fillRect(x, edge - sign * 4, 6, sign * 1.5)
-      }
-    }),
+    roughness: 0.66,
+    normalMap: (suedeRelief ??= embossed(512, 256, suede)),
   })
-
   const dark = new T.MeshStandardMaterial({
     color: 0x0b0d13,
     roughness: 0.48,
@@ -965,6 +1120,8 @@ export function driversArms(mount, pivot, badges, getTeam) {
       team = getTeam()
       cloth.map?.dispose()
       cloth.map = gloveTexture(team, badges)
+      thumb.map?.dispose()
+      thumb.map = paint(512, 256, (c) => suede(c, false, swatch[team]))
     }
     // Recorded inputs are absolute so a paused or rewound frame can
     // be posed directly. Legacy clips only have the gear number.

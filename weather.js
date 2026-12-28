@@ -576,6 +576,9 @@ function atmosphere(day, storm) {
     col=mix(col,field*vec3(.53,.59,.69),.32*(1.-haze));
   `
     : `
+    // Set through the lower pass beside the summit. Sample below the
+    // daylight glare when forming the sunset silhouette.
+    field=textureLod(pano,vec2(skyUV.x+.124,clamp(.053+angle*.854,0.,.45)),.46).rgb;
     vec3 evening=mix(vec3(1.28,.56,.257),vec3(.445,.247,.243),smoothstep(.034,.29,d.y));
     evening=mix(evening,vec3(.046,.103,.224),smoothstep(.18,.82,d.y));
     float detail=dot(field,vec3(.28,.57,.15))+.57*dot(cloud,vec3(.28,.57,.15));

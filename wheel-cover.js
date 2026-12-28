@@ -103,13 +103,24 @@ export function coatDisc(m, wetFilm) {
        float insert=(1.-smoothstep(.001,.003+beadPx,recess))*
          (1.-smoothstep(.003,.012,beadPx));
        diffuseColor.rgb+=vec3(.064,.058,.052)*insert;
+       // The metal lock ring and the printed sidewall sit proud of
+       // the casing. The same atlas contains the motion-blurred print.
+       float ink=smoothstep(.086,.68,power)*labelArea;
+       float relief=(.27*insert+.14*ink)*(1.-smoothstep(.002,.008,beadPx));
       `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
        #include <roughnessmap_fragment>
-       roughnessFactor= mix(.534,.358-.081*yarn,cover) - wetFilm*.041-.126*insert;
+       roughnessFactor=mix(.493-.116*ink,.326-.1*yarn,cover)-wetFilm*.041-.149*insert;
+      `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+       #include <normal_fragment_maps>
+       normal=normalize(normal-vec3(dFdx(relief),dFdy(relief),0.));
       `,
         )
         .replace(

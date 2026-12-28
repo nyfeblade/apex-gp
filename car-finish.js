@@ -26,8 +26,8 @@ export const resin = `
          smoothstep(.36,.40,carbonPoint.y)*(1.-smoothstep(.54,.56,carbonPoint.y)) *
          smoothstep(-.61,-.52,carbonPoint.z)*(1.-smoothstep(-.41,-.38,carbonPoint.z));
   float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
-  outgoingLight *= (1.-fibre*.79*scoop) * mix(1.,.19,recess) * (1.+.61*twill);
-  outgoingLight /= 1.+(tray*5.1+fibre*(.76+2.94*face))*peak;
+  outgoingLight *= (1.-fibre*.79*scoop) * mix(1.,.19,recess) * (1.+.73*twill);
+  outgoingLight /= 1.+(tray*6.4+fibre*(.53+3.3*face))*peak;
 `
 
 export function coatings() {
@@ -47,26 +47,33 @@ export function coatings() {
         Math.sin(Math.PI * u) ** 0.68 * Math.sin(Math.PI * v) ** 0.32
       const strand = Math.cos(10 * Math.PI * u)
       const value = 32 + (warp ? 178 : 115) * shine + 19 * strand
-      fabric.fill(value, i, i + 3)
-      fabric[i + 3] = 255
+      // Pack the slopes of each curved bundle beside its brightness.
+      // Opposite slopes cancel in the mip chain as a car moves away.
+      const across = Math.cos(Math.PI * u) * 105 + 21 * strand
+      const along = Math.cos(Math.PI * v) * 43
+      fabric[i] = value
+      fabric[i + 1] = Math.round(127.5 + (warp ? across : along))
+      fabric[i + 2] = Math.round(127.5 + (warp ? along : across))
+      fabric[i + 3] = warp ? 255 : 0
       for (let k = 0; k < 4; k++) {
         seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
         flakes[i + k] = seed >>> 24
       }
     }
   const cloth = repeat(fabric, size)
-  cloth.repeat.set(34, 34)
+  cloth.repeat.set(30, 30)
+  cloth.rotation = Math.PI / 8
   const pearl = repeat(flakes, size)
   return {
     carbon(m) {
       m.map = cloth
       m.color.setHex(0x1e232b)
-      m.roughness = 0.363
-      m.metalness = 0.41
-      m.specularIntensity = 0.46
-      m.envMapIntensity = 0.55
-      m.clearcoat = 0.058
-      m.clearcoatRoughness = 0.196
+      m.roughness = 0.326
+      m.metalness = 0.32
+      m.specularIntensity = 0.36
+      m.envMapIntensity = 0.54
+      m.clearcoat = 0.112
+      m.clearcoatRoughness = 0.148
       m.onBeforeCompile = (shader) => {
         shader.vertexShader =
           'varying vec3 carbonPoint;\n' +
@@ -78,7 +85,7 @@ export function coatings() {
         `,
           )
         shader.fragmentShader =
-          'varying vec3 carbonPoint;\n' +
+          'varying vec3 carbonPoint; uniform mat3 normalMatrix;\n' +
           shader.fragmentShader
             .replace(
               '#include <map_fragment>',
@@ -88,22 +95,38 @@ export function coatings() {
             float tray=(1.-smoothstep(.119,.164,carbonPoint.y)) *
                smoothstep(-1.15,-.7,carbonPoint.z) * (1.-smoothstep(1.28,1.77,carbonPoint.z));
             float recess=tray*(1.-smoothstep(.55,.98,abs(carbonPoint.x)));
-            float twill = texture2D(map,vMapUv).r - .46;
-            diffuseColor.rgb *= .79 + 1.24*twill;
+            vec4 tow = texture2D(map,vMapUv);
+            vec3 eye = normalize(vViewPosition)*normalMatrix;
+            float direction = eye.x*eye.x-eye.z*eye.z;
+            float twill = tow.r-.46 + .18*direction*(tow.a-.5);
+            diffuseColor.rgb *= max(.18,.79+1.22*twill);
           `,
             )
             .replace(
               '#include <roughnessmap_fragment>',
               `
             #include <roughnessmap_fragment>
-            roughnessFactor += .213*tray-.226*twill;
+            roughnessFactor += .213*tray-.205*twill;
           `,
             )
             .replace(
               '#include <normal_fragment_maps>',
               `
             #include <normal_fragment_maps>
-            normal=normalize(normal+.033*vec3(-dFdx(twill),dFdy(twill),0.));
+            // Rotate from the bias cut back to the chassis UV axes.
+            vec2 tilt = mat2(.924,.383,-.383,.924)*(tow.gb-.5);
+            normal = normalize(normal - normalMatrix *
+              vec3(tilt, .47*tilt.x+tilt.y) * .109);
+          `,
+            )
+            .replace(
+              '#include <aomap_fragment>',
+              `
+            #include <aomap_fragment>
+            // Suppress broad skylight inside the loaded floor and ducts.
+            float cavity = mix(.31,1.,smoothstep(.06,.87,vColor.r));
+            reflectedLight.indirectSpecular *= cavity;
+            clearcoatSpecularIndirect *= cavity;
           `,
             )
             .replace(
@@ -152,12 +175,12 @@ export function coatings() {
     },
     paint(m, part, flow) {
       const halo = part === 'Halo'
-      m.metalness = halo ? 0.32 : 0.35
-      m.roughness = halo ? 0.295 : 0.254
+      m.metalness = halo ? 0.32 : 0.39
+      m.roughness = halo ? 0.275 : 0.217
       m.specularIntensity = 0.78
       m.clearcoat = halo ? 0.67 : 0.91
-      m.clearcoatRoughness = halo ? 0.199 : 0.126
-      m.envMapIntensity = halo ? 0.95 : 1.32
+      m.clearcoatRoughness = halo ? 0.183 : 0.094
+      m.envMapIntensity = halo ? 0.95 : 1.26
       // Station offsets, rake of the first joint, and fastener height.
       const seam = new T.Vector4(
         ...({
@@ -186,7 +209,13 @@ export function coatings() {
               '#include <color_fragment>',
               `
             #include <color_fragment>
-            vec4 grain=texture2D(pearlGrain,(mould.xz+mould.y*vec2(.764,.573))*4.)-.5;
+            // Independent scales for metallic pigment and the gently
+            // rippled lacquer. Both stay fixed to the mould under rotation.
+            vec2 sheet=mould.xz+mould.y*vec2(.764,.573);
+            vec4 grain=texture2D(pearlGrain,sheet*4.)-.5;
+            vec3 peel=texture2D(pearlGrain,sheet*.81).rgb-.5;
+            float chroma=max3(diffuseColor.rgb)-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
+            float pigment=smoothstep(.04,.46,chroma);
             vec2 joint=vec2(mould.z-seam.x-seam.z*(mould.y-seam.w),mould.z-seam.y);
             float dist=abs(joint.x)<abs(joint.y)?joint.x:joint.y;
             float pixel=max(.00032,fwidth(dist));
@@ -199,15 +228,24 @@ export function coatings() {
             float insert=1.-smoothstep(.001,.00134+aa,socket);
             float pin=min(1.,.006/aa)*smoothstep(.071,.101,abs(mould.x));
             float channel=max(line,pin*(ring-stud+insert));
-            diffuseColor.rgb=mix(diffuseColor.rgb*(1.+.074*grain.b), vec3(.27,.3,.34), stud*pin);
+            diffuseColor.rgb=mix(diffuseColor.rgb*(1.+.12*grain.b), vec3(.27,.3,.34), stud*pin);
             diffuseColor.rgb*=1.-.86*channel;
+          `,
+            )
+            .replace(
+              '#include <metalnessmap_fragment>',
+              `
+            #include <metalnessmap_fragment>
+            // Printed whites and dark vinyl have less metallic flake.
+            metalnessFactor*=.58+pigment*(.42+.1*grain.b);
+            metalnessFactor=mix(metalnessFactor,.83,stud*pin);
           `,
             )
             .replace(
               '#include <roughnessmap_fragment>',
               `
             #include <roughnessmap_fragment>
-            roughnessFactor+=.038*grain.w+.27*channel;
+            roughnessFactor+=.059*grain.w+.27*channel+.035*(1.-pigment);
           `,
             )
             .replace(
@@ -215,8 +253,20 @@ export function coatings() {
               `
             #include <clearcoat_normal_fragment_maps>
             #ifdef USE_CLEARCOAT
-              clearcoatNormal=normalize(clearcoatNormal+vec3(grain.rg*.015,0.));
+              vec3 ripple=normalMatrix*(peel*.019+grain.rgb*.012);
+              clearcoatNormal=normalize(clearcoatNormal+ripple);
             #endif
+          `,
+            )
+            .replace(
+              '#include <aomap_fragment>',
+              `
+            #include <aomap_fragment>
+            // Baked sky visibility was only applied to the pigment. Keep
+            // the reflected sky out of shadowed inlets and overlapping skins.
+            float skyVisibility=mix(.23,1.,smoothstep(.05,.86,vColor.r));
+            reflectedLight.indirectSpecular*=skyVisibility;
+            clearcoatSpecularIndirect*=skyVisibility;
           `,
             )
             .replace(

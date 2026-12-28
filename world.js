@@ -1,5 +1,5 @@
 import { growth, palmType, palmCrown, palmMap, scars } from './grove.js'
-import { riviera } from './riviera.js'
+import { facade, riviera } from './riviera.js'
 import { grandstand } from './grandstand.js'
 import { garageColor, pitExterior, sheet } from './pit-exterior.js'
 import { contactSurface } from './road-contact.js'
@@ -314,19 +314,27 @@ function skybox(scene, tex, pano) {
  vec3 d=normalize(v);
  float az=atan(d.x*sun.z-d.z*sun.x,d.x*sun.x+d.z*sun.z);
  float angle=asin(d.y);
- float altitude=.053+angle*.693;
+ // Register the photographed sun with the race light. The old vertical
+ // scale put the luminous disc in front of the mountain. Keep the
+ // panoramic valley tall away from the bright section of the ridge.
+ float ridge=smoothstep(.42,.998,cos(az));
+ float elevation=mix(.693,1.166,ridge);
+ float altitude=.053+angle*elevation;
  vec2 skyUV=vec2(fract(.599-az*.159155),clamp(altitude,0.,1.));
  vec3 field=textureLod(pano,skyUV,.46).rgb;
  vec3 cloud=textureLod(tex,vec2(fract(.597-az*.159155),clamp(.025+angle*.78,0.,1.)),.36).rgb;
  float dist=length(d-sun);
  float warm=exp(-dist*1.8);
- vec3 col=field*1.27+vec3(.03,.031,.033);
+ // A clearer upper sky and a bright, warm horizon. Preserve the original
+ // panorama in the weather shader so sunset and rain have their own light.
+ float zenith=smoothstep(.09,.54,d.y);
+ vec3 col=field*mix(vec3(1.27,1.32,1.40),vec3(.75,1.04,1.39),zenith)+vec3(.016,.019,.026);
  float air=smoothstep(.455,.666,altitude);
- float mist=(1.-smoothstep(-.02,.17,d.y))*.13;
+ float mist=(1.-smoothstep(-.02,.17,d.y))*.084;
  col=mix(col,vec3(.69,.77,.87),mist);
  col=mix(col,cloud*cloud*vec3(4.,4.47,5.6),.38*air);
  col=mix(col,vec3(.75,.83,.9),1.-smoothstep(-.03,.04,d.y));
- col+=vec3(1.,.76,.47)*(.032/(.005+dist*dist)+.24*warm);
+ col+=vec3(1.,.78,.53)*(.019/(.005+dist*dist)+.17*warm);
  col+=vec3(32.,31.,27.)*(1.-smoothstep(.008,.011,dist));
  gl_FragColor=vec4(col,1.);
  #include <tonemapping_fragment>
@@ -492,13 +500,19 @@ function roadMat(tex, film) {
       '#include <normal_fragment_maps>',
       T.ShaderChunk.normal_fragment_maps.replace(
         'mapN.xy *= normalScale;',
-        'mapN.xy *= normalScale; mapN.xy += (texture2D(raceN,vMapUv*.88).xy-.5)*1.55; mapN.xy *= 1.18-.23*polish-.68*tar; mapN.xy-=.069*normalScale*seamSlope;',
+        `mapN.xy *= normalScale;
+         mapN.xy += (texture2D(raceN,vMapUv*.88).xy-.5)*1.73;
+         // Tilt exposed aggregate towards the light, then polish the
+         // peaks down where the tyres run. Match the rotated stone UVs.
+         mapN.xy += (texture2D(raceN,pebbleUV).xy-.5)*pebbleRotation*(1.47*exposed);
+         mapN.xy *= 1.24-.34*polish-.64*tar;
+         mapN.xy-=.132*normalScale*seamSlope;`,
       ),
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-    roughnessFactor=clamp(roughnessFactor-.087*build-.115*polish-.031*tread+.73*(lines-.05)+side*.055-.29*tar+.047*launch+.10*age.r+.042*mottled.r-.044*resurfaced,.41,.95);`,
+    roughnessFactor=clamp(roughnessFactor-.062*build-.108*polish-.043*tread+.68*(lines-.05)+side*.078-.32*tar+.057*launch+.12*age.r+.087*mottled.r-.072*resurfaced+.082*stone-.094*scuff,.37,.95);`,
     )
     s.fragmentShader = s.fragmentShader.replace(
       '#include <map_fragment>',
@@ -526,7 +540,16 @@ function roadMat(tex, film) {
  float tread=1.-smoothstep(.091,.24,trail+.071*age.g);
  float traffic=clamp(1.+.85*rub.g+.64*rub.b-3.65*(striation-.061),.47,1.44);
  float load=.73+.73*pressure;
- float burn=1.-traffic*load*(.142*build+.196*polish+.151*tread*clamp(.58+1.6*rub.r,.08,1.));
+ // Overlapping front and rear contact patches drift apart on corner
+ // entry. Broad deposits survive minification at a driver's eye height.
+ float stagger=path+.31*sin(z*.059+.3)+.27*rub.r;
+ vec4 rake=texture2D(surfaceWear,vec2(.592*stagger,.018*z))-.5;
+ float other=abs(abs(stagger)-.806);
+ float scuff=(1.-smoothstep(.08,.34,other+.093*rake.a))*
+             clamp(.52+1.47*rake.r+.9*rake.g+.79*rake.b,.05,1.);
+ float groove=clamp(.49+rub.r+1.24*rub.g+1.17*rub.b,.03,1.);
+ float deposit=.168*build+.231*polish+.245*tread*groove+.24*scuff;
+ float burn=max(.175,1.-traffic*load*deposit);
  // Paired launch marks fade as the tyres hook up. Vary the slip angle
  // and mark length for each grid slot.
  float launch=0.;
@@ -544,9 +567,15 @@ function roadMat(tex, film) {
  }
  // The existing asphalt maps supply aggregate and pore lighting.
  // Break up the repeat with changes in binder colour and compaction.
- float fine=clamp(aggregate*9.8-.196,-.14,.28);
- vec3 surface=vec3(.994,.996,1.)*(t.g*.73+aggregate*1.28);
- float contrast=1.067+age.r*.388+age.g*.136+mottled.r*.218+1.85*(lines-.063);
+ // A second physical grain scale, rotated 37 degrees to break the
+ // underlying paving repeat. Use the same footprint for all three maps.
+ mat2 pebbleRotation=mat2(.8,.6,-.6,.8);
+ vec2 pebbleUV=pebbleRotation*vMapUv*2.31;
+ float exposed=clamp(.94+.41*mottled.r-.45*polish-.25*scuff,.25,1.);
+ float stone=clamp((texture2D(raceAsphalt,pebbleUV).g-.015)*32.,-.45,.92)*exposed;
+ float fine=clamp(aggregate*11.8-.22,-.20,.38)+.49*stone;
+ vec3 surface=vec3(1.016,1.,.988)*(t.g*.722+aggregate*1.33);
+ float contrast=1.045+age.r*.615+age.g*.173+mottled.r*.368+2.41*(lines-.063);
  vec3 tint=mix(vec3(1.047,1.012,.97),vec3(.936,.976,1.031),clamp(.48+.59*age.r+.33*mottled.r+.24*side,.0,1.));
  // Adjacent paving runs meet at narrow tar-filled joints. Repairs stop
  // at those joints and vary in length, tone and edge wear from run to run.
@@ -558,7 +587,7 @@ function roadMat(tex, film) {
  float margin=min(within,1.-within)/.239;
  float seam=(1.-smoothstep(.002,.012+dx,margin))*min(1.,.021/dx);
  float lengthwise=clamp(.57+age.r*1.85+.46*age.b+.76*mottled.a,.03,1.);
- float paving=1.-.061*smoothstep(.06,.46,within)+.043*fract(lane*.712+.54);
+ float paving=1.-.112*smoothstep(.06,.46,within)+.079*fract(lane*.712+.54);
  float cut=(z+.011*x+lane*8.9)*.023;
  float key=fract(floor(cut)*.71231+lane*.3871);
  float extent=1.3+7.7*fract(key*13.76);
@@ -568,12 +597,12 @@ function roadMat(tex, film) {
  float joins=(1.-smoothstep(.003,.019+dz,abs(ends)))*min(1.,.022/dz)*step(.39,key);
  vec2 seamSlope=vec2(sign(.5-within)*seam*lengthwise,sign(progress)*sign(ends)*joins);
  float tar=clamp(seam*lengthwise*.49+joins*(.335+.51*mottled.r),0.,.58);
- paving*=1.-resurfaced*(.165+.121*age.r+.068*age.g);
+ paving*=1.-resurfaced*(.223+.19*age.r+.096*age.g);
  // Loose grit and asphalt dust collect outside the racing line.
- float apron=1.-.32*side*side;
+ float apron=1.-.24*side*side;
  float loose=smoothstep(.61,.82,.5+mottled.a+.43*age.r)*smoothstep(.51,.84,.5+age.a);
  apron*=1.-.43*loose*side;
- diffuseColor.rgb*=surface*contrast*burn*tint*paving*apron*(1.-.73*launch);
+ diffuseColor.rgb*=surface*max(.24,contrast)*burn*tint*paving*apron*(1.-.79*launch);
  diffuseColor.rgb*=(1.+fine)*(1.-tar);
 
  `,
@@ -1260,6 +1289,7 @@ function stadium(scene, { walls: mass, banner, metal: bars }, tex, footprints) {
       envMapIntensity: 1.45,
     }),
   )
+  facade(glass.mat, 'pit')
   const { wind, audience, finish } = grandstand({
     Buff,
     mass,
@@ -3294,7 +3324,7 @@ export function environment(scene, tex) {
     lights = stadium(scene, mats, tex, footprints),
     desks = pitWall(scene, { Buff, cube, pole }),
     wheel = surroundings(scene, mats, tex, footprints)
-  scene.fog = new T.FogExp2(0xc3cccf, 0.00188)
+  scene.fog = new T.FogExp2(0xb8cddd, 0.00168)
   return {
     lights,
     roadY: mats.roadY,

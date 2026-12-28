@@ -229,6 +229,76 @@ function fittings() {
   )
 }
 
+// Cast the viewing ray through the window to an inset room. All bays
+// share the existing opaque batches. Reflections come from the circuit's
+// weather-dependent radiance probe, including when seen in a mirror.
+export function facade(material, kind) {
+  const stone = kind === 'stone'
+  const pit = kind === 'pit'
+  material.customProgramCacheKey = () => 'facade-' + kind
+  material.onBeforeCompile = (s) => {
+    const vary = 'varying vec4 bayEye;\n'
+    s.vertexShader =
+      vary +
+      s.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        vec3 toEye=cameraPosition-position;
+        vec3 right=vec3(-normal.z,0.,normal.x);
+        bayEye=vec4(dot(toEye,right),toEye.y,dot(toEye,normal),
+                    dot(position,normal));`,
+      )
+    s.fragmentShader =
+      vary +
+      s.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec2 bay=vMapUv*${pit ? 'vec2(4.,1.)' : '8.'};
+          vec2 footprint=fwidth(bay);
+          float detail=1.-smoothstep(.12,.55,max(footprint.x,footprint.y));
+          vec2 cell=fract(bay)-.5;
+          vec2 address=floor(bay);
+          // Vary the bays across separate facades, including when the
+          // window atlas wraps around a long hotel or pit building.
+          vec3 h=fract(vec3(address,floor(abs(bayEye.w)+.23))*vec3(.1031,.11369,.13787));
+          h+=dot(h,h.yzx+19.19);
+          vec2 seed=fract((h.xx+h.yz)*h.zy);
+          vec2 aperture=${stone ? 'vec2(.208,.285)' : 'vec2(.48,.465)'};
+          vec2 inside=1.-smoothstep(aperture-.48*footprint,aperture+.48*footprint+.002,abs(cell));
+          float pane=inside.x*inside.y*detail;
+          vec2 ray=-bayEye.xy/max(.15,abs(bayEye.z));
+          vec2 wall=(aperture-sign(ray)*cell)/max(abs(ray),vec2(.001));
+          float depth=min(.74,min(wall.x,wall.y));
+          vec2 room=cell+ray*depth;
+          float ceiling=step(wall.y,min(wall.x,.74))*step(.0,ray.y);
+          float trim=1.-smoothstep(.012,.021+footprint.x,abs(cell.x));
+          float occlusion=clamp(.38+.75*depth-.13*ceiling,.23,1.);
+          float blind=smoothstep(.31,.48,seed.y)*step(.5-cell.y,seed.x*.73);
+          float light=step(.864,seed.x)*step(.0,room.y)*(1.-trim);
+          vec3 shade=mix(vec3(.55,.7,.8),vec3(1.24,1.14,.94),seed.y);
+          vec3 interior=shade*mix(.54+.54*seed.x,1.,blind)*occlusion;
+          diffuseColor.rgb*=mix(vec3(1.),interior,pane);
+          diffuseColor.rgb*=1.-.42*pane*trim;
+          totalEmissiveRadiance+=vec3(.15,.091,.039)*pane*light*occlusion;
+          // Ambient shade below a projecting sill. Fade out the detail
+          // when a doorway projects to just a few pixels.
+          float sill=1.-smoothstep(.0,.19,.5-cell.y);
+          diffuseColor.rgb*=1.-detail*.36*sill;`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor=mix(roughnessFactor,.116+.112*seed.y,pane);`,
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+          metalnessFactor=mix(metalnessFactor,.23+.21*seed.x,pane);`,
+        )
+  }
+}
+
 export function riviera(
   scene,
   { Buff, makeMat, fill, steel, cube, soil, underTree, trimRuns },
@@ -242,6 +312,8 @@ export function riviera(
       envMapIntensity: 0.78,
     }),
   )
+  facade(masonry.mat, 'stone')
+  facade(glazing.mat, 'glass')
   const rail = new Buff(
     makeMat({
       map: fittings(),

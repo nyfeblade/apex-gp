@@ -35,12 +35,17 @@ function granules() {
   let seed = 387123
   const random = () =>
     (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-  for (let i = 0; i < 28500; i++) {
-    const cx = random() * W,
+  for (let i = 0; i < 27800; i++) {
+    // Larger rolls of pickup collect on the shoulders. Their wider
+    // patches survive minification in the external chase camera.
+    const roll = i < 310
+    const cx =
+        (roll ? 0.5 + (i % 2 ? 1 : -1) * (0.27 + random() * 0.18) : random()) *
+        W,
       cy = random() * H
     const scale = random() ** 4,
-      r = 0.54 + scale * 2.63,
-      len = 1.3 + random() * (3 + scale * 12)
+      r = roll ? 2.9 + random() * 5.7 : 0.54 + scale * 2.63,
+      len = roll ? 4 + random() * 19 : 1.3 + random() * (3 + scale * 12)
     const slant = (0.5 - cx / W) * 0.68 + random() * 0.26 - 0.13
     const mass = (0.3 + random() * 0.64) * (random() < 0.28 ? -0.58 : 1)
     for (let y = Math.ceil(cy - len); y < cy + len; y++) {
@@ -149,9 +154,9 @@ const surface = `
   float vent = (1.-smoothstep(.26,1.72+.26*footprint,abs(mark)))*stamp;
   vec2 chart = vec2(vMapUv.x, vMapUv.y + contactState.w);
   vec4 crumb = texture2D(grains,chart);
-  // At racing speed the angular average of this seeded grain field
-  // is 0.394. A locked wheel immediately reveals the local abrasion.
-  float swarf = mix(crumb.r,.394,spinBlur)-.314;
+  // At racing speed use the angular average of the seeded grain field.
+  // A locked wheel immediately reveals the local abrasion.
+  float swarf = mix(crumb.r,.404,spinBlur)-.314;
   float bloom = (crumb.a-.5)*stationary*crown;
   vec2 tread = chart*vec2(.79,3.);
   vec2 lanes = vec2(chart.x,chart.y*2.);
@@ -166,7 +171,7 @@ const surface = `
   float grain = texture2D(map,tread).g;
   float grit = clamp((grain-.027)*11.,-.26,.42);
   float shoulder = smoothstep(.44,.72,side) * (1.-smoothstep(.81,.985,side));
-  float rubberBuild = used * crown * (.67+shoulder*1.04+heat*.31);
+  float rubberBuild = sqrt(used)*crown*(.57+shoulder*1.15+heat*.31);
   float roadBand = crown * (.78 + .24*lines);
   float polish = smoothstep(.012,.19,used) * roadBand;
   float abrasion = swarf*rubberBuild;
@@ -195,23 +200,28 @@ const surface = `
   }
   // A fast slick carries longitudinal pickup and a circumferential
   // contact band where the loaded shoulder polishes the compound.
-  shade += rolling*1.84 + spinBlur*loaded*(.047+.54*used);
+  // Keep the circumferential polish visible on rotation. Separating
+  // the pressed shoulder from the shredded rubber gives two distinct
+  // highlight widths as the load and temperature rise over a stint.
+  float burnish=loaded*(.27+.49*heat+.24*used)*(1.-.72*water);
+  shade += rolling*2.14 + loaded*(.059+.46*used) - .27*burnish;
   shade *= 1.-.88*groove;
   diffuseColor.rgb *= max(.35,shade) * (1.-.28*water);
   diffuseColor.rgb += vec3(.005,.0043,.0032)*max(0.,abrasion);
 `
 const finish = `
   float mapped = texture2D(roughnessMap,tread).g;
-  float scatter = clamp(.422 + (mapped-.56)*(.55-.46*spinBlur)
-      + lines*.083 + .088*polish + .074*abrasion -.052*heat*crown
-      - .115*wall - .208*bloom - .094*vent + .104*lip, .244,.81);
+  float scatter = clamp(.419 + (mapped-.56)*(.55-.46*spinBlur)
+      + lines*.074 + .076*polish + .108*abrasion -.035*heat*crown
+      - .098*wall - .287*bloom - .094*vent + .104*lip, .244,.81);
   float roughnessFactor = mix(scatter,.25+.061*lines+.10*abrasion,water);
-  roughnessFactor = clamp(roughnessFactor-.29*rolling-.052*spinBlur*loaded+.38*groove,.18,.89);
+  roughnessFactor = clamp(roughnessFactor-.39*rolling-.093*burnish+.38*groove,.18,.89);
 `
 const normal = `
   vec3 mapN=texture2D(normalMap,tread).xyz*2.-1.;
   mapN.xy *= normalScale*(1.-.83*spinBlur);
-  mapN.xy += (crumb.gb*2.-1.)*rubberBuild*stationary*.34;
+  mapN.xy += (crumb.gb*2.-1.)*rubberBuild*stationary*.39;
+  mapN.x += rolling*(.19+.17*used);
   // A shallow bevel on the polished shoulder catches the strip lights.
   float bevel = smoothstep(-20.,-2.,mm)*(1.-smoothstep(2.,23.,mm));
   mapN.x += sign(vMapUv.x-.5)*(border*lip*.62 - bevel*.095);
@@ -248,12 +258,16 @@ export function slicks(wear) {
           .replace(
             '#include <opaque_fragment>',
             `
-            outgoingLight *= 1. - .815*groove;
+            // The lower carcass sees mostly asphalt. Ground-facing
+            // rubber stays shaded as the wheel revolves or changes camber.
+            float elevation=dot(nonPerturbedNormal,viewMatrix[1].xyz);
+            float contact=smoothstep(.54,.995,-elevation);
+            outgoingLight *= (1.-.815*groove)*(1.-.65*contact);
             #include <opaque_fragment>
           `,
           )
     }
-    m.customProgramCacheKey = () => 'gp-rubber-v3'
+    m.customProgramCacheKey = () => 'gp-rubber-v4'
     return {
       material: m,
       update(worn, temp, speed) {

@@ -100,7 +100,7 @@ export function shutter() {
       // A short sports shutter. Account for real elapsed simulation time
       // independently of the 30, 60 or 120 Hz output cadence.
       uniforms.exposure.value =
-        T.MathUtils.smoothstep(speed, 0, 0.22) * Math.min(0.9, 0.0056 / dt)
+        T.MathUtils.smoothstep(speed, 0, 0.22) * Math.min(0.9, 0.0042 / dt)
       road.multiplyMatrices(h.previous, camera.matrixWorld)
     }
     let n = 0

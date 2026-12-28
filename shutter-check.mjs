@@ -52,7 +52,9 @@ export function checkShutter() {
     for (const slot of [1, 2]) {
       const loss = slot === 1 ? 0 : 73 * dt
       capture(slot, 1, -loss)
-      assert(Math.abs(u.exposure.value * dt - 0.0056) < 1e-10)
+      // A 4.2 ms shutter exposes about 34 cm of road at 82 m/s.
+      // Keep it independent of the monitor refresh rate in both panes.
+      assert(Math.abs(u.exposure.value * dt - 0.0042) < 1e-10)
       assert.equal(u.vehicles.value, 1)
       projection(u.travel.value, 82 * dt)
       projection(u.movement.value[0], loss)

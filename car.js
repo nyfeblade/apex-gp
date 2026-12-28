@@ -460,9 +460,15 @@ export function garage(tex, roadY) {
             )
             break
           }
-          case 'Nose':
-            uv.push(0.5 + x / 0.68, 1 - (z + 2.81) / 2.24)
+          case 'Nose': {
+            // Keep the existing top artwork at scale. Extend the chart
+            // around the rolled edge so a stripe never folds back over
+            // itself or stretches across the nearly vertical flank.
+            const ny = g.attributes.normal.getY(i / 3)
+            const wrap = 1 + 0.65 * T.MathUtils.smoothstep(-ny, -0.26, 0.7)
+            uv.push(0.5 + (x * wrap) / 0.68, 1 - (z + 2.81) / 2.24)
             break
+          }
           case 'Fore':
             uv.push(
               0.5 + (x < 0 ? z + 1 : -(z + 1)) / 1.015,
@@ -808,6 +814,8 @@ export function garage(tex, roadY) {
           // A single camera blacks out a strip that the other eye can see.
           // Approximate binocular overlap only while looking through the visor.
           eyeMaterial = matt.Aero.clone()
+          // Cloning drops the shader that decodes the packed weave.
+          finish.carbon(eyeMaterial)
           eyeMaterial.transparent = true
           eyeMaterial.opacity = 0.46
           eyeMaterial.depthWrite = false

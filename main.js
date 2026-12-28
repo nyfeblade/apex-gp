@@ -182,12 +182,12 @@ async function init() {
   )
   circuitSun()
   const env = environment(scene, tex)
-  let key = new T.DirectionalLight(0xffe7c8, 2.55),
-    fill = new T.HemisphereLight(0xc9deff, 0xf1e8d9, 1.02)
-  let bounce = new T.DirectionalLight(0xfff4eb, 0.68)
+  let key = new T.DirectionalLight(0xffebce, 3.05),
+    fill = new T.HemisphereLight(0xc1d9ff, 0xe1d2c1, 0.9)
+  let bounce = new T.DirectionalLight(0xfff2df, 0.51)
   bounce.position.set(-5, 4, -2)
   scene.add(fill, key, key.target, bounce)
-  const farSun = new T.DirectionalLight(0xffe7c8, 3.12)
+  const farSun = new T.DirectionalLight(0xffebce, 3.58)
   farSun.target.position.set(338 * worldScale, 8, 29 * worldScale)
   const atlas = compactGPU ? 2048 : 4096
   farSun.shadow.mapSize.set(atlas, atlas)
@@ -1011,6 +1011,8 @@ async function init() {
         pane.audio.update(
           pane.frame,
           options.sound && !paused && !pane.frame.player.finish,
+          null,
+          pane.camera,
         )
       }
     }

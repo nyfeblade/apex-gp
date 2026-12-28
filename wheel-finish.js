@@ -37,6 +37,25 @@ export function hardwareFinish() {
     `,
         )
         .replace(
+          '#include <normal_fragment_maps>',
+          `
+    #include <normal_fragment_maps>
+    // Perforations pressed into the rubber grip, staggered across the
+    // high spots. Filter the holes before they drop below a pixel.
+    vec2 grip=vec2(abs(wheelPoint.x)+wheelPoint.z*.34,wheelPoint.y)*.295;
+    vec2 density=fwidth(grip);
+    if(machining.x>.64){
+      float fade=1.-smoothstep(.31,.79,max(density.x,density.y));
+      grip.x+=.5*mod(floor(grip.y),2.);
+      float hole=length(fract(grip)-.5);
+      float cavity=1.-smoothstep(.08,.235,hole);
+      float rim=1.-smoothstep(.0,.08,abs(hole-.23));
+      diffuseColor.rgb*=1.+fade*(.21*rim-.75*cavity);
+      roughnessFactor=clamp(roughnessFactor+fade*(.18*cavity-.14*rim),.25,.96);
+    }
+    `,
+        )
+        .replace(
           '#include <metalnessmap_fragment>',
           'float metalnessFactor=machining.y;',
         )
@@ -45,6 +64,10 @@ export function hardwareFinish() {
           `
       // Limit subpixel flashes from polished edges without lowering
       // contrast on the rest of the wheel during a steering movement.
+      // Occlusion beneath the curved finger pads. Coordinates follow
+      // the wheel even at full lock.
+      vec2 padDelta=vec2((abs(wheelPoint.x)-142.)*.95,wheelPoint.y-4.);
+      outgoingLight*=mix(.28,1.,smoothstep(31.,58.,length(padDelta)));
       float glare = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
       outgoingLight /= 1.+.45*max(0.,glare-.36);
       #include <opaque_fragment>
@@ -100,7 +123,11 @@ export function shellFinish(woven) {
         .replace(
           '#include <opaque_fragment>',
           `
-    outgoingLight*=seat*(1.+.45*fibre);
+    // Resin covers the diagonal weave. A shallow skim of reflected
+    // light over the tow crowns keeps the fibres distinct in the shade.
+    float skim=1.-max(0.,dot(normal,normalize(vViewPosition)));
+    outgoingLight*=seat*(1.+.66*fibre);
+    outgoingLight+=seat*(.13+.87*skim)*max(fibre,0.)*vec3(.024,.033,.041);
     #include <opaque_fragment>
     `,
         ),

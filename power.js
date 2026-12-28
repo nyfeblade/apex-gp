@@ -1,14 +1,25 @@
 // One 720-degree cycle contains six ignition pulses. The exhaust, intake
 // and wall reflections share a running clock. It never restarts on a shift.
 // Generated at 10,800 rpm, then resampled in the audio thread by the browser.
+export const referenceRPM = 10800
 export function combustion(ctx) {
   const hz = 44100,
-    period = 490,
+    period = (hz * 120) / referenceRPM,
     cycles = 727,
     N = period * cycles
   const buffer = ctx.createBuffer(2, N, hz)
   const banks = [buffer.getChannelData(0), buffer.getChannelData(1)]
   const firing = [1, 0.8, 0.95, 0.685, 1.13, 0.825]
+  // Precompute the impulse envelope once for all 4,362 sparks.
+  const response = new Float32Array(238),
+    turbulence = new Float32Array(238)
+  for (let j = 0; j < response.length; j++) {
+    response[j] =
+      Math.exp(-j / 13) -
+      0.214 * Math.exp(-j / 64) +
+      0.14 * Math.sin(j * 0.208) * Math.exp(-j / 59)
+    turbulence[j] = 0.76 * Math.exp(-j / 26)
+  }
   // The same ignition event reaches both ears with slightly different delays.
   for (let cycle = 0; cycle < cycles; cycle++) {
     for (let n = 0; n < 6; n++) {
@@ -19,11 +30,9 @@ export function combustion(ctx) {
         Math.floor(
           ((n + (bank ? 0.049 : -0.032)) * period) / 6 + Math.random() * 4,
         )
-      for (let j = 0; j < 238; j++) {
-        const pulse = Math.exp(-j / 13) - 0.214 * Math.exp(-j / 64)
-        const gas = (Math.random() - 0.5) * 0.76 * Math.exp(-j / 26)
-        const tail = 0.14 * Math.sin(j * 0.208) * Math.exp(-j / 59)
-        const sound = amplitude * (pulse + gas + tail)
+      for (let j = 0; j < response.length; j++) {
+        const sound =
+          amplitude * (response[j] + (Math.random() - 0.5) * turbulence[j])
         for (let k = 0; k < 2; k++) {
           let a = banks[k]
           let i = when + j + N + (k === bank ? 0 : 3)
@@ -35,9 +44,19 @@ export function combustion(ctx) {
       }
     }
   }
-  for (let k = 0; k < 2; k++) {
-    const a = buffer.getChannelData(k)
-    for (let i = 0; i < a.length; i++) a[i] = Math.tanh(a[i] * 1.37) * 0.62
+  // Cylinder imbalance gives the collector quieter half- and first-order
+  // pulses. Vary their strength over successive cycles, while keeping
+  // their phase locked to ignition across the loop boundary.
+  const pressure = Float32Array.from({ length: period }, (_, j) => {
+    const phase = (2 * Math.PI * j) / period
+    return 0.19 * Math.sin(phase) + 0.1 * Math.sin(phase * 2)
+  })
+  for (let i = 0; i < N; i += period) {
+    const load = 0.65 + 0.7 * Math.random()
+    for (const a of banks) {
+      for (let j = 0; j < period; j++)
+        a[i + j] = Math.tanh((a[i + j] + load * pressure[j]) * 1.37) * 0.62
+    }
   }
   return buffer
 }
@@ -105,6 +124,17 @@ export function shiftImpulses(ctx) {
     return out
   }
   return {
+    // Combustion resumes under load. The exhaust collector rings at a
+    // different pitch from the paddle and the gearbox casing.
+    bark: strike(
+      0.129,
+      [
+        [107, 0.88, 0.026, 126],
+        [262, 0.65, 0.014, 298],
+        [720, 0.34, 0.01, 434],
+      ],
+      0.018,
+    ),
     switch: strike(
       0.032,
       [
@@ -125,4 +155,33 @@ export function shiftImpulses(ctx) {
       0.0105,
     ),
   }
+}
+
+// The cast kerb has one joint per 1.56 m. Store 28 joints at 43.68 m/s
+// (one second of road) so an audio-rate loop carries both axle strikes
+// even when the car crosses several joints in a single rendered frame.
+export const kerbSpeed = 28 * 1.56
+export function kerbStrikes(ctx) {
+  const hz = ctx.sampleRate
+  const out = ctx.createBuffer(1, hz, hz)
+  const samples = out.getChannelData(0)
+  let seed = 2813
+  const random = () =>
+    (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (let i = 0; i < 28; i++) {
+    const height = 0.68 + 0.32 * random()
+    for (const axle of [0, 3.525]) {
+      const start = Math.round(((i * 1.56 + axle) * hz) / kerbSpeed)
+      const pitch = (axle ? 97 : 137) * (0.94 + random() * 0.12)
+      for (let j = 0; j < 0.052 * hz; j++) {
+        const t = j / hz
+        const weight = Math.min(1, t * 2500) * Math.exp(-t * 117) * height
+        const ring = Math.sin(2 * Math.PI * t * pitch)
+        const clack = Math.sin(2 * Math.PI * t * pitch * 4.17)
+        samples[(start + j) % hz] +=
+          weight * (0.68 * ring + 0.27 * clack + (random() - 0.5) * 0.3)
+      }
+    }
+  }
+  return out
 }
