@@ -11,6 +11,7 @@ export function finish(renderer, raceScene, raceCam) {
   })
   const pass = new T.Scene(),
     pCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2)
+  const minSize = new T.Vector2(1, 1)
   let visor
   const shutterState = shutter()
   const zeroVisor = new T.Vector4()
@@ -50,7 +51,12 @@ export function finish(renderer, raceScene, raceCam) {
     fragmentShader: `
  uniform vec4 visorState,sensor,exhaust[2];
  uniform sampler2D src,depth,waterFilm; uniform float wet;
- uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,sunny,pixel,strong,taps;
+ uniform vec2 dims; uniform vec3 solar; uniform float nearPlane,focus,mount,sunny,pixel;
+ #ifdef DRIVING
+ const float drama=0.,lens=0.,pan=0.,strong=1.,taps=10.;
+ #else
+ uniform float drama,lens,pan,strong,taps;
+ #endif
  varying vec2 screenUV;
  ${exposureShader}
  float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
@@ -82,7 +88,7 @@ export function finish(renderer, raceScene, raceCam) {
    vec3 diff=abs(edge-center);
    float weight=.6*smoothstep(.03,.21,max(max(diff.r,diff.g),diff.b));
    gl_FragColor=vec4(film(mix(center,edge,weight)),1.);
-   #include <colorspace_fragment>
+   gl_FragColor=sRGBTransferOETF(gl_FragColor);
    return;
  }
  vec2 q=screenUV-.5;
@@ -206,13 +212,78 @@ export function finish(renderer, raceScene, raceCam) {
  c=mix(vec3(dot(c,vec3(.23,.68,.09))),c,1.027);
  c+=vec3(.0019,.0024,.0031);
  gl_FragColor=vec4(c,1.);
- #include <colorspace_fragment>
+ gl_FragColor=sRGBTransferOETF(gl_FragColor);
  gl_FragColor.rgb+=(n-.5)*.012;
  }`,
   })
-  pass.add(new T.Mesh(new T.PlaneGeometry(2, 2), shader))
+  // The driving camera never uses cinematic focus or panning. Fold
+  // these constants into the exact same shader before compiling it.
+  // This keeps the full aperture, AO, exposure and colour samples.
+  const driving = new T.ShaderMaterial({
+    uniforms: u,
+    depthWrite: false,
+    depthTest: false,
+    vertexShader: shader.vertexShader,
+    defines: { DRIVING: 1 },
+    fragmentShader: shader.fragmentShader,
+  })
+  const screen = new T.Mesh(new T.PlaneGeometry(2, 2), shader)
+  pass.add(screen)
+  // Both paths encode the grade to sRGB once, before grain. When
+  // rendering below native size, resample that display-ready image on
+  // the GPU instead of reallocating the browser's visible canvas.
+  const graded = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const output = new T.Scene()
+  const copy = new T.ShaderMaterial({
+    depthWrite: false,
+    depthTest: false,
+    uniforms: { source: { value: graded.texture } },
+    vertexShader: shader.vertexShader,
+    fragmentShader: `uniform sampler2D source;
+      varying vec2 screenUV;
+      void main(){gl_FragColor=texture2D(source,screenUV);}`,
+  })
+  output.add(new T.Mesh(screen.geometry, copy))
+  const warm = new T.Scene()
+  warm.add(
+    new T.Mesh(screen.geometry, driving),
+    new T.Mesh(screen.geometry, shader),
+  )
+  renderer.compile(output, pCam)
+  renderer.compile(warm, pCam)
+  const previous = renderer.getRenderTarget()
+  renderer.setRenderTarget(graded)
+  renderer.compile(warm, pCam)
+  renderer.setRenderTarget(previous)
+  // compile() queues links, but Three normally defers uniform and attribute
+  // discovery to the first actual draw. Resolve both output variants now
+  // while the garage loads, before the GPU has a queue of race frames.
+  for (const material of [copy, shader, driving]) {
+    const programs = renderer.properties.get(material).programs
+    for (const program of programs.values()) {
+      program.getUniforms()
+      program.getAttributes()
+    }
+  }
+
+  function present(scale, w, h) {
+    if (scale >= 1) {
+      renderer.render(pass, pCam)
+      return
+    }
+    graded.setSize(w, h)
+    renderer.setRenderTarget(graded)
+    renderer.render(pass, pCam)
+    renderer.setRenderTarget(null)
+    renderer.render(output, pCam)
+  }
   // Use one output colour space throughout. A switch to direct rendering
   // would force every visible material to link again on a camera cut.
+  render.prepareVisor = () => {
+    if (visor) return
+    visor = visorFilm(renderer)
+    visor({ time: 0, speed: 0, seat: 0, exposure: 0, intensity: 0 }, 16 / 9, 2)
+  }
   render.prepare = (objects, shadow) => {
     const previous = renderer.getRenderTarget()
     let materials
@@ -249,6 +320,7 @@ export function finish(renderer, raceScene, raceCam) {
         programs.add(currentProgram)
       for (const map of [
         uniforms?.scarMap?.value,
+        uniforms?.mistNoise?.value,
         uniforms?.field?.value,
         m.map,
         m.bumpMap,
@@ -307,12 +379,16 @@ export function finish(renderer, raceScene, raceCam) {
     const scene = shot?.scene ?? raceScene,
       cam = shot?.camera ?? raceCam
     u.drama.value = shot && !shot.studio ? 1 : 0
-    renderer.getDrawingBufferSize(u.dims.value)
+    renderer
+      .getDrawingBufferSize(u.dims.value)
+      .multiplyScalar(scale)
+      .floor()
+      .max(minSize)
     // Render only the pixels in this viewport. Each half gets its own depth,
     // motion blur and lens pass without sampling across the divider.
     u.dims.value.y = Math.max(1, Math.round(u.dims.value.y * viewportHeight))
     let { x: w, y: h } = u.dims.value
-    const full = quality === 2 && scale >= 0.96
+    const full = quality === 2
     const samples = full ? 4 : 0
     if (samples !== target.samples) {
       target.dispose()
@@ -322,9 +398,10 @@ export function finish(renderer, raceScene, raceCam) {
     renderer.setRenderTarget(target)
     renderer.render(scene, cam)
     renderer.setRenderTarget(null)
+    screen.material = shader
     if (quality === 0 && playing && !replay) {
       u.taps.value = 0
-      renderer.render(pass, pCam)
+      present(scale, w, h)
       return
     }
     const p = V().copy(cam.position).addScaledVector(sun, 1200).project(cam)
@@ -395,14 +472,15 @@ export function finish(renderer, raceScene, raceCam) {
       shot && quality > 0
         ? 24
         : focus || replay
-          ? scale < 0.8
+          ? !full && scale < 0.8
             ? 10
             : 14
-          : scale < 0.8
-            ? 5
-            : full
-              ? 10
+          : full
+            ? 10
+            : scale < 0.8
+              ? 5
               : 7
+    if (full && !focus && !replay && !shot && !pan) screen.material = driving
     u.pixel.value = 0.5 / Math.tan(cam.fov * 0.008726646)
     const rain = mount && !shot && playing && scene.userData.rainLens
     u.wet.value = rain ? 1 : 0
@@ -412,6 +490,6 @@ export function finish(renderer, raceScene, raceCam) {
     }
     u.visorState.value.copy(cam.userData.visor || zeroVisor)
     if (!mount || shot || cam.near !== 0.161) u.visorState.value.set(0, 0, 0, 0)
-    renderer.render(pass, pCam)
+    present(scale, w, h)
   }
 }

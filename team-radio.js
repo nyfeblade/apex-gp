@@ -31,17 +31,19 @@ export function teamRadio(audio, options) {
     audio.radio(false)
     caption.hidden = true
   }
-  function audible() {
+  // Only Story supplies a chapter. Guard loading, speech and delayed
+  // playback here, including profiles saved with the old Voice setting.
+  function audible(r) {
     return (
-      options.engineer !== 0 &&
-      options.engineer !== 1 &&
+      r?.chapter &&
+      options.engineer === 2 &&
       options.sound &&
       options.effects &&
       audio.ctx
     )
   }
-  function load() {
-    if (audible() && !decoding)
+  function load(r) {
+    if (audible(r) && !decoding)
       decoding = decodeClip(audio.ctx, DATA.story.radio).catch(() => {
         decoding = null
         return null
@@ -52,8 +54,8 @@ export function teamRadio(audio, options) {
     panel.hidden = true
     decide = engineer(options)
     lastText = ''
-    if (r && audible()) {
-      if (!r.solo) load()
+    if (r && audible(r)) {
+      if (!r.solo) load(r)
       // Some engines populate the list asynchronously on the first call.
       globalThis.speechSynthesis?.getVoices()
     }
@@ -103,15 +105,15 @@ export function teamRadio(audio, options) {
     caption.replaceChildren(speaker, message)
     caption.hidden = false
     timer = setTimeout(stop, (duration + 0.24) * 1000)
-    if (audible()) {
+    if (audible(r)) {
       const stamp = transmission
       if (!clip) return speak(line, stamp)
-      load()
+      load(r)
       decoding.then((buffer) => {
         if (
           stamp !== transmission ||
           caption.hidden ||
-          !audible() ||
+          !audible(r) ||
           audio.ctx.state !== 'running'
         )
           return
@@ -184,9 +186,5 @@ export function teamRadio(audio, options) {
     panel.classList.toggle('onTarget', met)
     panel.hidden = !!p.pit
   }
-  function brief(line) {
-    stop()
-    if (audible()) speak(line, transmission)
-  }
-  return { reset, update, stop, brief }
+  return { reset, update, stop }
 }

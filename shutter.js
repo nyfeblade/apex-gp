@@ -119,6 +119,13 @@ export function shutter() {
       const a = world.elements,
         b = last.world.elements
       delta.set(a[12] - b[12], a[13] - b[13], a[14] - b[14])
+      // The ellipsoid tested below has a maximum radius of 4.35 m.
+      // A centre farther behind the eye cannot win a visible pixel.
+      if (centres[n].z > 4.36) {
+        last.world.copy(world)
+        last.actor = actor
+        continue
+      }
       if (valid && last.actor === actor && delta.length() < 0.68 + 110 * dt) {
         motion[n]
           .multiplyMatrices(h.previous, last.world)

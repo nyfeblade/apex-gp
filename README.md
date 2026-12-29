@@ -8,11 +8,11 @@ Use a WebGL 2 browser with hardware acceleration. The hosted menu accepts a laun
 
 ## Setting up Ultra
 
-Open **Settings → Graphics → Ultra** for live mirrors, wet reflections, heat haze and close-up visor effects. The desktop **Pixel budget** limits the scene to Auto, 1440p or 4K within your native resolution. **Frame target** offers 60, 90 and 120 fps. The game measures display cadence and adapts the scene resolution and sampling when it misses frames. The HUD stays sharp. Performance depends on the device, display, browser and field of view.
+Open **Settings → Graphics → Ultra** for live mirrors, wet reflections, heat haze and close-up visor effects. The desktop **Pixel budget** limits the scene to Auto, 1440p or 4K within your native resolution. **Frame target** offers 60, 90 and 120 fps. With **Render scale → Adaptive** the game measures display cadence, adjusts scene resolution after repeated missed frames and waits before retrying a resolution that stuttered. **Fixed** holds the selected pixel budget within the native screen size, even when frame rate falls. Both Ultra modes keep 4× multisampling and full ambient occlusion and shutter sampling. The HUD stays sharp. Performance depends on the device, display, browser and field of view.
 
 In single-player, press **I** or **D-pad down** to open the wheel menu. Check tire temperatures across the tread, individual brake temperatures, power unit heat and remaining life. Use **U** or **D-pad up** to select front brake bias, engine map or next tires. Adjust with **comma / period** or **D-pad left / right**. Close the panel to restore normal pit shortcuts. Use **V**, or **Y / Triangle** while the panel is open, to peel the visor film.
 
-Use **Attack** for brief passes. Sustained heat costs power and can end a race with full damage enabled. **Save** cools the power unit faster. Select **Settings → Race engineer** for captions or voice. Live advice uses an installed English voice where available and falls back to text. Helmet breathing has its own switch.
+Use **Attack** for brief passes. Sustained heat costs power and can end a race with full damage enabled. **Save** cools the power unit faster. Only Story has spoken dialogue and team radio. **Settings → Race engineer → Story voice** keeps captions in all other modes. Choose **Captions** for text-only radio everywhere, or **Off** to hide radio calls. Live Story advice uses an installed English voice where available. Helmet breathing has its own switch.
 
 ## Two players on one screen
 

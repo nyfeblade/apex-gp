@@ -242,7 +242,17 @@ export function marshals(scene) {
       cloth,
     })
   }
-  return (r) => {
+  // All thirty stations share the same shaders and maps. Include the
+  // hidden cloth and both lit panels in the incident warm-up.
+  update.prepare = (preview) => {
+    preview.add(
+      posts[0].staff.clone(),
+      new T.Mesh(screen, yellow),
+      new T.Mesh(screen, green),
+    )
+  }
+  return update
+  function update(r) {
     for (const [
       j,
       { s, root, face, person, spine, head, upper, fore, grip, staff, cloth },

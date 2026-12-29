@@ -71,17 +71,13 @@ const scene = new T.Scene(),
   loader = new T.TextureLoader()
 const tex = {},
   timer = performance.now()
-// Resize the WebGL backing store only once per change. The HTML instruments
-// remain native resolution and the camera projection stays in CSS pixels.
+// Resizing a visible WebGL canvas can stall until the GPU drains. Only
+// change its backing store for a new screen size or pixel budget. The
+// frame pacer changes the offscreen scene and grading passes together.
 let scale = 1,
   nativeRatio = 1,
   redraw = true
 const pacer = frameBudget()
-function applySize() {
-  renderer.setDrawingBufferSize(innerWidth, innerHeight, nativeRatio * scale)
-  redraw = true
-  pacer.clear()
-}
 function sizes() {
   cam.aspect = innerWidth / Math.max(1, innerHeight)
   cam.updateProjectionMatrix()
@@ -99,9 +95,16 @@ function sizes() {
   )
   scale = 1
   pacer.reset()
-  applySize()
+  if (
+    renderer.getPixelRatio() !== nativeRatio ||
+    renderer.domElement.width !== Math.floor(innerWidth * nativeRatio) ||
+    renderer.domElement.height !== Math.floor(innerHeight * nativeRatio)
+  )
+    renderer.setDrawingBufferSize(innerWidth, innerHeight, nativeRatio)
+  redraw = true
 }
 function paceFrames(dt) {
+  if (options.quality === 2 && options.fixedPixels) return
   const pixels = innerWidth * innerHeight * nativeRatio ** 2
   const next = pacer.step(
     document.hidden ? 0 : dt,
@@ -110,10 +113,7 @@ function paceFrames(dt) {
     pixels,
     compactGPU,
   )
-  if (Math.abs(next - scale) > 0.005) {
-    scale = next
-    applySize()
-  }
+  scale = next
 }
 addEventListener('resize', sizes)
 sizes()
@@ -1108,11 +1108,18 @@ async function init() {
   let rainPrepared = false
   function prepareShower() {
     rainPrepared = true
-    const steps = [rainTexture, () => rainTread(true), () => rainTread(false)]
+    const steps = [
+      () => conditions.prepareRain(post),
+      () => renderer.initTexture(rainTexture()),
+      () => renderer.initTexture(rainTread(true)),
+      () => renderer.initTexture(rainTread(false)),
+      post.prepareVisor,
+    ]
     const next = () => {
       if (!steps.length) return
       const job = () => {
-        renderer.initTexture(steps.shift()())
+        if (renderer.getContext().isContextLost()) return
+        steps.shift()()
         next()
       }
       if (window.requestIdleCallback)
@@ -1122,7 +1129,6 @@ async function init() {
     next()
   }
   function draw(now) {
-    scene.userData.renderScale = scale
     requestAnimationFrame(draw)
     if (!split.poll(now)) input.pad.poll(now)
     unlock.hidden = !(
@@ -1161,6 +1167,7 @@ async function init() {
     redraw = false
     if (playing && !still && !film.active()) paceFrames(dt)
     else pacer.clear()
+    scene.userData.renderScale = scale
     let lookingBack = false
     if (!paused && !screening) time += dt
     if (split.onTrack()) return drawSplit(still ? 0 : dt, still)
@@ -1337,20 +1344,25 @@ async function init() {
   const prepareDamage = () => {
     if (renderer.getContext().isContextLost()) return
     const preview = hero.damagePreview()
+    flags.prepare(preview)
     // The first sparks typically appear just before the strike, with the
     // first marks and smoke following it. Compile the hidden batches too.
     for (const mesh of contactLayer.children) preview.add(mesh.clone(false))
-    // Depth passes for detached textured panels use the reversed
-    // winding of the shadow camera, including when the panel flips.
-    const printed = preview.children.find((o) => o.material.map)
-    let shadow
+    // Detached panels and trackside geometry can introduce a different
+    // shadow program when they first enter the moving light's frustum.
+    // Prime the winding variants for both bare and painted surfaces.
+    const printed = preview.children.find((o) => o.material?.map)
+    const shadow = new T.Group()
     if (printed) {
-      const depth = new T.MeshDepthMaterial({
-        map: printed.material.map,
-        side: T.BackSide,
-        depthPacking: T.RGBADepthPacking,
-      })
-      shadow = new T.Mesh(printed.geometry, depth)
+      for (const map of [null, printed.material.map])
+        for (const side of [T.FrontSide, T.BackSide, T.DoubleSide]) {
+          const depth = new T.MeshDepthMaterial({
+            map,
+            side,
+            depthPacking: T.RGBADepthPacking,
+          })
+          shadow.add(new T.Mesh(printed.geometry, depth))
+        }
     }
     post.prepare(preview, shadow)
   }

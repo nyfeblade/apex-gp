@@ -58,47 +58,55 @@ function wetTrack(dry, projection, texture, shimmer, reflection, moisture) {
         '#include <metalnessmap_fragment>',
         `
       #include <metalnessmap_fragment>
-      float filmNoise=.75*waterNoise(worldRoad.xz*.41)+.25*waterNoise(worldRoad.xz*2.34);
-      float pool=smoothstep(.27,.81,filmNoise)*(1.-.66*build);
       float depthRain=distance(worldRoad,cameraPosition);
-      float swept=1.-smoothstep(1.,3.35,abs(racepath));
-      // The same low spots used by the simulation in footprint().
-      float phaseM=trackM*${((2 * Math.PI) / length).toFixed(11)};
-      float drainage=smoothstep(.45,1.,sin(phaseM*37.+x*.41)*cos(phaseM*19.));
-      float standing=clamp(moisture.x*(.96+.28*drainage-moisture.y*swept),0.,1.);
-      pool=mix(pool,1.,drainage*.62);
-      float damp=clamp(standing*(1.2+pool*.31),.0,1.);
-      pool*=smoothstep(.12,.67,standing);
-      diffuseColor.rgb*=mix(vec3(1.),vec3(.42,.45,.49)*(1.-pool*.43),damp);
-      roughnessFactor=mix(roughnessFactor,mix(.44,.195,pool),damp);
-      metalnessFactor=mix(metalnessFactor,.055,damp);
+      float pool=0.,damp=0.;
+      if(moisture.x>0.){
+        float filmNoise=.75*waterNoise(worldRoad.xz*.41)+.25*waterNoise(worldRoad.xz*2.34);
+        pool=smoothstep(.27,.81,filmNoise)*(1.-.66*build);
+        float swept=1.-smoothstep(1.,3.35,abs(racepath));
+        // The same low spots used by the simulation in footprint().
+        float phaseM=trackM*${((2 * Math.PI) / length).toFixed(11)};
+        float drainage=smoothstep(.45,1.,sin(phaseM*37.+x*.41)*cos(phaseM*19.));
+        float standing=clamp(moisture.x*(.96+.28*drainage-moisture.y*swept),0.,1.);
+        pool=mix(pool,1.,drainage*.62);
+        damp=clamp(standing*(1.2+pool*.31),.0,1.);
+        pool*=smoothstep(.12,.67,standing);
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.42,.45,.49)*(1.-pool*.43),damp);
+        roughnessFactor=mix(roughnessFactor,mix(.44,.195,pool),damp);
+        metalnessFactor=mix(metalnessFactor,.055,damp);
+      }
     `,
       )
       .replace(
         '#include <opaque_fragment>',
         `
-      vec3 away=normalize(cameraPosition-worldRoad);
-      float fresnel=pow(1.-abs(away.y),3.);
-      vec4 reflected=rainMatrix*vec4(worldRoad,1.);
-      vec2 uvWater=.5+.5*reflected.xy/max(.01,reflected.w);
-      float border=min(min(uvWater.x,uvWater.y),min(1.-uvWater.x,1.-uvWater.y));
-      vec2 chop=texture2D(raceN,vMapUv*.47).xy-.5;
-      vec2 speck=vec2(0.);
-      if(depthRain<12. && moisture.z>.02){
-        vec2 rainUV=mat2(.866,.5,-.5,.866)*worldRoad.xz;
-        speck=moisture.z*(drops(rainUV*4.75)+drops(worldRoad.xz*6.)*.62)*(1.-smoothstep(3.,12.,depthRain));
+      if(moisture.x>0.||moisture.z>.02){
+        vec3 away=normalize(cameraPosition-worldRoad);
+        float fresnel=pow(1.-abs(away.y),3.);
+        vec4 reflected=rainMatrix*vec4(worldRoad,1.);
+        vec2 uvWater=.5+.5*reflected.xy/max(.01,reflected.w);
+        float border=min(min(uvWater.x,uvWater.y),min(1.-uvWater.x,1.-uvWater.y));
+        vec2 chop=texture2D(raceN,vMapUv*.47).xy-.5;
+        vec2 speck=vec2(0.);
+        if(depthRain<12. && moisture.z>.02){
+          vec2 rainUV=mat2(.866,.5,-.5,.866)*worldRoad.xz;
+          speck=moisture.z*(drops(rainUV*4.75)+drops(worldRoad.xz*6.)*.62)*(1.-smoothstep(3.,12.,depthRain));
+        }
+        vec2 wiggle=(chop+speck*.11)*vec2(.027,.089);
+        uvWater=clamp(uvWater+wiggle*(1.45-pool),.002,.998);
+        float blade=.012-.008*pool;
+        vec3 waterSky=vec3(.245,.31,.375);
+        vec3 mirrorColour=waterSky;
+        if(reflectionAmount>0.){
+          vec3 colourWet=texture2D(wetImage,uvWater).rgb*.42;
+          colourWet+=.29*texture2D(wetImage,uvWater+vec2(0.,blade)).rgb;
+          colourWet+=.29*texture2D(wetImage,uvWater-vec2(0.,blade)).rgb;
+          float valid=reflectionAmount*smoothstep(0.,.055,border)*(1.-smoothstep(24.,62.,depthRain));
+          mirrorColour=mix(waterSky,colourWet,valid);
+        }
+        float film=clamp((.08+.48*fresnel)*(.58+pool*.68),.04,.61);
+        outgoingLight=mix(outgoingLight,mirrorColour,film*damp)+length(speck)*.021;
       }
-      vec2 wiggle=(chop+speck*.11)*vec2(.027,.089);
-      uvWater=clamp(uvWater+wiggle*(1.45-pool),.002,.998);
-      float blade=.012-.008*pool;
-      vec3 colourWet=texture2D(wetImage,uvWater).rgb*.42;
-      colourWet+=.29*texture2D(wetImage,uvWater+vec2(0.,blade)).rgb;
-      colourWet+=.29*texture2D(wetImage,uvWater-vec2(0.,blade)).rgb;
-      float valid=reflectionAmount*smoothstep(0.,.055,border)*(1.-smoothstep(24.,62.,depthRain));
-      vec3 waterSky=vec3(.245,.31,.375);
-      vec3 mirrorColour=mix(waterSky,colourWet,valid);
-      float film=clamp((.08+.48*fresnel)*(.58+pool*.68),.04,.61);
-      outgoingLight=mix(outgoingLight,mirrorColour,film*damp)+length(speck)*.021;
       #include <opaque_fragment>
     `,
       )
@@ -510,60 +518,62 @@ function showers(scene) {
     let n = 0,
       close = 0,
       exposure = 0
-    for (const c of r?.cars || []) {
-      if (c.cleared || c.finish || c.v < 4 || n + particles > positions.count)
-        continue
-      const { p, f, u } = road(c.s, c.x)
-      const distance = p.distanceToSquared(cam.position)
-      if (distance > 118 * 118) continue
-      f.negate().applyAxisAngle(
-        u,
-        -(c.angle || 0) - (c.slip || 0) - (c.rotation || 0),
-      )
-      const filmSpeed = c.v * Math.min(1, Math.sqrt((c.water ?? water) * 1.28))
-      if (filmSpeed < 4) continue
-      if (distance < 61 * 61 && close < 32)
-        fans.car(close++, p, f, filmSpeed, c.id ?? 0)
-      if (c !== r.player && distance < 38 * 38) {
-        const dx = p.x - cam.position.x,
-          dz = p.z - cam.position.z
-        const rear = -(dx * f.x + dz * f.z),
-          side = Math.abs(dx * f.z - dz * f.x)
-        if (rear > 0)
-          exposure = Math.max(
-            exposure,
-            (1 - T.MathUtils.smoothstep(rear, 6, 36)) *
-              (1 - T.MathUtils.smoothstep(side, 1, 2.75 + rear * 0.075)),
+    if (spray.visible)
+      for (const c of r?.cars || []) {
+        if (c.cleared || c.finish || c.v < 4 || n + particles > positions.count)
+          continue
+        const { p, f, u } = road(c.s, c.x)
+        const distance = p.distanceToSquared(cam.position)
+        if (distance > 118 * 118) continue
+        f.negate().applyAxisAngle(
+          u,
+          -(c.angle || 0) - (c.slip || 0) - (c.rotation || 0),
+        )
+        const filmSpeed =
+          c.v * Math.min(1, Math.sqrt((c.water ?? water) * 1.28))
+        if (filmSpeed < 4) continue
+        if (distance < 61 * 61 && close < 32)
+          fans.car(close++, p, f, filmSpeed, c.id ?? 0)
+        if (c !== r.player && distance < 38 * 38) {
+          const dx = p.x - cam.position.x,
+            dz = p.z - cam.position.z
+          const rear = -(dx * f.x + dz * f.z),
+            side = Math.abs(dx * f.z - dz * f.x)
+          if (rear > 0)
+            exposure = Math.max(
+              exposure,
+              (1 - T.MathUtils.smoothstep(rear, 6, 36)) *
+                (1 - T.MathUtils.smoothstep(side, 1, 2.75 + rear * 0.075)),
+            )
+        }
+        // Match the car's seed across split-screen, culling and replay
+        // cuts. Follow the recent arc of road, not just the nose angle.
+        const start = ((c.id ?? 0) % 32) * 70 * 4
+        identities.array.set(
+          trailSeeds.subarray(start, start + particles * 4),
+          n * 4,
+        )
+        const behind = road(c.s - 13, c.x)
+          .p.sub(p)
+          .multiplyScalar(1 / 13)
+        // Wake sign selects the tyre. Its magnitude normalizes the spray
+        // density across particle budgets.
+        for (let j = 0; j < particles; j++) {
+          positions.setXYZW(n, p.x, p.y, p.z, filmSpeed)
+          tangent.lerpVectors(
+            f,
+            behind,
+            0.41 + trailSeeds[start + j * 4 + 2] * 0.56,
           )
+          wakes.setXYZW(
+            n++,
+            tangent.x,
+            tangent.y,
+            tangent.z,
+            (j % 2 ? 1 : -1) * (30 / particles),
+          )
+        }
       }
-      // Match the car's seed across split-screen, culling and replay
-      // cuts. Follow the recent arc of road, not just the nose angle.
-      const start = ((c.id ?? 0) % 32) * 70 * 4
-      identities.array.set(
-        trailSeeds.subarray(start, start + particles * 4),
-        n * 4,
-      )
-      const behind = road(c.s - 13, c.x)
-        .p.sub(p)
-        .multiplyScalar(1 / 13)
-      // Wake sign selects the tyre. Its magnitude normalizes the spray
-      // density across particle budgets.
-      for (let j = 0; j < particles; j++) {
-        positions.setXYZW(n, p.x, p.y, p.z, filmSpeed)
-        tangent.lerpVectors(
-          f,
-          behind,
-          0.41 + trailSeeds[start + j * 4 + 2] * 0.56,
-        )
-        wakes.setXYZW(
-          n++,
-          tangent.x,
-          tangent.y,
-          tangent.z,
-          (j % 2 ? 1 : -1) * (30 / particles),
-        )
-      }
-    }
     fans.commit(close)
     lens.time = time
     lens.speed = r?.player?.v || 0
@@ -834,5 +844,11 @@ export function weather(
     rain.animate(cam, r, time, dt, quality, intensity, waterLevel)
     water.render(cam, r, time, waterLevel > 0.045 ? quality : 0)
   }
-  return { update }
+  function prepareRain(post) {
+    if (!rain) return
+    // Shader variants for the first shower are hidden on a dry start.
+    post.prepare(rain.spray)
+    post.prepare(rain.lines)
+  }
+  return { update, prepareRain }
 }

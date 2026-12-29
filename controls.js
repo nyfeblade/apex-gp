@@ -60,6 +60,7 @@ export const options = {
   quality: mobile ? 1 : 2,
   resolution: 0,
   frameTarget: 60,
+  fixedPixels: 0,
   sound: 1,
   camera: 1,
   paint: 0,
@@ -552,7 +553,10 @@ export function controls(api) {
           if (k === 'weather' && v !== 3 && options.compound > 2)
             options.compound = 1
           refresh()
-          if (['quality', 'frameTarget', 'resolution'].includes(k)) api.resize()
+          if (
+            ['quality', 'frameTarget', 'resolution', 'fixedPixels'].includes(k)
+          )
+            api.resize()
           if (k === 'sound') api.audio()
           if (k === 'music') api.music()
           const top = $('article').scrollTop
@@ -912,7 +916,7 @@ export function controls(api) {
       row('Sound', 'sound', ['Off', 'On'])
       level('Effects', 'effects', 85)
       level('Music', 'music', 70)
-      row('Race engineer', 'engineer', ['Off', 'Captions', 'Voice'])
+      row('Race engineer', 'engineer', ['Off', 'Captions', 'Story voice'])
       row('Helmet breathing', 'breath', ['Off', 'On'])
       row('Race music', 'battleMusic', ['Events', '+ Battles', 'Continuous'])
       row('Cutscenes', 'scenes', ['Off', 'Short', 'Full'])
@@ -931,10 +935,14 @@ export function controls(api) {
         'With steering assist off, Fine softens small movements. All three settings allow full steering travel.',
       )
       row('Graphics', 'quality', ['Low', 'High', 'Ultra'])
-      if (options.quality === 2)
+      if (options.quality === 2) {
+        row('Render scale', 'fixedPixels', ['Adaptive', 'Fixed'])
         para(
-          'Ultra adds live reflections, visor detail and heat haze. Resolution adapts to frame time.',
+          options.fixedPixels
+            ? 'Fixed holds full resolution within the pixel budget. Frame rate can drop in heavy traffic.'
+            : 'Adaptive adjusts resolution to meet the frame target. Ultra keeps 4× anti-aliasing, reflections and visor effects.',
         )
+      }
       if (options.quality === 2 && !mobile)
         row('Pixel budget', 'resolution', ['Auto', '1440p', '4K'])
       row('Frame target', 'frameTarget', ['60', '90', '120'], [60, 90, 120])

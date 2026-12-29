@@ -342,7 +342,9 @@ function skybox(scene, tex, pano) {
  }`,
     }),
   )
-  sky.renderOrder = -5
+  // The dome writes no depth. Let the circuit and cars reject hidden
+  // sky fragments before sampling both panoramas.
+  sky.renderOrder = 5000
   scene.add(sky)
   return sky
 }

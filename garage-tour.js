@@ -242,7 +242,6 @@ export function weekendStage(renderer, factory, options, post, radio, audio) {
     session.selected = (i + 3) % 3
     const text = briefing(session.selected, session.grid, session.round.weather)
     find('p').textContent = text
-    radio.brief(text)
     host
       .querySelectorAll('nav button')
       .forEach((b, n) =>
@@ -251,7 +250,7 @@ export function weekendStage(renderer, factory, options, post, radio, audio) {
   }
   function arrive(round, grid, go, cancel) {
     const profile = careerProfile()
-    if (options.sound) audio.init()
+    radio.stop()
     factory.wet(round.weather === 2)
     session = { round, grid, go, cancel, selected: grid ? 1 : 0, launch: 0 }
     host.hidden = false

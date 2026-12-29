@@ -8,14 +8,20 @@ export function frameBudget() {
     steady = 0,
     limit = 60,
     misses = 0,
-    cooled = false
+    time = 0
+  // A few clean seconds at a lower cost do not prove that the previous
+  // resolution is affordable. Remember failures at each 5% step.
+  const retry = new Float64Array(21),
+    failures = new Uint8Array(21)
   function clear() {
     total = count = steady = misses = 0
   }
   function reset() {
     clear()
     fast = 0
-    cooled = false
+    time = 0
+    retry.fill(0)
+    failures.fill(0)
     limit = 60
   }
   function step(dt, scale, target, pixels, compact) {
@@ -32,32 +38,38 @@ export function frameBudget() {
       }
     }
     const goal = Math.min(limit, target || 60)
-    total += Math.min(dt, 0.05)
+    time += dt
+    total += Math.min(dt, 2 / goal)
     if (dt > 1.35 / goal) misses++
     ++count
-    if (total < (scale === 1 ? 0.63 : 1.15)) return scale
+    if (total < (time < 4 ? 0.62 : 1.1)) return scale
     const load = (total * goal) / count,
       miss = misses / count
+    const late = misses
     total = count = misses = 0
     const floor = Math.min(
       1,
       Math.max(0.52, Math.sqrt((compact ? 305000 : 505000) / pixels)),
     )
-    let next = scale
-    if (load > 1.13 || miss > 0.13) {
-      const safe = scale * Math.min(0.92, Math.sqrt(1 / load))
-      // Drop multisampling first and reserve the deepest cut for sustained stalls.
-      if (scale >= 0.96) cooled = true
-      next = Math.max(floor, Math.floor(20 * safe) / 20)
+    // Ignore a single long task. Only repeated misses or consistently
+    // slow delivery justify resizing both the canvas and the MSAA target.
+    if ((late >= 3 && miss > 0.04) || load > 1.075) {
       steady = 0
-    } else if (load < 1.032 && miss < 0.04 && scale < 1) {
-      // Give the GPU a longer recovery window before re-enabling 4x MSAA.
-      if (++steady >= (cooled && scale >= 0.84 ? 7 : 3)) {
-        next = Math.min(1, Math.round((scale + 0.12) * 100) / 100)
+      if (scale <= floor) return scale
+      const bin = Math.ceil(scale * 20)
+      failures[bin] = Math.min(3, failures[bin] + 1)
+      retry[bin] = time + 18 * 2 ** (failures[bin] - 1)
+      const safe = scale * Math.min(0.96, Math.sqrt(1 / load))
+      return Math.max(floor, Math.floor(20 * safe) / 20)
+    }
+    if (load < 1.02 && miss < 0.02 && scale < 1) {
+      const bin = Math.floor(scale * 20) + 1
+      if (++steady >= (failures[bin] ? 4 : 2) && time >= retry[bin]) {
         steady = 0
+        return bin / 20
       }
     } else steady = 0
-    return Math.min(1, next)
+    return scale
   }
   return { clear, reset, step }
 }
