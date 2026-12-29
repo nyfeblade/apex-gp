@@ -314,6 +314,10 @@ async function init() {
       actor.root.visible = false
       scene.add(actor.root)
       fleet.set(n, actor)
+      // Rivals have batched carbon and a separate paint shader. The
+      // player's damage preview cannot warm these two program variants.
+      // All opponents share them, including on split-screen starts.
+      if (fleet.size === 1) post.prepare(actor.damagePreview())
     }
     return fleet.get(n)
   }
