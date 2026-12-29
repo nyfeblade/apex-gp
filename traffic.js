@@ -115,6 +115,10 @@ export function follow(c, near) {
 // Tactical choices persist between reactions. A driver can defend once
 // on the approach. With overlap, maintaining a car width takes precedence.
 export function traffic(confidence, level) {
+  // Each driver remembers only the approaches they actually witnessed.
+  // One observation per braking zone, relative to the inside of the turn.
+  // A local rival may face two drivers with opposite passing habits.
+  const memory = new Map()
   let defense = 0,
     release = 0,
     reset = 0,
@@ -125,6 +129,33 @@ export function traffic(confidence, level) {
     const { s, v } = c
     const approach = corner(s + v * 1.36)
     const turn = -Math.sign(approach)
+    let habit = 0
+    if (turn && Math.abs(approach) > 0.006 && !c.flag && v > 25) {
+      for (const [a, d] of near) {
+        if (!a.human || !contender(c, a) || d < -26 || d > -2) continue
+        const record = memory.get(a)
+        const side = a.x - c.x
+        if (
+          record &&
+          d < -9 &&
+          a.v > v - 1 &&
+          Math.abs(side) < 3.3 &&
+          Math.abs(record.score) > 1.35
+        )
+          habit = Math.sign(record.score)
+        if (
+          d < -13 ||
+          Math.abs(side) < 1.1 ||
+          a.v < v - 0.3 ||
+          s < (record?.next ?? 0)
+        )
+          continue
+        memory.set(a, {
+          score: (record?.score ?? 0) * 0.65 + turn * Math.sign(side),
+          next: s + 115,
+        })
+      }
+    }
     if (c.flag || s > release || c.attack) defense = 0
     if (
       !defense &&
@@ -133,7 +164,7 @@ export function traffic(confidence, level) {
       s > 155 &&
       s > reset &&
       v > 36 &&
-      confidence > 0.23 &&
+      confidence > (habit ? 0.08 : 0.23) &&
       Math.abs(approach) > 0.006 &&
       c.pressure < 0.075 &&
       Math.abs(corner(s)) < 0.0045 &&
@@ -147,7 +178,7 @@ export function traffic(confidence, level) {
           Math.abs(a.x - c.x) < 3.3,
       )
     ) {
-      defense = turn
+      defense = turn * (habit || 1)
       release = s + v * 1.1
       reset = s + v * 2.3
     }

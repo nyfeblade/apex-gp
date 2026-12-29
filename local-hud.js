@@ -10,7 +10,7 @@ import { failures, corners } from './damage.js'
 import { format } from './hud.js'
 
 const colors = ['#ff3047', '#56d6ff']
-const compound = ['#ff5465', '#ffda51', '#f6f7ff']
+const compound = ['#ff5465', '#ffda51', '#f6f7ff', '#2ce096', '#489aff']
 const two = (n) => String(n).padStart(2, '0')
 const out = (p) => !!(p.finish || p.retired || p.timedOut)
 const time = (t) => (t ? format(t) : '–:––.–––')

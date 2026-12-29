@@ -31,11 +31,13 @@ const words = [
   '%',
   'APEX GP',
   'STANDBY',
+  'I',
 ]
 const cells = new Map()
 const white = new T.Color(0xe8f6ff).multiplyScalar(1.38),
   amber = new T.Color(0xffc537).multiplyScalar(1.29),
   mint = new T.Color(0x32ffbc).multiplyScalar(1.31),
+  blue = new T.Color(0x218fff).multiplyScalar(1.3),
   red = new T.Color(0xff4230).multiplyScalar(1.53),
   cold = new T.Color(0xb0c5d0),
   ink = new T.Color(0x0a0d12),
@@ -69,6 +71,7 @@ function fontPlate() {
       ),
     )
     c.fillRect(0, 412, 72, 52)
+    add('W', 170, 396, 170, 68, '72px tall')
     cells.set('', [0.021, 0.044, 0.046, 0.076])
   })
 }
@@ -181,7 +184,7 @@ export function driverDisplay(pivot, lamps) {
     const brake = clamp(Math.round(p.pressure * 64) || 0, 0, 64)
     const lap = clamp((Math.floor(p.laps) || 0) + (p.finish ? 0 : 1), 1, 999)
     const rank = clamp(Math.round(p.rank) || 1, 1, 99)
-    const compound = clamp(Math.round(p.compound ?? 1), 0, 2)
+    const compound = clamp(Math.round(p.compound ?? 1), 0, 4)
     const mode = p.retired
       ? 'OFF'
       : p.pit
@@ -247,9 +250,9 @@ export function driverDisplay(pivot, lamps) {
     quad(0, 294, 640, 3, faded)
     quad(215, 304, 4, 54, steel)
     quad(421, 304, 4, 54, steel)
-    const tyre = compound === 0 ? red : compound === 1 ? amber : white
+    const tyre = [red, amber, white, mint, blue][compound]
     quad(10, 307, 47, 48, tyre)
-    caption(['S', 'M', 'H'][compound] || 'M', 33, 331, 99, 46, ink)
+    caption(['S', 'M', 'H', 'I', 'W'][compound] || 'M', 33, 331, 99, 46, ink)
     number(temp, 116, 332, 29, 54, temp > 114 ? amber : white)
     caption('°C', 183, 332, 90, 42)
     caption('P', rank >= 10 ? 278 : 296, 332, 114, 49)

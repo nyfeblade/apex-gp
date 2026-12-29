@@ -6,7 +6,10 @@ import { gridCode } from './grid.js'
 
 const schedule = [1, 3, 2, 4, 0, 5]
 const conditions = [0, 1, 2, 0, 1, 0]
-const weatherNames = ['Clear', 'Sunset', 'Rain']
+const weatherNames = ['Clear', 'Sunset', 'Rain', 'Showers']
+// Keep existing first-season forecasts. Returning teams at the coast
+// have a live crossover from slicks to grooved tyres and back.
+const forecast = (s, i) => (i === 2 && s.history?.length ? 3 : conditions[i])
 const points = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 const distances = [3, 5, 12]
 const levels = ['Club', 'Pro', 'Elite']
@@ -14,6 +17,25 @@ const driver = 7
 const storeKey =
   'apex-gp-championship-v1-' + (short[0] === 'VEL' ? 'original' : 'team')
 const recorded = new WeakSet()
+const openingTarget = 36
+const seasonLength = schedule.length
+const rating = (n) => Math.min(100, Math.max(0, Math.round(n)))
+function validResult(r) {
+  return (
+    r &&
+    Array.isArray(r.grid) &&
+    gridCode(r.grid) &&
+    Array.isArray(r.finish) &&
+    gridCode(r.finish) &&
+    Number.isInteger(r.out) &&
+    r.out >= 0 &&
+    r.out < 4096 &&
+    (r.contacts === undefined ||
+      (Array.isArray(r.contacts) &&
+        r.contacts.length === 12 &&
+        r.contacts.every((n) => Number.isInteger(n) && n >= 0 && n <= 100)))
+  )
+}
 
 // Only store the source results, never the computed leaderboard. Each round
 // records both teammates under the roster selected on the first visit.
@@ -29,15 +51,18 @@ function validSeason(s) {
     (!s.grid || (Array.isArray(s.grid) && gridCode(s.grid))) &&
     Array.isArray(s.rounds) &&
     s.rounds.length <= schedule.length &&
-    s.rounds.every(
-      (r) =>
-        r &&
-        Array.isArray(r.grid) &&
-        gridCode(r.grid) &&
-        Array.isArray(r.finish) &&
-        gridCode(r.finish) &&
-        Number.isInteger(r.out),
-    )
+    s.rounds.every(validResult) &&
+    (s.history === undefined ||
+      (Array.isArray(s.history) &&
+        s.history.every(
+          (h) =>
+            h &&
+            Number.isInteger(h.paint) &&
+            names[h.paint] &&
+            Array.isArray(h.rounds) &&
+            h.rounds.length === seasonLength &&
+            h.rounds.every(validResult),
+        )))
   )
 }
 
@@ -86,7 +111,7 @@ function roundOf(s) {
   return {
     round: index + 1,
     layout: schedule[index],
-    weather: conditions[index],
+    weather: forecast(s, index),
     paint: s.paint,
     laps: s.laps,
     difficulty: s.difficulty,
@@ -136,11 +161,22 @@ export function saveRound(r) {
   for (const c of result) {
     if (c.retired || c.timedOut) out |= 1 << c.id
   }
+  // Only store per-car contact counts. A rail scrape, door-to-door rub
+  // or simulated incident after classification cannot create a rivalry.
+  const contacts = Array(12).fill(0)
+  for (const hit of r.incidents ?? []) {
+    if (!hit.wall && hit.force >= 2 && hit.ids?.includes(driver)) {
+      const other = hit.ids.find((id) => id !== driver)
+      if (Number.isInteger(other) && other >= 0 && other < 12)
+        contacts[other] = Math.min(100, contacts[other] + 1)
+    }
+  }
   const round = {
     grid: pending.grid,
     finish: result.map((c) => c.id),
     out,
     snapshot,
+    contacts,
   }
   if (!store({ ...s, rounds: [...s.rounds, round], grid: null })) return false
   recorded.add(r)
@@ -208,6 +244,188 @@ function standings(s) {
 export function championshipPoints() {
   const season = read()
   return season ? standings(season) : null
+}
+
+// Derive the career from committed races. A reload, a standings visit or
+// reopening a qualifying result can never award the same points twice.
+function profile(s) {
+  const past = s.history ?? []
+  let reputation = 45
+  const trust = names.map(() => 50)
+  const tension = Array(12).fill(0)
+  const history = []
+  let contract = names.map(() => openingTarget)
+  let latest
+  for (const season of [...past, s]) {
+    const { paint, rounds } = season
+    const roster = entryList(paint)
+    const mate = roster.findIndex((e, i) => i !== driver && e[3] === paint)
+    const rivals = roster
+      .map((_, id) => id)
+      .filter((id) => id !== driver && id !== mate)
+    // Grid IDs move with the player at a constructor change. Ratings
+    // follow a driver by their constructor and car number instead.
+    const seat = roster.map(
+      ([, , num, team]) => 2 * team + numbers[team].indexOf(num),
+    )
+    const board = standings(season)
+    let change = 0,
+      contacts = 0,
+      poles = 0,
+      shared = 0
+    for (const round of [
+      ...rounds,
+      ...(season.grid ? [{ grid: season.grid }] : []),
+    ]) {
+      const grid = round.grid.indexOf(driver)
+      const front = grid === 0 ? 3 : grid <= 2 ? 2 : grid <= 5 ? 1 : 0
+      const was = reputation
+      if (grid === 0) poles++
+      reputation = rating(reputation + front)
+      // In qualifying there is no finishing order yet. Grid neighbours
+      // carry into the race as drivers worth watching.
+      for (const id of rivals) {
+        const key = seat[id]
+        const gap = Math.abs(grid - round.grid.indexOf(id))
+        const encounter = round.contacts?.[id] ?? 0
+        const classified =
+          round.finish && !(round.out & ((1 << driver) | (1 << id)))
+        const split = classified
+          ? Math.abs(round.finish.indexOf(driver) - round.finish.indexOf(id))
+          : 12
+        tension[key] = rating(
+          tension[key] * 0.89 +
+            Math.max(0, 4 - gap) * 2 +
+            Math.max(0, 4 - split) * 4 +
+            Math.min(2, encounter) * 22,
+        )
+      }
+      if (round.finish) {
+        const position = round.finish.indexOf(driver)
+        const dnf = !!(round.out & (1 << driver))
+        const scoredTogether =
+          !dnf &&
+          position < 10 &&
+          round.finish.indexOf(mate) < 10 &&
+          !(round.out & (1 << mate))
+        if (scoredTogether) shared++
+        const clash = round.contacts?.[mate] ?? 0
+        contacts = round.contacts?.reduce((sum, n) => sum + n, 0) ?? 0
+        // Traffic incidents measure exposure, never assign blame.
+        trust[paint] = rating(
+          trust[paint] +
+            (clash
+              ? -Math.min(22, clash * 12)
+              : scoredTogether
+                ? 6
+                : dnf
+                  ? -2
+                  : 1),
+        )
+        const gain = dnf
+          ? -5
+          : [9, 7, 6, 5, 4, 3, 2, 1, 0, -1, -2, -3][position]
+        const recovery = !dnf && grid - position >= 3 ? 2 : 0
+        reputation = rating(
+          reputation + gain + recovery + (contacts === 0 && !dnf ? 1 : 0),
+        )
+      }
+      change = reputation - was
+    }
+    const opponent = rivals.sort(
+      (a, b) => tension[seat[b]] - tension[seat[a]],
+    )[0]
+    const { points, wins, rank } = board.player
+    const target = contract[paint]
+    const complete = rounds.length === seasonLength
+    const met = points >= target
+    if (complete) {
+      const adjustment = met ? 5 : -3
+      const after = rating(reputation + adjustment)
+      change += after - reputation
+      reputation = after
+      trust[paint] = rating(trust[paint] + (met ? 7 : -4))
+    }
+    if (season !== s) {
+      history.push({
+        season: history.length + 1,
+        team: paint,
+        rank,
+        points,
+        wins,
+        target,
+      })
+      // A team that finished higher asks more of its next driver.
+      contract = names.map(
+        (_, i) => 84 - board.teams.find((t) => t.id === i).rank * 12,
+      )
+      for (let i = 0; i < tension.length; i++)
+        tension[i] = Math.round(tension[i] * 0.6)
+      continue
+    }
+    const offers = []
+    const fallback = board.teams
+      .slice()
+      .reverse()
+      .find((team) => team.id !== paint).id
+    const terms = board.teams.map((team) => {
+      const renewal = team.id === paint
+      const reference = Math.round((trust[team.id] - 50) / 6)
+      const required =
+        team.id === fallback
+          ? 0
+          : Math.max(15, 94 - 11 * team.rank - (met ? 6 : 0) - reference)
+      const eligible = renewal ? met : reputation >= required
+      if (complete && eligible) offers.push(team.id)
+      return {
+        team: team.id,
+        required,
+        target: 84 - 12 * team.rank,
+        renewal,
+        eligible,
+      }
+    })
+    latest = {
+      season: past.length + 1,
+      reputation,
+      change,
+      team: paint,
+      teamName: names[paint],
+      teammate: roster[mate][0],
+      relationship: trust[paint],
+      shared,
+      rival: roster[opponent][0],
+      rivalry: tension[seat[opponent]],
+      contacts,
+      target,
+      points,
+      wins,
+      poles,
+      met,
+      offers,
+      terms,
+      history,
+    }
+  }
+  return latest
+}
+export function careerProfile() {
+  const s = read()
+  return s ? profile(s) : null
+}
+export function acceptOffer(paint) {
+  const current = read()
+  if (!current || !profile(current).offers.includes(paint)) return false
+  const { laps, difficulty, rounds } = current
+  const next = {
+    paint,
+    laps,
+    difficulty,
+    seed: Math.floor(Math.random() * 65535),
+    rounds: [],
+    history: [...(current.history ?? []), { paint: current.paint, rounds }],
+  }
+  return validSeason(next) && store(next)
 }
 
 const two = (n) => String(n).padStart(2, '0')
@@ -309,7 +527,15 @@ function header(root, s, board, mode) {
       : mode === 'done'
         ? 'Final standings'
         : 'Round ' + two(i + 1) + '  /  06'
-  caption.append(node('small', '', line))
+  caption.append(
+    node(
+      'small',
+      '',
+      mode === 'new'
+        ? line
+        : 'Season ' + two((s.history?.length ?? 0) + 1) + '   /   ' + line,
+    ),
+  )
   const last = mode === 'done'
   const title = last
     ? board.player.rank === 1
@@ -357,7 +583,7 @@ function header(root, s, board, mode) {
     slot.append(
       node('b', '', marker),
       node('span', '', titleOf(track)),
-      node('em', 'weather' + conditions[j], weatherNames[conditions[j]]),
+      node('em', 'weather' + forecast(s, j), weatherNames[forecast(s, j)]),
     )
     if (current) slot.setAttribute('aria-current', 'step')
     rail.append(slot)
@@ -447,6 +673,166 @@ function standingsTable(s, stats, tab) {
   return table
 }
 
+function contractBanner(cont, p, mode) {
+  const band = node('section', 'tourContract')
+  band.setAttribute('aria-label', 'Career progress')
+  const target = node('div')
+  const goal =
+    mode === 'new'
+      ? 'First contract'
+      : p.met
+        ? 'Target met'
+        : mode === 'done'
+          ? 'Target missed'
+          : 'Season target'
+  const title = node('div', 'contractTitle')
+  title.append(
+    node('small', '', goal),
+    node('b', '', p.points + ' / ' + p.target + ' pts'),
+  )
+  const meter = node('div', 'contractMeter')
+  const fill = node('i')
+  fill.style.width = Math.min(100, (100 * p.points) / p.target) + '%'
+  meter.append(fill)
+  target.append(title, meter)
+  const badge = node('div', 'contractRep')
+  const sign = p.change > 0 ? '+' : ''
+  badge.append(node('small', '', 'Reputation'), node('b', '', p.reputation))
+  if (p.change)
+    badge.append(node('span', p.change < 0 ? 'loss' : '', sign + p.change))
+  band.append(target, badge)
+  cont.append(band)
+}
+
+function careerView(p, session) {
+  const panel = node('section', 'careerSheet')
+  const pair = node('div', 'careerPair')
+  for (const [label, name, value, note] of [
+    ['Teammate', p.teammate, p.relationship, 'Trust'],
+    ['Rival', p.rival, p.rivalry, 'Rivalry'],
+  ]) {
+    const box = node('div')
+    const caption = node('div')
+    caption.append(
+      node('small', '', label),
+      node('span', '', note + ' ' + value),
+    )
+    box.append(caption, node('b', '', name))
+    pair.append(box)
+  }
+  const complete = session.rounds.length === seasonLength
+  panel.append(pair)
+  const outcome = p.met
+    ? 'Renewal secured.'
+    : complete
+      ? 'Your contract has expired.'
+      : 'Earn ' + (p.target - p.points) + ' more points to secure a renewal.'
+  panel.append(
+    node(
+      'p',
+      'tourNote',
+      outcome +
+        ' Strong qualifying, clean finishes and places gained raise your reputation.',
+    ),
+  )
+  const relation = session.rounds.length
+    ? (p.contacts
+        ? 'Last race  ·  ' +
+          p.contacts +
+          (p.contacts === 1 ? ' contact' : ' contacts')
+        : 'Last race  ·  No car contact') +
+      '   /   ' +
+      p.shared +
+      (p.shared === 1 ? ' double points finish' : ' double points finishes')
+    : 'Double points build trust and help you rejoin a former team. Close grids, tight finishes and contact build rivalries.'
+  panel.append(node('p', 'tourNote', relation))
+  const teams = node('table', 'tourBoard contractTerms')
+  const columns = teams.createTHead().insertRow()
+  for (const label of ['Next season', 'Requirement', 'Target'])
+    columns.append(node('th', '', label))
+  const body = teams.createTBody()
+  for (const t of p.terms) {
+    const row = body.insertRow()
+    row.style.setProperty('--teamInk', colors[t.team])
+    if (t.eligible && complete) row.classList.add('currentEntry')
+    row.insertCell().textContent = names[t.team]
+    row.insertCell().textContent =
+      t.eligible && complete
+        ? 'Offered'
+        : t.renewal
+          ? p.target + ' pts'
+          : t.required
+            ? 'Rep ' + t.required
+            : 'Open'
+    row.insertCell().textContent = t.target + ' pts'
+  }
+  if (session.rounds.length) panel.append(teams)
+  if (!complete)
+    panel.append(
+      node(
+        'p',
+        'tourNote',
+        session.rounds.length
+          ? 'Projections follow the team standings. Final offers arrive after round six.'
+          : 'Contract projections open after your first race.',
+      ),
+    )
+  if (p.history.length) {
+    const past = node('table', 'tourBoard contractTerms')
+    const head = past.createTHead().insertRow()
+    for (const label of ['Past seasons', 'Rank', 'Wins', 'Points'])
+      head.append(node('th', '', label))
+    const body = past.createTBody()
+    for (const h of p.history.slice().reverse()) {
+      const row = body.insertRow()
+      row.style.setProperty('--teamInk', colors[h.team])
+      for (const text of [
+        'S' + h.season + '  ·  ' + names[h.team],
+        'P' + h.rank,
+        h.wins,
+        h.points + ' / ' + h.target,
+      ])
+        row.insertCell().textContent = text
+    }
+    panel.append(past)
+  }
+  return panel
+}
+function offers(cont, p, sign) {
+  const label = node(
+    'div',
+    'tourStatus',
+    'Season ' + (p.season + 1) + '   /   Select a contract',
+  )
+  cont.append(label)
+  // Keep the selector and action at the top level for controller navigation.
+  const selected = node('div', 'offerName')
+  const choose = (i) => {
+    const id = p.offers[i]
+    const t = p.terms.find((t) => t.team === id)
+    selected.style.setProperty('--teamInk', colors[id])
+    selected.replaceChildren(
+      node('b', '', names[id]),
+      node('span', '', t.target + ' pts  ·  6 rounds'),
+    )
+    signed.firstChild.firstChild.nodeValue =
+      (id === p.team ? 'Renew with ' : 'Sign with ') + short[id]
+    signed.onclick = () => sign(id)
+  }
+  toggle(
+    cont,
+    'Contract offers',
+    p.offers.map((t) => short[t]),
+    0,
+    choose,
+    true,
+  )
+  cont.lastChild.classList.add('offerPicker')
+  cont.append(selected)
+  const signed = action(cont, 'Sign', () => {}, true)
+  choose(0)
+}
+
 export function seasonScreen(cont, options, api) {
   cont.replaceChildren()
   const season = read()
@@ -458,6 +844,7 @@ export function seasonScreen(cont, options, api) {
   }
   const current = roundOf(session)
   const stats = season && standings(season)
+  const career = profile(session)
   const mode = !season ? 'new' : current ? 'active' : 'done'
   header(cont, session, stats, mode)
   function hint(text, warning = false) {
@@ -482,6 +869,7 @@ export function seasonScreen(cont, options, api) {
     )
   }
   if (!season) {
+    contractBanner(cont, career, mode)
     toggle(
       cont,
       'Laps per round',
@@ -497,7 +885,9 @@ export function seasonScreen(cont, options, api) {
       (i) => (session.difficulty = i),
     )
     hint(
-      'Qualify over one lap and make a pit stop in each race. Your team, race length and rivals stay fixed for all six rounds.',
+      'Qualify over one lap and make one stop per race. Earn ' +
+        career.target +
+        ' points for a renewal. After six rounds, use your reputation to sign with another team.',
     )
     action(
       cont,
@@ -511,6 +901,7 @@ export function seasonScreen(cont, options, api) {
     )
   } else {
     snapshot(cont, season, stats)
+    contractBanner(cont, career, mode)
     const detail = [
       session.laps + ' laps',
       levels[session.difficulty],
@@ -544,17 +935,28 @@ export function seasonScreen(cont, options, api) {
           '   /   Teams  ·  ' +
           leaders(stats.teams),
       )
+      offers(cont, career, (id) => {
+        if (!acceptOffer(id)) return error()
+        if (api.refresh) api.refresh()
+        else seasonScreen(cont, options, api)
+        cont.closest('article').scrollTop = 0
+      })
     }
     const view = node('div', 'tourView')
     toggle(
       cont,
       'Standings',
-      ['Drivers', 'Teams', 'Rounds'],
-      0,
-      (i) => view.replaceChildren(standingsTable(season, stats, i)),
+      ['Drivers', 'Teams', 'Rounds', 'Career'],
+      3,
+      (i) =>
+        view.replaceChildren(
+          i === 3
+            ? careerView(career, session)
+            : standingsTable(season, stats, i),
+        ),
       true,
     )
-    view.append(standingsTable(season, stats, 0))
+    view.append(careerView(career, session))
     cont.append(view)
     if (season.rounds.some((r) => r.snapshot))
       hint(
@@ -570,9 +972,12 @@ export function seasonScreen(cont, options, api) {
   if (!season) return
   const reset = action(
     cont,
-    mode === 'done' ? 'New championship' : 'Reset championship',
+    career.season > 1 ? 'Reset career' : 'Reset championship',
     () => {
-      const ask = hint('Delete this championship and its saved results?', true)
+      const ask = hint(
+        'Delete this career, including every saved season?',
+        true,
+      )
       const keep = action(cont, 'Keep championship', () => {
         ask.remove()
         keep.replaceWith(reset)

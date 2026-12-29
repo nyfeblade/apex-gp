@@ -1,3 +1,4 @@
+import { wheelMenu } from './wheel-menu.js'
 import { storyView } from './story-view.js'
 import {
   seasonRound,
@@ -37,6 +38,9 @@ export const options = {
   music: 70,
   battleMusic: 0,
   effects: 85,
+  engineer: 2,
+  breath: 1,
+  engineMap: 1,
   weather: 0,
   scenes: 1,
   seat: 0,
@@ -54,6 +58,8 @@ export const options = {
   solo: 0,
   motion: 1,
   quality: mobile ? 1 : 2,
+  resolution: 0,
+  frameTarget: 60,
   sound: 1,
   camera: 1,
   paint: 0,
@@ -111,6 +117,7 @@ const maps = circuitNames.map((_, id) => {
 export function controls(api) {
   setupIcons(api.badges)
   const pedals = pedalTravel()
+  const dash = wheelMenu(api, options)
   const keys = new Set(),
     overlay = $('#overlay'),
     cont = $('#contents')
@@ -293,6 +300,8 @@ export function controls(api) {
       solo: options.solo,
       strategy: options.strategy,
       weather: options.weather,
+      compound: options.compound,
+      engineMap: options.engineMap,
     }
     Object.assign(options, {
       laps,
@@ -302,7 +311,24 @@ export function controls(api) {
       weather: next.weather,
     })
     resizePaint(paint)
-    start(false, next.grid ? 0 : 3, next.grid ?? null)
+    visitGarage(next.grid ?? null)
+  }
+  function visitGarage(order) {
+    modal = ''
+    overlay.hidden = $('#home').hidden = $('.tools').hidden = true
+    api.weekend.arrive(
+      season,
+      order,
+      (tyre, map) => {
+        options.compound = tyre
+        options.engineMap = map
+        start(false, order ? 0 : 3, order)
+      },
+      () => {
+        home()
+        openSeason()
+      },
+    )
   }
   // A quick race is independent of saved qualifying and championship grids.
   function quickRace(laps) {
@@ -354,6 +380,7 @@ export function controls(api) {
     gridOrder = null,
   ) {
     if (mode === 3) grid = null
+    dash.reset()
     sessionMode = mode
     lastGrid = gridOrder
     warning = ''
@@ -375,6 +402,13 @@ export function controls(api) {
       grid: gridOrder || undefined,
       gridSlot: gridOrder ? gridOrder.indexOf(7) : 7,
     })
+    // Reapply the planned stop on restarts. In showers keep the
+    // engineer's automatic compound choice until the driver overrides it.
+    if (season && gridOrder && mode === 0 && options.weather !== 3) {
+      const next = options.compound === 0 ? 1 : 0
+      for (let i = 0; i < 3 && api.current().nextTyre !== next; i++)
+        api.session().box(2)
+    }
   }
   function close() {
     if (modal === 'wheel') {
@@ -417,6 +451,7 @@ export function controls(api) {
   $('#exitReplay').onclick = stopReplay
   function pause() {
     clearInput()
+    if (api.weekend.active()) return
     if (api.inScene()) {
       api.skipScene()
       if (modal === 'end') return
@@ -514,8 +549,10 @@ export function controls(api) {
             return
           }
           options[k] = v
+          if (k === 'weather' && v !== 3 && options.compound > 2)
+            options.compound = 1
           refresh()
-          if (k === 'quality') api.resize()
+          if (['quality', 'frameTarget', 'resolution'].includes(k)) api.resize()
           if (k === 'sound') api.audio()
           if (k === 'music') api.music()
           const top = $('article').scrollTop
@@ -749,7 +786,11 @@ export function controls(api) {
           (v, i) => (i === 1 ? 'GP' : v) + ' ' + distances[i].toFixed(2),
         ),
       )
-      row('Conditions', 'weather', ['Clear', 'Sunset', 'Rain'])
+      row('Conditions', 'weather', ['Clear', 'Sunset', 'Rain', 'Dynamic'])
+      if (options.weather === 3)
+        para(
+          'Dry start with showers on the way. Watch surface water in the wheel menu (I). Use T to select intermediates or wets before calling the pit crew.',
+        )
       if (options.weather === 2)
         para(
           'Wet asphalt reduces grip for the whole field. Brake early and avoid the painted curbs.',
@@ -811,7 +852,7 @@ export function controls(api) {
       tune.innerHTML =
         icon('tune') +
         'Car setup <span>' +
-        ['Soft', 'Medium', 'Hard'][options.compound] +
+        ['Soft', 'Medium', 'Hard', 'Intermediate', 'Wet'][options.compound] +
         ' · ' +
         ['Automatic', 'Manual', 'Paddles'][options.manual] +
         ' &nbsp; ›</span>'
@@ -821,7 +862,17 @@ export function controls(api) {
       action('Camera wheel', openWheel)
       action('Championship', openSeason)
     } else if (name === 'tune') {
-      row('Tires', 'compound', ['Soft', 'Medium', 'Hard'])
+      row(
+        'Tires',
+        'compound',
+        options.weather === 3
+          ? ['Soft', 'Medium', 'Hard', 'Inter', 'Wet']
+          : ['Soft', 'Medium', 'Hard'],
+      )
+      row('Engine map', 'engineMap', ['Save', 'Race', 'Attack'])
+      para(
+        'Use Attack in short bursts. Overheating can end your race. Open the wheel menu with I or D-pad down to adjust power and brake bias.',
+      )
       row('Front brake bias', 'bias', ['53%', '56%', '59%'], [53, 56, 59])
       row('Gearbox', 'manual', ['Auto', 'Manual', 'Paddles'])
       energy()
@@ -832,6 +883,8 @@ export function controls(api) {
           'Softs warm quickly and have the most grip. They wear faster.',
           'Mediums balance initial grip and wear over longer runs.',
           'Hards take longer to warm up and last the longest.',
+          'Intermediates clear light standing water. Switch back to slicks on a drying line.',
+          'Wet tyres shed deep water. Move to intermediates as the rain eases.',
         ][options.compound],
       )
       para('More front brake bias steadies the rear but can lock the fronts.')
@@ -859,6 +912,8 @@ export function controls(api) {
       row('Sound', 'sound', ['Off', 'On'])
       level('Effects', 'effects', 85)
       level('Music', 'music', 70)
+      row('Race engineer', 'engineer', ['Off', 'Captions', 'Voice'])
+      row('Helmet breathing', 'breath', ['Off', 'On'])
       row('Race music', 'battleMusic', ['Events', '+ Battles', 'Continuous'])
       row('Cutscenes', 'scenes', ['Off', 'Short', 'Full'])
       para(
@@ -876,6 +931,16 @@ export function controls(api) {
         'With steering assist off, Fine softens small movements. All three settings allow full steering travel.',
       )
       row('Graphics', 'quality', ['Low', 'High', 'Ultra'])
+      if (options.quality === 2)
+        para(
+          'Ultra adds live reflections, visor detail and heat haze. Resolution adapts to frame time.',
+        )
+      if (options.quality === 2 && !mobile)
+        row('Pixel budget', 'resolution', ['Auto', '1440p', '4K'])
+      row('Frame target', 'frameTarget', ['60', '90', '120'], [60, 90, 120])
+      para(
+        'Targets adapt to the display. The pixel budget sets an upper limit within the native screen size.',
+      )
       row('Camera', 'camera', views)
       row(
         'Seat height',
@@ -911,6 +976,11 @@ export function controls(api) {
         ['Return to automatic', 'G'],
         ['Drift while steering', 'Shift'],
         ['Electric boost', 'Space'],
+        ['Wheel menu / next setting', 'I / U'],
+        ['Adjust setting', ', .'],
+        ['Visor tear-off', 'V'],
+        ['Wheel menu on pad', 'D-pad ↓'],
+        ['Next / adjust / tear-off', '↑ / ← → / Y △'],
         ['Change camera', 'C'],
         ['Lower / raise seat', '[ ]'],
         ['Camera wheel on / off', 'K'],
@@ -1060,10 +1130,14 @@ export function controls(api) {
           api.session().box()
           open('pause')
         })
-        action('Next tires · ' + ['Soft', 'Medium', 'Hard'][p.nextTyre], () => {
-          api.session().box(2)
-          open('pause')
-        })
+        action(
+          'Next tires · ' +
+            ['Soft', 'Medium', 'Hard', 'Intermediate', 'Wet'][p.nextTyre],
+          () => {
+            api.session().box(2)
+            open('pause')
+          },
+        )
       }
       if (p?.fuelStart)
         para(
@@ -1119,7 +1193,7 @@ export function controls(api) {
       if (practice) {
         para(
           'Four tires fitted  ·  ' +
-            ['Soft', 'Medium', 'Hard'][p.compound] +
+            ['Soft', 'Medium', 'Hard', 'Intermediate', 'Wet'][p.compound] +
             '  ·  ' +
             p.pitTime.toFixed(2) +
             ' s',
@@ -1144,11 +1218,13 @@ export function controls(api) {
         action(
           'Start race  ·  P' + (index + 1),
           () =>
-            start(
-              false,
-              0,
-              grid.map((c) => c.id),
-            ),
+            season
+              ? visitGarage(grid.map((c) => c.id))
+              : start(
+                  false,
+                  0,
+                  grid.map((c) => c.id),
+                ),
           true,
         )
         dataTable(
@@ -1199,7 +1275,11 @@ export function controls(api) {
       let recordKey =
         (results.solo ? 'riviera-solo-best' : 'riviera-best') +
         (layout ? '-' + layout : '') +
-        (options.weather === 2 ? '-wet' : '')
+        (options.weather === 2
+          ? '-wet'
+          : options.weather === 3
+            ? '-changing'
+            : '')
       let best = p.best,
         prior = 0
       try {
@@ -1270,6 +1350,12 @@ export function controls(api) {
   function keydown(e) {
     if (api.inLocal()) return
     let k = e.code
+    if (api.weekend.active()) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      e.preventDefault()
+      if (!e.repeat || k === 'KeyA' || k === 'KeyD') api.weekend.key(k)
+      return
+    }
     if (story.visible()) return story.keydown(e)
     if (
       !active &&
@@ -1410,6 +1496,7 @@ export function controls(api) {
       if (!e.repeat && !pedals.key(k, true)) keys.add(k)
     }
     if (e.repeat) return
+    if (active && dash.key(k)) return
     if (k === 'KeyF') full()
     if (k === 'KeyB') {
       if (active) api.session().box()
@@ -1471,6 +1558,7 @@ export function controls(api) {
       pause()
       return
     }
+    if (api.weekend.active()) return api.weekend.pad(data)
     if (story.visible()) return story.pad(data)
     const { held, edge, move, x, y, zoom: z, dt } = data
     if (api.inScene()) {
@@ -1528,6 +1616,7 @@ export function controls(api) {
         pause()
         return
       }
+      if (dash.pad(edge)) return
       if (edge(2)) view()
       if (edge(12)) api.session().box()
       if (edge(15)) api.session().box(2)
@@ -1618,6 +1707,7 @@ export function controls(api) {
         )
     const levers = gas || brake || keyboard.braking
     return {
+      ...dash.inputs(),
       throttle: levers ? gas : cam?.throttle || 0,
       brake: levers
         ? brake
@@ -1629,7 +1719,7 @@ export function controls(api) {
       steer: digital || stick.steer || cam?.steer || 0,
       boost: held('Space') || stick.boost,
       drift: held('ShiftLeft', 'ShiftRight') || stick.drift || !!cam?.drift,
-      back: held('KeyX') || stick.back,
+      back: held('KeyX') || (!dash.active() && stick.back),
     }
   }
   if (options.paint) resizePaint(options.paint)
@@ -1662,6 +1752,7 @@ export function controls(api) {
     },
     orbit,
     wheelEnabled: wheel.active,
+    instruments: dash.update,
     releaseCamera() {
       clearInput()
       wheel.stop()
@@ -1684,6 +1775,23 @@ export function controls(api) {
       if (!r.qualifying) grid = null
       results = r
       $('#hud').hidden = true
+      if (
+        season &&
+        !r.qualifying &&
+        options.scenes &&
+        r.player.finish &&
+        !r.player.retired
+      ) {
+        const podium = (r.finishTable?.() ?? r.order).slice(0, 3)
+        if (
+          podium.length === 3 &&
+          podium.every((c) => c.finish && !c.retired) &&
+          podium.some((c) => c.id === r.player.id)
+        ) {
+          api.weekend.ceremony(r, () => open('end'))
+          return
+        }
+      }
       open('end')
     },
   }

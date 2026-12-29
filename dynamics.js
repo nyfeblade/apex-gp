@@ -1,5 +1,7 @@
 import { carLength, contactWidth } from './collisions.js'
 import { wearRate } from './strategy.js'
+import { initialise } from './thermals.js'
+import { surfaceGrip } from './track-evolution.js'
 import { retire } from './damage.js'
 import { edge } from './course-data.js'
 import { length } from './math.js'
@@ -20,6 +22,8 @@ export const rubber = [
   { name: 'Soft', target: 94, grip: 1.044, wear: 0.00343, heat: 1.102 },
   { name: 'Medium', target: 99, grip: 1, wear: 0.00195, heat: 1 },
   { name: 'Hard', target: 104, grip: 0.978, wear: 0.00105, heat: 0.88 },
+  { name: 'Intermediate', target: 86, grip: 0.967, wear: 0.0024, heat: 0.99 },
+  { name: 'Wet', target: 76, grip: 0.923, wear: 0.0023, heat: 0.91 },
 ]
 export function handling(
   state,
@@ -40,8 +44,10 @@ export function handling(
       c === state.player ? primary : c === state.player2 ? second : null
     c.stint = 0
     c.fuel = c.fuelStart = fuelStart
-    c.compound = setup?.compound ?? 1
+    const grade = setup?.compound ?? 1
+    c.compound = grade >= 3 && primary.weather !== 3 ? 1 : grade
     c.temperature = 80
+    initialise(c, primary.weather, setup)
     c.wear = 0
     c.guide = c.x
     c.load = 0
@@ -136,12 +142,16 @@ export function handling(
     )
     // Spray cools tyres. Standing water reduces grip progressively with
     // speed and punishes contact with the painted kerbs on both axles.
-    const wet = options.weather === 2
-    const film = wet
-      ? clamp(0.871 - 0.000018 * v * v - 0.073 * c.kerb, 0.61, 0.872)
-      : 1
+    const film = surfaceGrip(c)
+    const dryTread =
+      c.compound === 4
+        ? 1 - c.water
+        : c.compound === 3
+          ? Math.max(0, 0.48 - c.water)
+          : 0
     const tyre =
       film *
+      (1 - 0.14 * dryTread) *
       trackGrip *
       compound.grip *
       thermal *
@@ -200,13 +210,19 @@ export function handling(
     // Increasing mass reduces the contribution of downforce to tyre
     // acceleration. The same inertial ratio acts on longitudinal torque.
     const massRatio = 800 / (800 + c.fuel)
-    const aero = (1 - aeroLoss - c.dirty * 0.105) * massRatio
+    const aero = Math.max(0.08, 1 - aeroLoss - c.dirty * 0.105) * massRatio
+    // Separate the centre of pressure from the loss of total load.
+    // With a missing front flap or in turbulent air the balance moves aft.
+    c.aeroBalance =
+      45 - 7.4 * c.front + 8.6 * c.rear - 1.25 * c.floor - 2.1 * c.dirty
+    const balanceShift =
+      (c.aeroBalance - 45) * 0.012 * clamp((v * v) / 4100, 0, 1)
     const lateralLimit = (18.45 + Math.min(36, 0.00502 * v * v) * aero) * tyre
     const brakingLimit = (16.9 + Math.min(35, 0.00572 * v * v) * aero) * tyre
     const safe = human
       ? driverLimit(
           c,
-          tyre * (0.6 + 0.4 * massRatio),
+          tyre * (0.6 + 0.4 * massRatio) * (1 - c.fade),
           curve,
           !assist && speedHelp ? (pad.analogInput ? 0.918 : 0.858) : 1,
         )
@@ -297,20 +313,22 @@ export function handling(
     const cut = 1 - 0.69 * clamp(c.shift / 0.069, 0, 1)
     const powerBand =
       c.gear === 1 ? 1 : clamp(0.14 + 1.03 * (ratio / 0.836) ** 1.8, 0.14, 1)
+    const map = c.engineMap === 0 ? 0.897 : c.engineMap === 2 ? 1.052 : 1
     const torque =
-      accelerate(v) * cut * powerBand * c.power +
+      accelerate(v) * cut * powerBand * c.power * map +
       0.000397 * v * v * c.dirty +
       (c.firing ? 5.5 : 0)
     const engine = lerp(-engineBrake, torque, c.throttle) * massRatio
-    const bias = (human ? (options.bias ?? 56) : 56) * 0.01
+    const bias = c.brakeBias * 0.01
     const weightTransfer = clamp(-c.a / brakingLimit, -1, 1)
     const balance =
       0.473 +
       0.115 * Math.max(0, weightTransfer) -
       0.017 * c.front +
       0.014 * c.rear
-    const frontDemand = (c.pressure * bias) / balance
-    const rearDemand = (c.pressure * (1 - bias)) / (1 - balance)
+    const frontDemand = (c.pressure * bias * (1 - c.frontFade)) / balance
+    const rearDemand =
+      (c.pressure * (1 - bias) * (1 - c.rearFade)) / (1 - balance)
     // For a trail-braking driver, check lock-up against the pressure
     // applied at the contact patch, including the release below.
     const turnBrake = 1 - 0.26 * Math.abs(c.turn) ** 1.35
@@ -332,7 +350,7 @@ export function handling(
       dt * 18,
     )
     // Progressive brake release at turn-in leaves lateral force for the front tyres.
-    const brakeEff = c.pressure * turnBrake * (1 - 0.17 * c.lock)
+    const brakeEff = c.pressure * turnBrake * (1 - 0.17 * c.lock) * (1 - c.fade)
     const driveLimit =
       (12.55 + 0.0052 * v * v) *
       tyre *
@@ -426,9 +444,11 @@ export function handling(
     // Separate friction budgets for each axle, including load transfer and bias.
     const axle = (b, t) => Math.sqrt(Math.max(0.045, 1 - b * b - t * t))
     const frontCap =
+      (1 + Math.min(0, balanceShift) - 0.095 * c.frontHot) *
       axle(Math.min(0.973, frontDemand * turnBrake * 0.92), 0) *
       (1 - 0.22 * c.front - 0.19 * c.lock - 0.26 * Math.max(c.lossFL, c.lossFR))
     const rearCap =
+      (1 - Math.max(0, balanceShift) - 0.095 * c.rearHot) *
       axle(Math.min(0.968, rearDemand * turnBrake * 0.87), traction * 0.72) *
       (1 - 0.29 * c.rear - 0.32 * c.drift - 0.26 * Math.max(c.lossRL, c.lossRR))
     const grip = lateralLimit * (0.57 * frontCap + 0.43 * rearCap)
@@ -563,9 +583,9 @@ export function handling(
     c.temperature = clamp(
       c.temperature +
         dt *
-          (compound.heat * (3.92 * work + v * 0.013) -
+          (compound.heat * (3.92 * work + v * (0.013 + dryTread * 0.031)) -
             (c.temperature - 32) *
-              (wet ? 1.12 : 1) *
+              (1 + c.water * 0.144) *
               (0.016 +
                 0.00025 * v +
                 0.00059 * Math.max(0, c.temperature - 102))),
@@ -580,7 +600,8 @@ export function handling(
         c.braking && v > 8
           ? 0
           : 0.001 + 0.0228 * c.throttle * (0.47 + 0.53 * load)
-      c.fuel = Math.max(0, c.fuel - flow * dt)
+      const usage = c.engineMap === 0 ? 0.78 : c.engineMap === 2 ? 1.29 : 1
+      c.fuel = Math.max(0, c.fuel - flow * usage * dt)
       if (c.fuel === 0) retire(c, 5)
     }
     c.wear = clamp(
@@ -588,6 +609,7 @@ export function handling(
         dt *
           compound.wear *
           wearScale *
+          (1 + 3.2 * dryTread + 0.33 * (c.frontHot + c.rearHot)) *
           (v / 60) *
           (0.33 + 1.2 * work + Math.max(0, c.temperature - 111) * 0.03),
       0,

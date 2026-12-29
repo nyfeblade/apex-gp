@@ -5,6 +5,7 @@ import { rivalBatches, chassisMaterial, rivalDriver } from './car-rivals.js'
 import { rainSkin } from './rain-skin.js'
 import { rainSignal } from './rain-signal.js'
 import { coatings } from './car-finish.js'
+import { paddock } from './reflected-paddock.js'
 import { fitMirrorParts, wingMirror } from './mirrors.js'
 import { shadows, footprint } from './ground-shadow.js'
 import { suspension, bindUprights } from './suspension.js'
@@ -97,13 +98,14 @@ export function garage(tex, roadY) {
   const fitHardware = racingHardware()
   const finish = coatings()
   const rain = rainSkin()
-  const bodyFlow = rain.car(0)
+  const field = paddock()
+  const bodyFlow = rain.car(0, field)
   const library = {},
     smallParts = {}
   // Tyre markings use the actual angular width of each graphic.
   function createRim(t, selection, cinema = false) {
     const racing = !!tex.tyre && !globalThis.APEX_STORY && !cinema,
-      compound = ['#f02b3d', '#ffcc2e', '#f9f7f3'][
+      compound = ['#f02b3d', '#ffcc2e', '#f9f7f3', '#24da68', '#218fff'][
         selection ?? (racing && [1, 3].includes(t) ? 0 : 1)
       ]
     const tyre = paint(1024, 1024, (c, w, h) => {
@@ -176,7 +178,7 @@ export function garage(tex, roadY) {
           label(
             c,
             'R18  •  ' +
-              ['S', 'M', 'H'][
+              ['S', 'M', 'H', 'I', 'W'][
                 selection ?? (racing && [1, 3].includes(t) ? 0 : 1)
               ],
             0,
@@ -234,7 +236,7 @@ export function garage(tex, roadY) {
           j % 2
             ? racing
               ? tyreName
-              : ['SOFT', 'MEDIUM', 'HARD'][selection ?? 1]
+              : ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'][selection ?? 1]
             : racing
               ? ''
               : 'APEX'
@@ -718,7 +720,7 @@ export function garage(tex, roadY) {
     const stock =
       tex.tyre && !globalThis.APEX_STORY && [1, 3].includes(team) ? 0 : 1
     if (choice === stock) return tyres[team]
-    const key = team * 3 + choice
+    const key = team * 5 + choice
     if (!compounds.has(key))
       compounds.set(key, wheelsFor(createRim(team, choice)))
     return compounds.get(key)
@@ -757,7 +759,7 @@ export function garage(tex, roadY) {
     obj.material = tread.material
     return tread.update
   }
-  function create(paintCode, number = 27, cinema = false) {
+  function create(paintCode, number = 27, cinema = false, vacant = cinema) {
     let root = new T.Group(),
       car = new T.Group(),
       wheels = {},
@@ -844,7 +846,7 @@ export function garage(tex, roadY) {
         o.castShadow = o.receiveShadow = true
         levels.push([o, distant.get(key).g, g])
       }
-      pilot = rivalDriver(car, fixed, art.badges, number, cinema)
+      pilot = rivalDriver(car, fixed, art.badges, number, vacant)
     }
     if (!paintCode) for (const s of [-1, 1]) mirrors.push(wingMirror(car, s))
     const shade = footprint(root, patches)
@@ -882,7 +884,8 @@ export function garage(tex, roadY) {
     let spin = 0,
       frontSpin = 0
     const helmet = racingHelmet(car, fixed < 0, flow)
-    const seat = cinema ? null : driverSeat(car, fixed < 0 ? current : fixed)
+    const seat =
+      vacant || cinema ? null : driverSeat(car, fixed < 0 ? current : fixed)
     function inSeat(active) {
       if (seat) seat.visible = !active
       helmet.visible = !active
@@ -943,10 +946,20 @@ export function garage(tex, roadY) {
       if (!driver && speed === 0) spin = frontSpin = 0
       for (const [k, w] of Object.entries(wheels)) {
         const front = k.startsWith('Front')
+        const corner = front
+          ? k === 'FrontL'
+            ? 'FL'
+            : 'FR'
+          : k === 'RearL'
+            ? 'RL'
+            : 'RR'
         rubber[k](
           driver?.wear ?? 0,
-          driver?.temperature ?? 80,
+          driver?.['temp' + corner + 'Centre'] ?? driver?.temperature ?? 80,
           front ? frontVelocity : rearVelocity,
+          driver?.compound,
+          driver?.water,
+          driver?.marbles,
         )
         damage.wheel(k, w, driver, front ? angle : 0, front ? frontSpin : spin)
       }
@@ -972,9 +985,10 @@ export function garage(tex, roadY) {
   return {
     create,
     dress,
-    wet(on) {
+    reflections: field.update,
+    wet(on, dynamic = false) {
       rain.wet(on)
-      surface.wet(on)
+      surface.wet(on && !dynamic)
     },
     livery,
     badges: art.badges,

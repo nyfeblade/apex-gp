@@ -2880,3 +2880,116 @@ main {
     height: 20px;
   }
 }
+
+#pitAsk #dashSwitch {
+  border-color: #65deeb;
+}
+#pitAsk.pitClosed #callPit,
+#pitAsk.pitClosed #chooseTyre {
+  display: none;
+}
+#pitAsk .warning {
+  color: #ff9a73;
+}
+#dashPanel {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: 17.6em;
+  background: linear-gradient(125deg, #18202cf7, #070b15f7);
+  color: white;
+  text-align: left;
+  border-radius: 0.36em;
+  overflow: hidden;
+  font: clamp(11px, 1.65vh, 16px) tall;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0.3em 1.6em #0003;
+}
+#dashPanel .instrumentHead,
+#dashPanel footer,
+#dashPanel .rotary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#dashPanel .instrumentHead {
+  padding-left: 0.9em;
+  border-top: 2px solid #6af7dd;
+  letter-spacing: 0.13em;
+}
+#dashPanel .axles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.12em;
+}
+#dashPanel .axles div {
+  background: #ffffff0c;
+  padding: 0.36em 0.5em;
+  line-height: 1.18;
+  text-align: center;
+}
+#dashPanel .axles span {
+  font-size: 1.14em;
+  margin-left: 0.35em;
+  word-spacing: 0.13em;
+}
+#dashPanel .axles b {
+  color: #6af7dd;
+}
+#dashPanel small {
+  display: block;
+  color: #b6c7dc;
+  letter-spacing: 0.07em;
+  font-size: 0.84em;
+}
+#dashPanel .sensors {
+  white-space: pre;
+  text-align: center;
+  line-height: 1.4;
+  padding: 0.34em 0;
+  color: #c3d1e3;
+}
+#pitAsk #dashPanel button {
+  border: 0;
+  background: transparent;
+  min-height: 2em;
+}
+#pitAsk #dashPanel button:hover {
+  background: #ffffff18;
+}
+#dashPanel .rotary {
+  background: #20364b;
+}
+#pitAsk #dashPanel .rotary button {
+  font-size: 1.35em;
+  padding: 0.36em;
+  min-width: 2.2em;
+}
+#pitAsk #dashPanel .rotary button:nth-child(2) {
+  flex: 1;
+  font-size: 1em;
+}
+#dashPanel .rotary b {
+  font-size: 1.3em;
+}
+#dashPanel footer {
+  color: #b7c4d9;
+  padding: 0.35em 0.7em;
+  font-size: 0.81em;
+}
+#pitAsk #dashPanel footer button {
+  padding: 0.3em;
+  color: #6af7dd;
+  font-size: 1em;
+}
+@media (max-height: 550px) {
+  #dashPanel {
+    font-size: 10.5px;
+  }
+  #dashPanel .instrumentHead {
+    display: none;
+  }
+  #dashPanel .sensors {
+    line-height: 1.05;
+  }
+}

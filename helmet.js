@@ -644,7 +644,16 @@ export function racingHelmet(parent, hero, flow) {
     head.geometry = distance > 19 ? shared.low : shared.high
     seal.visible = rig.visible = distance < 16
     age = p ? age + dt : 0
-    const corner = clamp((p?.frontAngle || 0) * 2.7, -0.26, 0.26)
+    // Look into the corner, hold against lateral load and let the neck
+    // absorb the high-frequency strike as each axle climbs the kerb.
+    const load = p?.lateral || 0
+    const corner = clamp(
+      (p?.frontAngle || 0) * 2.7 + load * 0.0019,
+      -0.31,
+      0.31,
+    )
+    const bump = (p?.kerb || 0) * Math.min(1, (p?.v || 0) / 34)
+    const jolt = Math.sin((p?.s || 0) * ((2 * PI) / 1.56)) * bump
     const idle =
       p && p.v < 1 && !p.retired ? 0.048 * Math.sin(age * 1.87 + num) : 0
     const settle = p ? Math.min(0.9, dt * 10) : 1
@@ -655,7 +664,14 @@ export function racingHelmet(parent, hero, flow) {
       clamp((p?.a || 0) * 0.0019, -0.069, 0.023) - (p?.retired ? 0.085 : 0),
       settle,
     )
-    r.z = mix(r.z, clamp((p?.lateral || 0) * 0.0016, -0.075, 0.075), settle)
+    r.z = mix(r.z, clamp(load * 0.0016 + jolt * 0.027, -0.075, 0.075), settle)
+    group.position.y = mix(
+      group.position.y,
+      origin.y + 0.004 * jolt - 0.004 * Math.abs(r.z),
+      settle * 1.6,
+    )
+    group.position.x = mix(group.position.x, origin.x - r.z * 0.079, settle)
+    group.position.z = mix(group.position.z, origin.z + r.x * 0.077, settle)
   }
   return group
 }

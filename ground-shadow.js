@@ -21,15 +21,40 @@ export function shadows() {
       shade(128, 267, 95, 205, 0.87)
       shade(128, 263, 76, 216, 0.97)
       shade(128, 273, 99, 136, 0.88)
-      if (!(lost & 4)) shade(128, 421, 61, 33, 0.6)
+      if (!(lost & 4)) {
+        shade(128, 429, 61, 33, 0.53)
+        shade(128, 437, 64, 19, 0.46)
+      }
+      // Diffuse sky occlusion under both wishbone triangles, the floor
+      // lip and the low wing endplates. Keep the original single draw.
+      function link(x, y, dx, dy) {
+        c.save()
+        c.translate(x + dx / 2, y + dy / 2)
+        c.rotate(Math.atan2(dy, dx))
+        shade(0, 0, 12 + Math.hypot(dx, dy) / 2, 14, 0.39)
+        c.restore()
+      }
+      for (const s of [-1, 1]) {
+        for (const [axle, width] of [
+          [129, 60],
+          [389, 58],
+        ]) {
+          for (const reach of [-28, 35])
+            link(128 + s * width, axle, -s * (width - 16), reach)
+        }
+        shade(128 + s * 54, 273, 26, 103, 0.42)
+      }
       for (const s of [-1, 1])
         if (!(lost & (s < 0 ? 1 : 2))) {
           shade(128 + s * 33, 68, 61, 29, 0.86)
           shade(128 + s * 36, 65, 50, 21, 0.91)
+          shade(128 + s * 71, 72, 9, 30, 0.66)
+          shade(128 + s * 37, 56, 48, 9, 0.41)
         }
       shade(128, 576, 59, 59, 0.78)
       shade(128, 576, 37, 33, 0.87)
       shade(128, 576, 23, 18, 0.99)
+      for (const x of [-14, 0, 14]) shade(128 + x, 576, 15, 22, 0.97)
     })
     return new T.MeshBasicMaterial({
       map,

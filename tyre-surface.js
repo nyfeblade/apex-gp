@@ -124,6 +124,7 @@ function granules() {
 
 const texture = `
   uniform vec4 contactState;
+  uniform vec3 casing;
   uniform float wetFilm;
   uniform sampler2D treadMap;
   uniform sampler2D grains;
@@ -171,7 +172,7 @@ const surface = `
   float grain = texture2D(map,tread).g;
   float grit = clamp((grain-.027)*11.,-.26,.42);
   float shoulder = smoothstep(.44,.72,side) * (1.-smoothstep(.81,.985,side));
-  float rubberBuild = sqrt(used)*crown*(.57+shoulder*1.15+heat*.31);
+  float rubberBuild = (sqrt(used)+casing.z*.95)*crown*(.57+shoulder*1.15+heat*.31);
   float roadBand = crown * (.78 + .24*lines);
   float polish = smoothstep(.012,.19,used) * roadBand;
   float abrasion = swarf*rubberBuild;
@@ -180,10 +181,10 @@ const surface = `
   // Fine mould parting lines rub off first in the loaded crown.
   float seam = 1.-smoothstep(.001,.0027+fwidth(side),abs(side-.305));
   shade += seam * max(0.,.19-2.8*used);
-  float water = wetFilm * (.31+.65*crown);
+  float water = max(wetFilm,casing.y) * (.31+.65*crown);
   float groove = 0.;
   vec2 blockNormal = vec2(0.);
-  if(wetFilm>.5) {
+  if(wetFilm>.5 || casing.x>.5) {
     vec2 pitch = vec2(chart.x,chart.y*14.);
     vec4 block = texture2D(treadMap,pitch);
     // Integrate each column along the entire circumference at speed.
@@ -235,15 +236,19 @@ const normal = `
 let sheet
 export function slicks(wear) {
   const grains = { value: (sheet ??= granules()) },
-    wetFilm = { value: 0 },
-    treadMap = { value: null }
+    wetFilm = { value: 0 }
+  const sheets = []
   function fit(base, offset) {
     const m = base.clone()
     m.ior = 1.575
     const contactState = { value: new T.Vector4(0, 0, 0, offset) }
+    const casing = { value: new T.Vector3() }
+    const treadMap = { value: wetFilm.value ? rainTread() : null }
+    sheets.push(treadMap)
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
         contactState,
+        casing,
         wetFilm,
         treadMap,
         grains,
@@ -270,7 +275,10 @@ export function slicks(wear) {
     m.customProgramCacheKey = () => 'gp-rubber-v4'
     return {
       material: m,
-      update(worn, temp, speed) {
+      update(worn, temp, speed, compound, water = 0, marbles = 0) {
+        const grooved = compound >= 3
+        casing.value.set(+grooved, clamp(water, 0, 1), clamp(marbles, 0, 1))
+        if (grooved || wetFilm.value) treadMap.value = rainTread(compound === 3)
         contactState.value.set(
           clamp(worn, 0, 1),
           clamp((temp - 89) / 38, 0, 1),
@@ -284,8 +292,9 @@ export function slicks(wear) {
     fit,
     wetFilm,
     wet: (on) => {
+      if (wetFilm.value === +on) return
       wetFilm.value = +on
-      if (on) treadMap.value = rainTread()
+      if (on) for (const sheet of sheets) sheet.value = rainTread()
     },
   }
 }

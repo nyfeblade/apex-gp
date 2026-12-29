@@ -482,14 +482,18 @@ function roadMat(tex, film) {
     roughness: 1.12,
     metalness: 0.02,
   })
+  const deposits = { value: 0 }
+  mat.userData.rubber = deposits
   mat.onBeforeCompile = (s) => {
+    s.uniforms.trackRubber = deposits
     s.vertexShader =
       'varying vec3 run;\n' +
       s.vertexShader.replace(
         '#include <color_vertex>',
         'run=color;vColor=vec3(1.);',
       )
-    s.fragmentShader = 'varying vec3 run;\n' + s.fragmentShader
+    s.fragmentShader =
+      'uniform float trackRubber;varying vec3 run;\n' + s.fragmentShader
     s.uniforms.raceAsphalt = { value: tex.track }
     s.uniforms.raceN = { value: tex.trackNormal }
     s.uniforms.surfaceWear = { value: film }
@@ -549,7 +553,22 @@ function roadMat(tex, film) {
              clamp(.52+1.47*rake.r+.9*rake.g+.79*rake.b,.05,1.);
  float groove=clamp(.49+rub.r+1.24*rub.g+1.17*rub.b,.03,1.);
  float deposit=.168*build+.231*polish+.245*tread*groove+.24*scuff;
- float burn=max(.175,1.-traffic*load*deposit);
+ float burn=max(.175,1.-traffic*load*deposit*(1.+trackRubber*.37));
+ // Rubber curls thrown off the groove. Resolve the raised edge and a dark
+ // contact shadow at short range, then filter into the aggregate.
+ vec2 gridUV=vec2(x*7.,z*4.);
+ float scatter=trackRubber*smoothstep(2.1,4.8,abs(racepath))*(1.-smoothstep(.06,.48,fwidth(z)));
+ if(scatter>.006){
+    vec3 h=fract(floor(gridUV).xyx*vec3(.1031,.11369,.13787));
+    h+=dot(h,h.yzx+19.19);
+    vec3 rnd=fract((h.xxy+h.yzz)*h.zyx);
+    vec2 chip=fract(gridUV)-.5+(rnd.xy-.5)*.52;
+    chip.x+=chip.y*(rnd.y-.5);
+    float radius=length(chip*vec2(1.,.76));
+    float ink=1.-smoothstep(.083,.154,radius);
+    float key=smoothstep(.01,.12,-chip.x);
+    burn*=1.-(1.-smoothstep(scatter*.35,scatter*.35+.09,rnd.z))*ink*(.91-.47*key);
+ }
  // Paired launch marks fade as the tyres hook up. Vary the slip angle
  // and mark length for each grid slot.
  float launch=0.;
@@ -3313,6 +3332,7 @@ function surroundings(
   animate(0)
   return animate
 }
+import { mapStands } from './acoustics.js'
 import { pitWall } from './pit-wall.js'
 import { pitSigns } from './pit-signs.js'
 export function environment(scene, tex) {
@@ -3321,8 +3341,9 @@ export function environment(scene, tex) {
     time = landscape(scene, tex),
     mats = circuit(scene, tex),
     footprints = [],
-    lights = stadium(scene, mats, tex, footprints),
-    desks = pitWall(scene, { Buff, cube, pole }),
+    lights = stadium(scene, mats, tex, footprints)
+  mapStands(footprints)
+  const desks = pitWall(scene, { Buff, cube, pole }),
     wheel = surroundings(scene, mats, tex, footprints)
   scene.fog = new T.FogExp2(0xb8cddd, 0.00168)
   return {

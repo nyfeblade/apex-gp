@@ -537,7 +537,20 @@
 #radio b {
   letter-spacing: 0.16em;
   font-size: 0.7em;
+  white-space: nowrap;
   color: #ff8994;
+}
+/* Leave the lower centre clear for steering and shift warnings. */
+body:has(#slip:not([hidden]), #damage:not([hidden])) #radio {
+  bottom: max(15vh, 75px);
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  body #radio,
+  body:has(#slip:not([hidden]), #damage:not([hidden])) #radio {
+    bottom: max(20vh, 5vh + min(14vw, 112px));
+    max-width: 45vw;
+    padding: 0.4em 0.7em;
+  }
 }
 #hud.clean ~ #radio,
 body:has(#hud.clean) #radio,

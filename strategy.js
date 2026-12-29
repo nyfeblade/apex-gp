@@ -27,7 +27,7 @@ export function stintPlan(laps, seed, team, later) {
     next,
   }))
   const perLap = (wearRate(laps) * length) / 5420
-  const expected = [0.187, 0.108, 0.058].map((v) => v * perLap)
+  const expected = [0.187, 0.108, 0.058, 0.126, 0.132].map((v) => v * perLap)
   // Choose a quicker tyre only when enough life is projected to remain.
   const sustainable = (amount) =>
     expected.findIndex((rate) => rate * amount < 0.74)

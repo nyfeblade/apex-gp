@@ -13,8 +13,17 @@ export function finish(renderer, raceScene, raceCam) {
     pCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2)
   let visor
   const shutterState = shutter()
+  const zeroVisor = new T.Vector4()
+  const nozzle = V()
+  const iris = [
+    { gain: 1, time: -1 },
+    { gain: 1, time: -1 },
+  ]
   const u = {
     ...shutterState.uniforms,
+    visorState: { value: new T.Vector4() },
+    exhaust: { value: [new T.Vector4(), new T.Vector4()] },
+    sensor: { value: new T.Vector4() },
     waterFilm: { value: null },
     wet: { value: 0 },
     nearPlane: { value: 0.055 },
@@ -39,6 +48,7 @@ export function finish(renderer, raceScene, raceCam) {
     vertexShader:
       'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
+ uniform vec4 visorState,sensor,exhaust[2];
  uniform sampler2D src,depth,waterFilm; uniform float wet;
  uniform vec2 dims; uniform vec3 solar; uniform float drama,nearPlane,focus,lens,pan,mount,sunny,pixel,strong,taps;
  varying vec2 screenUV;
@@ -80,6 +90,21 @@ export function finish(renderer, raceScene, raceCam) {
  vec2 v=.5+q*(1.+mount*(.14*dot(q,q)-.07));
  float d=z(v),n=hash(gl_FragCoord.xy);
  vec2 units=vec2(dims.y/dims.x,1.);
+ // Distortion comes from the two closest exhaust columns in this view.
+ // The road mirage is limited to the distant, sunlit grazing angle.
+ if(sensor.z>.0 && d>1.7){
+    float heat=.31*sensor.z*smoothstep(32.,106.,d)*(1.-smoothstep(145.,420.,d));
+    for(int i=0;i<2;i++){
+      vec4 pipe=exhaust[i];
+      vec2 delta=(v-pipe.xy)/units*pipe.z;
+      heat+=pipe.w*max(0.,1.-dot(delta,delta))*step(pipe.z*pixel*.47-.62,d);
+    }
+    if(heat>.008){
+      vec2 wind=vec2(v.x/units.x*411.,v.y*143.-sensor.x*16.);
+      float wave=sin(wind.x*.69+wind.y+sin(wind.x+wind.y*.38+sensor.x*4.6));
+      v+=min(heat,1.25)*units*vec2(.00136*wave,.00086*cos(wind.x*1.6+wind.y*.73));
+    }
+ }
  vec4 resolved=texture2D(src,v);
  vec3 c=resolved.rgb;
  // Recover local contrast in the source before the shutter integrates
@@ -101,15 +126,16 @@ export function finish(renderer, raceScene, raceCam) {
    float shade=0.;
    vec2 dir=rnd;
    for(int i=1;i<=6;i++){
+     if(i>4&&sensor.w>.5)break;
      dir=golden*dir;
-     float r=min(.045*float(i),.076*d);
+     float r=min(mix(.045,.065,sensor.w)*float(i),.076*d);
      vec2 delta=units*pixel*r*dir/d;
      vec2 s=vec2(d-z(v+delta),d-z(v-delta))/r;
      vec2 near=clamp(s-.14,0.,1.)*(1.-smoothstep(vec2(1.6),vec2(4.),abs(s)));
      float cancel=1.-clamp(abs(s.x+s.y)/max(.01,abs(s.x)+abs(s.y)),.0,1.);
      shade+=(near.x+near.y)*(1.-cancel);
    }
-   c*=max(.52,1.-.081*shade);
+   c*=max(.52,1.-mix(.081,.116,sensor.w)*shade);
  }
  vec3 glow=vec3(.0);vec2 dir=rnd;
  float blur=lens*clamp((abs(1.-focus/d)-.24)*1.67,0.,1.);
@@ -166,7 +192,12 @@ export function finish(renderer, raceScene, raceCam) {
    c*=vec3(1.03,1.032,1.065);
  }
  ${wetLens}
- c*=1.-(.51+.08*mount)*dot(q,q);
+ c*=sensor.y*(1.-(.43+.095*mount)*dot(q,q));
+ // Weak veiling reflection across an onboard lens when looking into the sun.
+ if(mount>.5 && sunny>.05){
+    float ghost=length((q+.46*(solar.xy-.5))/units);
+    c+=sunny*lit*vec3(.067,.11,.096)*(1.-smoothstep(.06,.092,ghost));
+ }
  if(drama>.5){c*=vec3(1.04,1.01,.99)*(1.08-.30*dot(q,q));}
  if(drama>.5){
       c*=mix(vec3(.91,.98,1.09),vec3(1.055,1.01,.975),smoothstep(.015,.38,max(c.r,max(c.g,c.b))));
@@ -281,7 +312,8 @@ export function finish(renderer, raceScene, raceCam) {
     // motion blur and lens pass without sampling across the divider.
     u.dims.value.y = Math.max(1, Math.round(u.dims.value.y * viewportHeight))
     let { x: w, y: h } = u.dims.value
-    const samples = quality === 2 && scale >= 0.8 ? 4 : 0
+    const full = quality === 2 && scale >= 0.96
+    const samples = full ? 4 : 0
     if (samples !== target.samples) {
       target.dispose()
       target.samples = samples
@@ -303,7 +335,55 @@ export function finish(renderer, raceScene, raceCam) {
           cam.getWorldDirection(V()).dot(sun),
           0.71,
           0.998,
-        ) * 0.68
+        ) *
+        0.68 *
+        (scene.userData.sunPower ?? 1)
+    const frame = !shot && playing && scene.userData.shotFrame
+    const state = iris[frame?.player?.seat === 1 ? 1 : 0]
+    const time = frame?.elapsed ?? 0
+    const elapsed = time - state.time
+    const gain = 1 - 0.29 * u.sunny.value + (frame?.rain || 0) * 0.045
+    state.gain =
+      elapsed < 0 || elapsed > 0.25 || !frame
+        ? gain
+        : T.MathUtils.lerp(
+            state.gain,
+            gain,
+            1 - Math.exp(-elapsed * (gain < state.gain ? 5.6 : 2.4)),
+          )
+    state.time = time
+    const thermal =
+      frame && quality === 2 && scene.userData.heat
+        ? (scene.userData.sunPower ?? 1)
+        : 0
+    u.sensor.value.set(time % 512, state.gain, thermal, full ? 0 : 1)
+    const [a, b] = u.exhaust.value
+    a.set(0, 0, 1e4, 0)
+    b.copy(a)
+    if (thermal > 0.001) {
+      const projection = 0.5 / Math.tan((cam.fov * Math.PI) / 360)
+      for (const c of frame.cars) {
+        const mesh = scene.userData.actors?.[c.id]?.root
+        if (!mesh?.visible || c.retired || c.finish || c.v < 3) continue
+        nozzle
+          .set(0, 0.55, 2.63)
+          .applyMatrix4(mesh.matrixWorld)
+          .applyMatrix4(cam.matrixWorldInverse)
+        const dist = -nozzle.z
+        const size = dist / (0.47 * projection)
+        if (dist < 1.7 || dist > 65 || size >= b.z) continue
+        nozzle.applyMatrix4(cam.projectionMatrix)
+        if (Math.abs(nozzle.x) > 1.12 || Math.abs(nozzle.y) > 1.12) continue
+        if (size < a.z) b.copy(a)
+        const pipe = size < a.z ? a : b
+        pipe.set(
+          nozzle.x * 0.5 + 0.5,
+          nozzle.y * 0.5 + 0.5,
+          size,
+          (0.47 + 0.73 * (c.throttle || 0)) * (1 - dist / 75),
+        )
+      }
+    }
     u.nearPlane.value = cam.near
     u.focus.value = focus || 8
     u.lens.value = replay ? 0.64 : focus ? 0.84 : 0
@@ -312,7 +392,17 @@ export function finish(renderer, raceScene, raceCam) {
     u.pan.value = pan
     u.strong.value = quality === 2 ? 1 : 0
     u.taps.value =
-      shot && quality > 0 ? 28 : scale < 0.8 ? 8 : scale < 0.95 ? 11 : 14
+      shot && quality > 0
+        ? 24
+        : focus || replay
+          ? scale < 0.8
+            ? 10
+            : 14
+          : scale < 0.8
+            ? 5
+            : full
+              ? 10
+              : 7
     u.pixel.value = 0.5 / Math.tan(cam.fov * 0.008726646)
     const rain = mount && !shot && playing && scene.userData.rainLens
     u.wet.value = rain ? 1 : 0
@@ -320,6 +410,8 @@ export function finish(renderer, raceScene, raceCam) {
       visor ??= visorFilm(renderer)
       u.waterFilm.value = visor(rain, cam.aspect, quality)
     }
+    u.visorState.value.copy(cam.userData.visor || zeroVisor)
+    if (!mount || shot || cam.near !== 0.161) u.visorState.value.set(0, 0, 0, 0)
     renderer.render(pass, pCam)
   }
 }

@@ -6,8 +6,7 @@ import { events } from './campaign.js'
 
 const pi = Math.PI
 const vec = (...a) => new T.Vector3(...a)
-const red = 0xbf1526,
-  ink = 0x131823,
+const ink = 0x131823,
   metal = 0x82909e,
   rubber = 0x10131b
 const ice = 0xbde5ff,
@@ -26,7 +25,7 @@ function surface(w, h) {
 
 // Eight independent instruments share one texture. Only redraw on a change
 // of session. The moving scope cursors are separate geometry.
-function instruments() {
+function instruments(team) {
   const { map, c } = surface(2048, 576)
   const steel = '#88a8c6',
     white = '#e0f4ff',
@@ -48,7 +47,7 @@ function instruments() {
     c.stroke()
   }
   function redraw(chapter, phase, weather) {
-    const { layout } = events[chapter]
+    const layout = team?.layout ?? events[chapter].layout
     const done = phase !== 'scene'
     const pts = route(layout).getPoints(192)
     const bounds = new T.Box3().setFromPoints(pts)
@@ -74,7 +73,7 @@ function instruments() {
       c.fillRect(0, 0, 512, 288)
       c.fillStyle = '#c01d32'
       c.fillRect(0, 0, 62, 33)
-      text([0, 2, 4, 6].includes(i) ? '27' : '92', 14, 26, 27, white, 'barlow')
+      text((team?.numbers ?? [27, 92])[i % 2], 14, 26, 27, white, 'barlow')
       text(
         [
           'VEHICLE   /   CHASSIS',
@@ -244,7 +243,13 @@ function instruments() {
         15,
         done ? yellow : mint,
       )
-      text('VELOCE     •     ENGINEERING', 321, 278, 15, steel)
+      text(
+        (team?.code ?? 'VELOCE') + '     •     ENGINEERING',
+        321,
+        278,
+        15,
+        steel,
+      )
       c.restore()
     }
     map.needsUpdate = true
@@ -357,7 +362,8 @@ function floorMap() {
   return map
 }
 
-export function filmSet(scene, factory) {
+export function filmSet(scene, factory, team = null) {
+  const red = team?.colour ?? 0xbf1526
   const group = new T.Group()
   group.name = 'Veloce garage'
   scene.add(group)
@@ -370,7 +376,7 @@ export function filmSet(scene, factory) {
   const glow = new T.MeshBasicMaterial({ color: new T.Color(2.2, 2.2, 2.2) })
   const sky = new T.MeshBasicMaterial({ fog: false })
   const daylight = new T.MeshBasicMaterial()
-  const electronics = instruments()
+  const electronics = instruments(team)
   const glass = new T.MeshBasicMaterial({ map: electronics.map })
   const unit = new T.BoxGeometry()
   const round = new T.CylinderGeometry(1, 1, 1, 10)
@@ -550,7 +556,7 @@ export function filmSet(scene, factory) {
   const b = board.c
   b.fillStyle = '#121723'
   b.fillRect(0, 0, 1536, 256)
-  b.fillStyle = '#df1e30'
+  b.fillStyle = team?.css ?? '#df1e30'
   for (let j = 0; j < 3; j++) {
     b.beginPath()
     b.moveTo(78 + j * 66, 42)
@@ -561,7 +567,7 @@ export function filmSet(scene, factory) {
   }
   b.font = '226px barlow'
   b.fillStyle = '#fff'
-  b.fillText('VELOCE', 292, 201, 804)
+  b.fillText(team?.name ?? 'VELOCE', 292, 201, 804)
   b.font = '64px tall'
   b.fillStyle = '#93a4bf'
   b.fillText('RACING', 1130, 119)
@@ -820,18 +826,18 @@ export function filmSet(scene, factory) {
     // Stencilled station panels at the ends of the electronics wall.
     const station = surface(384, 512),
       ctx = station.c
-    ctx.fillStyle = '#a60d1b'
+    ctx.fillStyle = team?.css ?? '#a60d1b'
     ctx.fillRect(0, 0, 384, 512)
     ctx.fillStyle = '#fff'
     ctx.textAlign = 'center'
     ctx.font = '300px barlow'
-    ctx.fillText(s < 0 ? '27' : '92', 192, 277, 322)
+    ctx.fillText((team?.numbers ?? [27, 92])[+(s > 0)], 192, 277, 322)
     ctx.fillRect(41, 318, 302, 5)
     ctx.font = '58px barlow'
-    ctx.fillText('VELOCE', 192, 402)
+    ctx.fillText(team?.code ?? 'VELOCE', 192, 402)
     ctx.font = '34px tall'
     ctx.fillStyle = '#ffd795'
-    ctx.fillText('RACING   /   VECTOR', 192, 459)
+    ctx.fillText(team ? 'RACE OPERATIONS' : 'RACING   /   VECTOR', 192, 459)
     plane(
       4.173 * s,
       1.675,
@@ -924,8 +930,14 @@ export function filmSet(scene, factory) {
     }
     // Same printed film as the wheel held during the inspection scene.
     if (factory)
-      plane(4.29, y, z + 0.173, 0.744, 0.744, factory.tyre(0, row)).rotation.z =
-        row ? 0.47 : -0.81
+      plane(
+        4.29,
+        y,
+        z + 0.173,
+        0.744,
+        0.744,
+        factory.tyre(team?.id ?? 0, row),
+      ).rotation.z = row ? 0.47 : -0.81
     else put(ring, enamel, tint, vec(4.29, y, z + 0.174), vec(1, 1, 1))
     put(ring, steel, metal, vec(4.29, y, z + 0.172), vec(0.756, 0.756, 0.756))
     for (const x of [3.86, 4.72]) {
@@ -964,8 +976,8 @@ export function filmSet(scene, factory) {
   bay.c.fillRect(0, 0, 225, 96)
   bay.c.fillStyle = 'white'
   bay.c.font = '62px barlow'
-  bay.c.fillText('27', 25, 71)
-  bay.c.fillText('92', 126, 71)
+  bay.c.fillText(team?.numbers[0] ?? '27', 25, 71)
+  bay.c.fillText(team?.numbers[1] ?? '92', 126, 71)
   bay.c.font = '52px tall'
   bay.c.fillText('TYRE  SERVICE', 303, 68)
   box(4.29, 2.178, -0.433, 0.854, 0.128, 0.034, ink)

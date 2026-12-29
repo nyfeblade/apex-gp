@@ -900,7 +900,10 @@ function indexPull(d, s) {
 }
 
 // Left P and right OT are at (±91,18.3) with the cap at z=26.45 mm.
-function switchPose(s) {
+function switchPose(s, adjust = false) {
+  // Shift the contact patch to the actual − and + caps on the yoke.
+  const rise = adjust ? s * 30.7 : 0
+  const inset = adjust && s > 0 ? 1 : 0
   return digit(
     [
       [159, -11, 49, 6],
@@ -914,7 +917,10 @@ function switchPose(s) {
       [91, 18.3, 28.5, 5],
       [91, 18.3, 27, 3],
       [91, 18.3, 26.5, 0],
-    ],
+    ].map(([x, y, z, r], i) => {
+      const reach = T.MathUtils.smoothstep(i, 0, 6)
+      return [x - inset * reach, y + rise * reach, z, r]
+    }),
     s,
     true,
   )
@@ -922,27 +928,31 @@ function switchPose(s) {
 
 // Keep the two thumbs batched as one draw. Only write buffers during
 // travel. A short lifting arc clears the raised safety collar.
-function flexDigit(geometry, target, offset = 0, arc = false) {
+function flexDigit(geometry, target, offset = 0, alternate) {
   const { position: p, normal: n } = geometry.attributes
   const end = target.attributes.position,
     norm = target.attributes.normal
   const start = offset * 3
   const base = p.array.slice(start, start + end.array.length)
   const normals = n.array.slice(start, start + end.array.length)
-  const lift = arc
+  const lift = alternate
     ? target.attributes.uv.array
         .filter((_, i) => !(i % 2))
         .map((t) => 33 * T.MathUtils.smoothstep(t, 0.1, 0.75))
     : null
   p.setUsage(T.DynamicDrawUsage)
   n.setUsage(T.DynamicDrawUsage)
-  let last = 0
-  return (t) => {
-    if (t === last) return
+  let last = 0,
+    mode = false
+  return (t, adjust = false) => {
+    if (t === last && adjust === mode) return
     last = t
+    mode = adjust
+    const pose = adjust ? alternate.attributes.position : end
+    const direction = adjust ? alternate.attributes.normal : norm
     for (let j = 0; j < base.length; j++) {
-      p.array[start + j] = base[j] + t * (end.array[j] - base[j])
-      n.array[start + j] = normals[j] + t * (norm.array[j] - normals[j])
+      p.array[start + j] = base[j] + t * (pose.array[j] - base[j])
+      n.array[start + j] = normals[j] + t * (direction.array[j] - normals[j])
     }
     if (lift)
       for (let j = 0; j < lift.length; j++)
@@ -1109,7 +1119,7 @@ export function driversArms(mount, pivot, badges, getTeam) {
       pads.geometry,
       switchPose(s),
       i * panels[0].attributes.position.count,
-      true,
+      switchPose(s, true),
     ),
   )
   let team = -1,
@@ -1132,10 +1142,18 @@ export function driversArms(mount, pivot, badges, getTeam) {
     for (let i = 0; i < paddles.length; i++) {
       const { s, blade, curl } = paddles[i]
       const pull = clamp(s * shift, 0, 1)
-      const tap = clamp((i ? p?.boostPress : p?.boxPress) || 0, 0, 1)
+      const press = clamp((i ? p?.boostPress : p?.boxPress) || 0, 0, 1)
+      const dial = s * (p?.mfdTurn || 0)
+      const adjust = !press && dial > 0.045
+      // The menu supplies a decaying impulse. Leave the grip, touch the
+      // switch at peak travel, then retract along the same clearance arc.
+      const tap = adjust
+        ? T.MathUtils.smoothstep(dial, 0.045, 0.39) *
+          (1 - T.MathUtils.smoothstep(dial, 0.48, 1))
+        : press
       blade.rotation.y = -s * stroke * pull
       curl(pull)
-      taps[i](tap)
+      taps[i](tap, adjust)
       arm[i](pivot.rotation.z, pull, tap)
     }
     if (pulse) pulse *= Math.exp(-dt * 19)

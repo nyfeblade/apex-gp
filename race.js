@@ -9,6 +9,13 @@ import { contactPatch } from './driver.js'
 import { handling, topGearSpeed } from './dynamics.js'
 import { fresh, degrade, retire } from './damage.js'
 import { resetMotion, collisions } from './collisions.js'
+import { configure, wheelHeat, powerUnit } from './thermals.js'
+import {
+  circuitState,
+  evolveTrack,
+  footprint,
+  surfaceGrip,
+} from './track-evolution.js'
 import { length, mod, clamp, lerp } from './math.js'
 import { colors, numbers, short } from './livery.js'
 // Switch the selected team into the player's existing slot. Every number
@@ -196,6 +203,7 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
   for (const c of cars) {
     fresh(c)
     resetMotion(c)
+    c.human = isDriver(c) && !automated
   }
   const rc = steward(state, advice)
   const fight = duels(state, options, turns, corner, event)
@@ -212,6 +220,8 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
     stages,
     second,
   )
+  circuitState(state, options.weather)
+  for (const c of cars) footprint(c, state, lineAt(c.s))
   const pit = pitLane(state, options, event)
   state.recover = (seat = 0) => {
     const driver = seat === 0 ? player : seat === 1 ? player2 : null
@@ -291,7 +301,7 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
     // some of the coasting margin out of the braking approach. Retain
     // it in rain or when front grip is lost.
     const confidence =
-      level > 0 && options.weather !== 2 && !c.flag
+      level > 0 && c.water < 0.15 && !c.flag
         ? clamp(1 - 1.4 * c.wear - c.dirty - c.front - c.flat - c.lock, 0, 1)
         : 0
     const look =
@@ -315,14 +325,13 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       Math.min(advice(look), advice(c.s + v * (0.065 + 0.071 * confidence))) *
       skill *
       gripFactor
-    if (options.weather === 2) {
-      const capacity = clamp(
-        0.87 - 0.000018 * v * v - 0.073 * c.kerb,
-        0.61,
-        0.87,
-      )
-      target *= Math.sqrt(capacity)
-    }
+    const reserve =
+      c.compound === 4
+        ? 0.92 - 0.12 * (1 - c.water)
+        : c.compound === 3
+          ? 0.96
+          : 1
+    target *= Math.sqrt(Math.min(1, surfaceGrip(c) * reserve * (1 - c.fade)))
     const near = []
     for (let a of cars) {
       if (a === c || a.finish || a.cleared || (a.pit && a.x > 10)) continue
@@ -389,6 +398,8 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
   }
   function step(dt, input, input2) {
     if (state.finished && !classifying) return
+    configure(player, input.brakeBias, input.engineMap)
+    if (player2) configure(player2, input2.brakeBias, input2.engineMap)
     if (state.countdown > 0) {
       let light = Math.floor((4.25 - state.countdown) / 0.635)
       state.countdown -= dt
@@ -404,13 +415,17 @@ export function race(options, emit = () => {}, trialDriver = 7, second = null) {
       return
     }
     state.elapsed += dt
+    evolveTrack(state, dt)
     for (let c of cars) {
       if (c.finish) {
         if (!isDriver(c)) c.s += c.v * dt
         continue
       }
       if (c.cleared) continue
+      footprint(c, state, lineAt(c.s))
+      wheelHeat(c, dt)
       degrade(c, dt)
+      powerUnit(c, dt, options.damage !== 0)
       if (c.retired || c.spin) {
         c.attack = c.lossRisk = c.brakeMiss = 0
         c.opponent = -1

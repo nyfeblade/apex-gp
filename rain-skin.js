@@ -66,6 +66,9 @@ function makeDrops() {
   return tex
 }
 let shared
+export function rainTexture() {
+  return (shared ??= makeDrops())
+}
 const declarations = `
   varying vec3 shellPoint;
   varying vec3 shellNormal;
@@ -128,14 +131,19 @@ export function rainSkin() {
     showerMap = { value: null }
   function wet(on) {
     damp.value = +on
-    if (on && !showerMap.value) showerMap.value = shared ??= makeDrops()
+    if (on && !showerMap.value) showerMap.value = rainTexture()
   }
-  function car(seed) {
+  function car(seed, field) {
+    const dirt = { value: 0 }
     const runoff = { value: new T.Vector3(0, 0, (seed * 0.618034) % 1) }
     function update(speed, driver) {
       const v = runoff.value
       v.x = T.MathUtils.smoothstep(Math.abs(speed), 0.3, 52)
       v.y = ((driver?.s || 0) * 0.009) % 1
+      // Unwrapped distance includes earlier laps and can be scrubbed
+      // backwards during a replay. Tyre changes leave bodywork dirty.
+      dirt.value = 1 - Math.exp(-Math.max(0, driver?.s || 0) / 11000)
+      if (!driver) field?.reset()
     }
     function coat(shader) {
       Object.assign(shader.uniforms, { runoff, showerMap, damp })
@@ -159,7 +167,7 @@ export function rainSkin() {
        #include <opaque_fragment>`,
           )
     }
-    return { update, coat }
+    return { update, coat, dirt, field }
   }
   return {
     car,

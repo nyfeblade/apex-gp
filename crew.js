@@ -155,19 +155,26 @@ export function teamRig(root, badges, detailed) {
     }),
   })
   const floor = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-  const sets = new Map(),
+  const sets = [],
+    byGeometry = new Map(),
+    inks = new Map(),
     o = new T.Object3D(),
     color = new T.Color()
   function put(g, m, col, p, x, y, z, rot) {
-    const key = g.id + ':' + m.id
-    let list = sets.get(key)
+    let materials = byGeometry.get(g)
+    if (!materials) byGeometry.set(g, (materials = new Map()))
+    let list = materials.get(m)
     if (!list) {
       list = new T.InstancedMesh(g, m, g === digit ? 640 : 528)
+      list.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      list.setColorAt(0, color)
+      list.instanceColor.setUsage(T.DynamicDrawUsage)
       list.count = 0
       list.frustumCulled = false
       list.castShadow = m !== shadow
       list.receiveShadow = m !== shadow
-      sets.set(key, list)
+      materials.set(m, list)
+      sets.push(list)
       root.add(list)
     }
     o.position.copy(p)
@@ -178,7 +185,13 @@ export function teamRig(root, badges, detailed) {
     if (list.count >= list.instanceMatrix.count)
       throw new Error('crew batch overflow')
     list.setMatrixAt(list.count, o.matrix)
-    list.setColorAt(list.count++, color.set(col))
+    // Thousands of small details reuse the same sRGB paint swatches.
+    let linear = inks.get(col)
+    if (!linear) {
+      linear = typeof col === 'number' ? new T.Color(col) : color.set(col)
+      if (linear !== color) inks.set(col, linear)
+    }
+    list.setColorAt(list.count++, linear)
   }
   const vec = (p, d, dist) => p.clone().addScaledVector(d, dist)
   const mean = (a, b, t = 0.5) => a.clone().lerp(b, t)
@@ -884,12 +897,12 @@ export function teamRig(root, badges, detailed) {
     time = t
     team = swatch[id]
     accent = detail
-    for (const set of sets.values()) set.count = 0
+    for (const set of sets) set.count = 0
   }
   function end() {
     tailoring.end()
     fingers?.end()
-    for (const list of sets.values()) {
+    for (const list of sets) {
       updateBatch(list.instanceMatrix, list.count)
       updateBatch(list.instanceColor, list.count)
     }

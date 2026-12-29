@@ -181,6 +181,7 @@ export function coatings() {
       m.clearcoat = halo ? 0.67 : 0.91
       m.clearcoatRoughness = halo ? 0.183 : 0.094
       m.envMapIntensity = halo ? 0.95 : 1.26
+      m.customProgramCacheKey = () => (flow.field ? 'live-body' : 'field-body')
       // Station offsets, rake of the first joint, and fastener height.
       const seam = new T.Vector4(
         ...({
@@ -192,6 +193,7 @@ export function coatings() {
       )
       m.onBeforeCompile = (shader) => {
         shader.uniforms.pearlGrain = { value: pearl }
+        shader.uniforms.fouling = flow.dirt
         shader.uniforms.seam = { value: seam }
         shader.vertexShader =
           'varying vec3 mould;\n' +
@@ -203,7 +205,7 @@ export function coatings() {
         `,
           )
         shader.fragmentShader =
-          'varying vec3 mould; uniform sampler2D pearlGrain; uniform vec4 seam;\n' +
+          'varying vec3 mould; uniform sampler2D pearlGrain; uniform vec4 seam;uniform float fouling;\n' +
           shader.fragmentShader
             .replace(
               '#include <color_fragment>',
@@ -230,6 +232,22 @@ export function coatings() {
             float channel=max(line,pin*(ring-stud+insert));
             diffuseColor.rgb=mix(diffuseColor.rgb*(1.+.12*grain.b), vec3(.27,.3,.34), stud*pin);
             diffuseColor.rgb*=1.-.86*channel;
+            float grime=0.;
+            if(fouling>.001 && vViewPosition.z<22.) {
+              // Dark flecks thrown from the front tyres along the sidepod,
+              // fine dust against the nose and streaks in the low channels.
+              float path=abs(mould.x)-.73+.096*mould.z;
+              float spray=smoothstep(-1.51,-.43,mould.z)*(1.-smoothstep(.08,.37,abs(path)));
+              float lower=1.-smoothstep(.15,.58,mould.y);
+              float frontal=1.-smoothstep(-2.52,-.96,mould.z);
+              vec2 flowUV=vec2(mould.x*1.37+.54*mould.y+.17*mould.z,mould.z);
+              vec3 smear=texture2D(pearlGrain,flowUV*vec2(1.61,.24)).rgb;
+              float streak=smear.r*smear.g*.83+.12*peel.g;
+              float flake=smoothstep(.29,.488,peel.r+.39*grain.r);
+              float dose=.081+.43*lower+.3*frontal+.57*spray;
+              grime=clamp(fouling*dose*(.22+1.22*streak+1.42*flake),.0,.91);
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.047,.04,.035),grime);
+            }
           `,
             )
             .replace(
@@ -245,7 +263,7 @@ export function coatings() {
               '#include <roughnessmap_fragment>',
               `
             #include <roughnessmap_fragment>
-            roughnessFactor+=.059*grain.w+.27*channel+.035*(1.-pigment);
+            roughnessFactor+=.059*grain.w+.27*channel+.035*(1.-pigment)+.32*grime;
           `,
             )
             .replace(
@@ -266,7 +284,8 @@ export function coatings() {
             // the reflected sky out of shadowed inlets and overlapping skins.
             float skyVisibility=mix(.23,1.,smoothstep(.05,.86,vColor.r));
             reflectedLight.indirectSpecular*=skyVisibility;
-            clearcoatSpecularIndirect*=skyVisibility;
+            clearcoatSpecularIndirect*=skyVisibility*(1.-.85*grime);
+            clearcoatSpecularDirect*=1.-.85*grime;
           `,
             )
             .replace(
@@ -277,6 +296,7 @@ export function coatings() {
           `,
             )
         flow.coat(shader)
+        flow.field?.coat(shader)
       }
     },
   }

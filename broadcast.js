@@ -41,7 +41,9 @@ export function rearView(renderer, scene, hero) {
       const old = renderer.shadowMap.autoUpdate
       renderer.shadowMap.autoUpdate = false
       for (const [i, { view, texture }] of sides.entries()) {
-        if (tick && tick % 3 !== i) continue
+        // Back off secondary views before reducing racing detail.
+        const cadence = scene.userData.renderScale < 0.91 ? 5 : 3
+        if (tick && tick % cadence !== i) continue
         view.updateWorldMatrix(true, false)
         renderer.setRenderTarget(texture)
         renderer.render(scene, view)
@@ -325,6 +327,11 @@ export function archive() {
       frames.push({
         control: {
           surface,
+          weather: r.weather,
+          rain: r.rain,
+          wetness: r.wetness,
+          rubber: r.rubber,
+          dryLine: r.dryLine,
           flagMask: r.flagMask,
           green: r.green,
         },

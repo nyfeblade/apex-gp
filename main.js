@@ -1,3 +1,8 @@
+import { weekendStage } from './garage-tour.js'
+import { frameBudget } from './frame-budget.js'
+import { rainTexture } from './rain-skin.js'
+import { rainTread } from './rain-tread.js'
+import { visorState } from './rain-optics.js'
 import { contactMarks } from './contact-marks.js'
 import { circuitSun, followSun } from './sunlight.js'
 import { lightStage, frameCar } from './studio.js'
@@ -71,13 +76,11 @@ const tex = {},
 let scale = 1,
   nativeRatio = 1,
   redraw = true
-let budgetTime = 0,
-  budgetFrames = 0,
-  headroom = 0
+const pacer = frameBudget()
 function applySize() {
   renderer.setDrawingBufferSize(innerWidth, innerHeight, nativeRatio * scale)
   redraw = true
-  budgetTime = budgetFrames = headroom = 0
+  pacer.clear()
 }
 function sizes() {
   cam.aspect = innerWidth / Math.max(1, innerHeight)
@@ -85,47 +88,28 @@ function sizes() {
   nativeRatio = Math.min(
     devicePixelRatio,
     Math.sqrt(
-      (compactGPU ? [510000, 960000, 1880000] : [880000, 1750000, 3350000])[
-        options.quality
-      ] / Math.max(1, innerWidth * innerHeight),
+      (compactGPU
+        ? [510000, 960000, 1880000]
+        : [
+            880000,
+            1750000,
+            [3350000, 3686400, 8294400][options.resolution] ?? 3350000,
+          ])[options.quality] / Math.max(1, innerWidth * innerHeight),
     ),
   )
   scale = 1
+  pacer.reset()
   applySize()
 }
 function paceFrames(dt) {
-  // Ignore first frames, tab changes and isolated hitches. Require sustained
-  // headroom before restoring detail so a camera cut can't cause oscillation.
-  if (dt <= 0 || document.hidden) {
-    budgetTime = budgetFrames = headroom = 0
-    return
-  }
-  budgetFrames++
-  budgetTime += Math.min(dt, 0.08)
-  if (budgetTime < 1.4) return
-  const mean = budgetTime / budgetFrames
-  budgetFrames = budgetTime = 0
-  headroom = mean < 0.0172 ? headroom + 1 : 0
-  const minScale = Math.min(
-    1,
-    Math.max(
-      mean > 0.039 ? 0.52 : 0.65,
-      Math.sqrt(
-        (compactGPU ? 315000 : 525000) /
-          Math.max(1, innerWidth * innerHeight * nativeRatio ** 2),
-      ),
-    ),
+  const pixels = innerWidth * innerHeight * nativeRatio ** 2
+  const next = pacer.step(
+    document.hidden ? 0 : dt,
+    scale,
+    options.frameTarget,
+    pixels,
+    compactGPU,
   )
-  // Rebuilding a multisampled HDR buffer is expensive. Go straight to
-  // the appropriate level in one step instead of resizing every second.
-  const next =
-    mean > 0.032
-      ? Math.min(scale, minScale)
-      : mean > 0.0225
-        ? Math.min(scale, Math.max(minScale, 0.82))
-        : headroom >= 5
-          ? 1
-          : scale
   if (Math.abs(next - scale) > 0.005) {
     scale = next
     applySize()
@@ -491,7 +475,7 @@ async function init() {
       }
       factory.livery(colors[setup.paint])
       factory2.livery(colors[setup.paint2])
-      factory2.wet(options.weather === 2)
+      factory2.wet(options.weather === 2, options.weather === 3)
       for (const o of fleet.values()) o.root.visible = false
       r = race
       rivals = []
@@ -537,7 +521,9 @@ async function init() {
       resumeAudio()
     },
   })
+  const weekend = weekendStage(renderer, factory, options, post, radio, audio)
   const input = controls({
+    weekend,
     openLocal: split.open,
     inLocal: split.active,
     cinemaStory,
@@ -766,6 +752,10 @@ async function init() {
         r.elapsed,
       )
     }
+    scene.userData.actors = rivals
+    scene.userData.heat = !!options.motion
+    factory.reflections(r, rivals, options.quality === 2)
+    if (other) factory2.reflections(r, rivals, options.quality === 2, other)
     flags(r)
     animateStops(r)
     box.light(pitLamp)
@@ -780,6 +770,7 @@ async function init() {
     const player = r.player,
       track = road(player.s, player.x, 0.012),
       pos = track.p
+    cam.userData.visor = visorState(player, r.elapsed)
     if (pane) ({ heading, camLean, lookIn, boostView, shake } = pane)
     const motion = options.motion ? 1 : 0.07
     let speed = player.v / 90
@@ -917,23 +908,38 @@ async function init() {
       const sway = motion * clamp(-player.lateral * 0.00032, -0.014, 0.014)
       const nod = motion * clamp(-player.a * 0.0006, -0.012, 0.016)
       const eye = V(
-        sway,
-        0.785 + 0.01 * (options.seat || 0) - nod * 0.18,
+        sway + vibration * motion * 0.024 * Math.sin(time * 77),
+        0.785 +
+          motion *
+            (vibration * 0.047 * Math.cos(time * 92) - 0.004 * player.hop) +
+          0.01 * (options.seat || 0) -
+          nod * 0.18,
         -0.018 - nod,
       )
       actor.car.updateWorldMatrix(true, false)
       cam.position.copy(actor.car.localToWorld(eye.clone()))
       aim.copy(
-        actor.car.localToWorld(eye.clone().add(V(lookIn * 1.9, -1.74, -25))),
+        actor.car.localToWorld(
+          eye.clone().add(V(lookIn * 1.9 + sway * 12, -1.74 - nod * 5, -25)),
+        ),
       )
       cam.up.copy(V(0, 1, 0).transformDirection(actor.car.matrixWorld))
+      cam.up.addScaledVector(track.r, sway * 0.86).normalize()
       cam.fov = clamp((360 / Math.PI) * Math.atan(1.43 / cam.aspect), 61, 100)
     } else if (view === 3 && !driver.back) {
       // Glue the optical centre to the roll-hoop mount. Suspension movement
       // moves the entire image, keeping the halo and cockpit fixed in frame.
       actor.car.updateWorldMatrix(true, false)
       cam.position.copy(actor.car.localToWorld(V(0.003, 1.165, 0.25)))
-      aim.copy(actor.car.localToWorld(V(0.003, -7.06, -24.75)))
+      aim.copy(
+        actor.car.localToWorld(
+          V(
+            0.003 + motion * vibration * 0.48 * Math.sin(97 * time),
+            -7.06 + motion * vibration * 0.8 * Math.sin(113 * time),
+            -24.75,
+          ),
+        ),
+      )
       cam.up.copy(V(0, 1, 0).transformDirection(actor.car.matrixWorld))
       cam.fov = T.MathUtils.clamp(
         (2 * Math.atan(1.148 / cam.aspect) * 180) / Math.PI,
@@ -1018,7 +1024,12 @@ async function init() {
     }
     placeGrid(dt, r)
     if (!still)
-      marks.record(r, rivals, options.weather === 2, options.quality > 0)
+      marks.record(
+        r,
+        rivals,
+        options.weather === 2 || r.wetness > 0.12,
+        options.quality > 0,
+      )
     shadowSettings(false, '')
     // Both views share the same WebGL context, animated world and depth
     // target. Scissor the final pass so it never clears the other driver.
@@ -1094,7 +1105,24 @@ async function init() {
       setTimeout(() => URL.revokeObjectURL(link.href), 30000)
     }, 'image/png')
   }
+  let rainPrepared = false
+  function prepareShower() {
+    rainPrepared = true
+    const steps = [rainTexture, () => rainTread(true), () => rainTread(false)]
+    const next = () => {
+      if (!steps.length) return
+      const job = () => {
+        renderer.initTexture(steps.shift()())
+        next()
+      }
+      if (window.requestIdleCallback)
+        window.requestIdleCallback(job, { timeout: 1800 })
+      else setTimeout(job, 240)
+    }
+    next()
+  }
   function draw(now) {
+    scene.userData.renderScale = scale
     requestAnimationFrame(draw)
     if (!split.poll(now)) input.pad.poll(now)
     unlock.hidden = !(
@@ -1107,6 +1135,7 @@ async function init() {
     let dt = last ? clamp((now - last) * 0.001, 0, 0.1) : 0
     last = now
     film.tick(dt)
+    if (weekend.active()) return weekend.draw(dt)
     const inStory = input.storyVisible()
     if (!inStory && !playing && input.orbit.active && input.orbit.studio) {
       factory.wet(false)
@@ -1116,7 +1145,14 @@ async function init() {
       return
     }
     studio?.restore()
-    factory.wet(!inStory && options.weather === 2)
+    const dynamic = options.weather === 3
+    if (dynamic && !rainPrepared) prepareShower()
+    const wet =
+      !inStory &&
+      (options.weather === 2 || (dynamic && playing && r?.wetness > 0.12))
+    if (!dynamic || (!film.active() && !screening) || inStory)
+      factory.wet(wet, dynamic)
+    if (split.onTrack()) factory2?.wet(wet, dynamic)
     if (inStory) return cinemaStory.draw()
     if (film.active() && film.over()) skipScene()
     const still = paused && !screening && !film.active()
@@ -1124,7 +1160,7 @@ async function init() {
     frozen = still
     redraw = false
     if (playing && !still && !film.active()) paceFrames(dt)
-    else budgetTime = budgetFrames = headroom = 0
+    else pacer.clear()
     let lookingBack = false
     if (!paused && !screening) time += dt
     if (split.onTrack()) return drawSplit(still ? 0 : dt, still)
@@ -1135,6 +1171,7 @@ async function init() {
       const frame = film.sample(r, clips, dt)
       marks.show(frame.surface)
       weatherFrame = frame
+      if (dynamic) factory.wet(frame.wetness > 0.12, true)
       if (frame.seek) fx.reset()
       if (frame.dt) fx.update(frame, frame.dt, options.quality > 0)
       debris.draw(frame, options.quality)
@@ -1148,6 +1185,7 @@ async function init() {
       }
       marks.show(frame.surface)
       weatherFrame = frame
+      if (dynamic) factory.wet(frame.wetness > 0.12, true)
       time += frame.dt
       if (frame.seek) fx.reset()
       if (frame.dt) fx.update(frame, frame.dt, options.quality > 0)
@@ -1164,6 +1202,7 @@ async function init() {
       const before = r.player.manual
       dt *= rate(r.player)
       r.update(dt, driver)
+      r.player.mfdTurn = driver.mfdTurn
       r.trace.record(r)
       r.player.wheelAngle = r.player.pit ? undefined : driver.wheelAngle
       if (r.player.manual !== before)
@@ -1174,11 +1213,17 @@ async function init() {
       raceCamera(dt, driver, r)
       clips.save(
         r,
-        marks.record(r, rivals, options.weather === 2, options.quality > 0),
+        marks.record(
+          r,
+          rivals,
+          options.weather === 2 || r.wetness > 0.12,
+          options.quality > 0,
+        ),
       )
       if (cinema(r.player)) focus = box.direct(cam, r.player)
       hud.update(r, options, dt)
-      if (r.chapter) radio.update(r)
+      input.instruments(r, dt)
+      radio.update(r)
       film.drive(r, dt)
       audio.update(r, options.sound)
       if (r.finished) {

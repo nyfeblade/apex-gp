@@ -2,9 +2,10 @@
 // decreasing V. The front and rear tread each repeat 14 times around the rim.
 import * as T from 'three'
 
-let grooves
-export function rainTread() {
-  if (grooves) return grooves
+const treads = []
+export function rainTread(intermediate = false) {
+  const index = +intermediate
+  if (treads[index]) return treads[index]
   const W = 512,
     H = 256
   const profile = new Float32Array(W * H)
@@ -17,8 +18,11 @@ export function rainTread() {
   for (let x = 0; x < W; x++) {
     const lateral = ((x + 0.5) / W - 0.5) * 292,
       a = Math.abs(lateral)
-    const inner = Math.abs(a - 30) - 4.6
-    const outer = Math.abs(a - 91) - 5.23
+    // Intermediates keep a larger contact patch, two continuous rain
+    // channels and staggered narrow cuts. Full wets open four gutters.
+    const inner =
+      Math.abs(a - (intermediate ? 53 : 30)) - (intermediate ? 2.8 : 4.6)
+    const outer = intermediate ? 100 : Math.abs(a - 91) - 5.23
     const bevel = 1 - smooth((a - 137) / 8)
     const offset = lateral < 0 ? pitch * 0.48 : 0
     const tail = a - 91
@@ -30,8 +34,10 @@ export function rainTread() {
     const dir = 1 / Math.sqrt(1 + steep * steep)
     // Stagger the shoulders, leaving a solid land around the centre.
     const mouth = smooth((a - 3) / 12)
-    const fork = smooth((a - 46) / 26) * (1 - smooth((a - 118) / 21))
-    const cross = 2.35 + 1.4 * smooth((a - 64) / 57)
+    const fork = intermediate
+      ? 0
+      : smooth((a - 46) / 26) * (1 - smooth((a - 118) / 21))
+    const cross = (intermediate ? 1.4 : 2.35) + 1.4 * smooth((a - 64) / 57)
     let average = 0
     for (let y = 0; y < H; y++) {
       const d = ((y + 0.5) / H) * period - offset - bend + period
@@ -61,13 +67,14 @@ export function rainTread() {
       field[4 * i + 1] = 128 + sx * 168
       field[4 * i + 2] = 128 + sy * 157
     }
-  grooves = new T.DataTexture(new Uint8Array(field.buffer), W, H)
-  grooves.name = 'Directional wet tread'
+  const grooves = new T.DataTexture(new Uint8Array(field.buffer), W, H)
+  grooves.name = intermediate ? 'Intermediate tread' : 'Directional wet tread'
   grooves.wrapT = T.RepeatWrapping
   grooves.magFilter = T.LinearFilter
   grooves.minFilter = T.LinearMipmapLinearFilter
   grooves.generateMipmaps = true
   grooves.anisotropy = 4
   grooves.needsUpdate = true
+  treads[index] = grooves
   return grooves
 }

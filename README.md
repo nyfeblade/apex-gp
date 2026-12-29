@@ -6,6 +6,14 @@ Race a three or five lap Grand Prix, drive solo, compete in a championship or pl
 
 Use a WebGL 2 browser with hardware acceleration. The hosted menu accepts a launch choice while the circuit loads. Hosted textures, fonts and audio have separate cacheable URLs. Story dialogue and camera tracking load on demand. For offline play, open the standalone HTML with its built-in game assets. Saves stay in that browser profile and location. Click or press a key to enable audio. If a circuit reload suspends sound, click the audio button in the game. The **Ultra** setting uses extra antialiasing and resolution. Switch to **High** or **Low** if the game stutters.
 
+## Setting up Ultra
+
+Open **Settings → Graphics → Ultra** for live mirrors, wet reflections, heat haze and close-up visor effects. The desktop **Pixel budget** limits the scene to Auto, 1440p or 4K within your native resolution. **Frame target** offers 60, 90 and 120 fps. The game measures display cadence and adapts the scene resolution and sampling when it misses frames. The HUD stays sharp. Performance depends on the device, display, browser and field of view.
+
+In single-player, press **I** or **D-pad down** to open the wheel menu. Check tire temperatures across the tread, individual brake temperatures, power unit heat and remaining life. Use **U** or **D-pad up** to select front brake bias, engine map or next tires. Adjust with **comma / period** or **D-pad left / right**. Close the panel to restore normal pit shortcuts. Use **V**, or **Y / Triangle** while the panel is open, to peel the visor film.
+
+Use **Attack** for brief passes. Sustained heat costs power and can end a race with full damage enabled. **Save** cools the power unit faster. Select **Settings → Race engineer** for captions or voice. Live advice uses an installed English voice where available and falls back to text. Helmet breathing has its own switch.
+
 ## Two players on one screen
 
 Choose **Split screen**, press **L** or click **R3** from the garage. Player 1 drives on top, Player 2 on the bottom. This is local multiplayer on one computer. Both players see the same race, weather and flags. Choose the circuit, weather, driving assists and damage level in **Race setup** before opening split screen.
@@ -43,9 +51,11 @@ The optional `desktop/` folder contains an Electron project for Original Teams. 
 
 - **Quick race** on the home screen starts a standalone race from P8 against eleven rivals. Click **3 laps** or **5 laps**, or press **3** or **5** on the keyboard. Both buttons stay available in Free Drive. Qualifying is skipped and pit stops are optional. The saved championship is unaffected.
 - **Championship** starts a six-round season with one-lap qualifying, a required stop, a 12-driver points table and two entries per team. Select a team on the home screen before starting. Choose 3, 5 or 12 laps per round. Your qualifying grid and completed results save automatically in the same browser when storage is available. Return to Championship to continue. An unfinished race resumes from its grid. Resetting the championship requires confirmation.
+- In the championship garage, walk around the car with **A / D**, the left stick or a drag. Pick a qualifying or race strategy with the arrows or D-pad. The selection sets tires and engine map. Press **Enter** or **A / Cross** to get in, then press again to skip the camera move. Finish in the top three with cutscenes enabled to see the podium. Points, teammate results and contacts shape reputation, rivalries and contract offers for the next season.
 - **Grand Prix** supports quick starts in P8 and one-lap qualifying against eleven simulations on clear track. Race setup offers 1, 3, 5 or 12 laps. The five longer layouts add full distance. In races of at least 12 laps, fuel mass, consumption, stint length and tire wear affect strategy. Pit stops do not add fuel.
 - **Free drive** starts on an empty circuit with no countdown or lap limit. Use **Pause → Lap analysis** to review three sectors and your best clean lap. Service, recovery and barrier-contact laps are flagged. **Time trial** is a separate standing-start medal challenge.
-- Open **Race setup** for a circuit map and clear, sunset or rainy conditions. Rain reduces tire grip, cools tires faster and makes painted curbs slippery for the whole field. In rain, all three tire grades use directional tread and blue sidewall markings. Soft, Medium and Hard still determine grip, temperature and wear. Spray and diffuser mist follow moving cars. High and Ultra show refracted droplets on the cockpit and onboard cameras, with a separate view for each local driver. Ultra adds track reflections. Conditions stay fixed during a session.
+- Open **Race setup** for a circuit map and Clear, Sunset, Rain or Dynamic conditions. Rain reduces tire grip, cools tires faster and makes painted curbs slippery for the whole field. In fixed Rain, all three tire grades use directional tread and blue sidewall markings. Soft, Medium and Hard still determine grip, temperature and wear. Spray and diffuser mist follow moving cars. High and Ultra show refracted droplets on the cockpit and onboard cameras, with a separate view for each local driver. Ultra adds track reflections.
+- **Dynamic** starts dry. Showers build on the race clock and water drains more slowly than the rain eases. Traffic clears a line through standing water. Use intermediates for shallow water and wets for deep water. The pit wall updates the suggested tires until you select a set manually. In later championship seasons Coast uses this forecast.
 
 | Round | Layout | Length | Weather | Full-distance GP |
 | --- | --- | --- | --- | --- |
@@ -97,6 +107,8 @@ For two-handed driving, steer with **A / D** and use **↑** and **↓** as peda
 | Look behind | Hold X |
 | Recover position at reduced speed | R |
 | Call or cancel a stop / select next tires | B / T |
+| Wheel menu / next item / adjust | I / U / comma or period |
+| Visor tear-off | V |
 | Shift down and up | Q and E |
 | Return to automatic gears | G |
 | Hide or restore overlays during driving or replay | H |
@@ -171,6 +183,7 @@ Connect the controller to your computer, open the game in a browser with standar
 | Deploy boost / drift | A / B | Cross / Circle |
 | Camera / look back | X / Y | Square / Triangle |
 | Pit call / next tires | D-pad up / right | D-pad up / right |
+| Single-player wheel menu | D-pad down | D-pad down |
 | Manual down / up | LB / RB | L1 / R1 |
 | Recover position | Click right stick | R3 |
 | Return to automatic gears | Click left stick | L3 |

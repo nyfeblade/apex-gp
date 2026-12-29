@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { AudioDrive } from './engine.js'
 import { combustion, kerbSpeed, kerbStrikes, referenceRPM } from './power.js'
+import { voiceFor } from './power.js'
+import { engineer } from './engineer.js'
+import {
+  mapStands,
+  mapBuildings,
+  barrierRange,
+  trackSound,
+} from './acoustics.js'
+import { at, length } from './base.js'
 
 function createBuffer(count, length, sampleRate) {
   const data = Array.from({ length: count }, () => new Float32Array(length))
@@ -49,3 +58,46 @@ for (const split of [false, true, false]) {
   assert(curve.at(-1) * (split ? 2 : 1) > 0.95)
 }
 console.log('V6 firing frequency, kerb rhythm and split-screen peaks verified')
+
+const cars = Array.from({ length: 6 }, (_, i) => voiceFor(i))
+assert.equal(new Set(cars.map((v) => v.hz)).size, 6)
+const sides = [{}, {}]
+mapStands([
+  [at(0, -18, 0), 9],
+  [at(0, 22, 0), 8],
+])
+mapBuildings([[at(0, 48, 0), 12]])
+trackSound(0, 0, sides)
+assert(sides[0].audience > 0.7 && sides[1].audience === 0)
+assert(sides[1].far > 0 && sides[0].far === 0)
+assert.equal(barrierRange(-1, 0, 1), barrierRange(length - 1, 0, 1))
+assert(barrierRange(0, 5, 1) < barrierRange(0, 5, -1))
+const p = { laps: 0, rank: 2, s: 0, v: 48 }
+const r = { elapsed: 0, countdown: 4, player: p, cars: [p], laps: 3 }
+const advice = engineer({})
+assert.equal(advice(r).id, 'grid')
+assert(!advice(r))
+r.countdown = 0
+r.yellow = 1
+r.elapsed = 7
+assert(!advice(r))
+p.flag = 1
+assert.match(advice(r).line, /Yellow/)
+assert(!advice(r))
+p.flag = 0
+assert.match(advice(r).line, /Green/)
+r.elapsed = 20
+p.fade = 0.15
+p.frontFade = 0.25
+p.rearFade = 0.05
+assert.match(advice(r).line, /Front brakes/)
+p.fade = 0
+r.elapsed = 34
+p.laps = 2
+assert.equal(advice(r).id, 'last')
+r.finished = true
+p.rank = 1
+assert.equal(advice(r).id, 'win')
+console.log(
+  'Team voicing, track acoustics and local race engineer calls verified',
+)

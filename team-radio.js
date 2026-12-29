@@ -1,6 +1,6 @@
 import { radioCues } from './radio-cues.js'
 import { decodeClip } from './audio-source.js'
-import { length } from './course-data.js'
+import { engineer } from './engineer.js'
 import { nico, park, objective, two } from './campaign.js'
 import { $ } from './ui.js'
 
@@ -9,8 +9,8 @@ import { $ } from './ui.js'
 export function teamRadio(audio, options) {
   const panel = $('#mission'),
     caption = $('#radio')
-  let spoken,
-    until = 0,
+  let decide = engineer(options),
+    utterance,
     voice,
     timer,
     decoding,
@@ -19,15 +19,29 @@ export function teamRadio(audio, options) {
   function stop() {
     transmission++
     clearTimeout(timer)
+    if (utterance) {
+      utterance = null
+      speechSynthesis.cancel()
+    }
     if (voice) {
       voice.stop()
       voice.disconnect()
       voice = null
     }
+    audio.radio(false)
     caption.hidden = true
   }
+  function audible() {
+    return (
+      options.engineer !== 0 &&
+      options.engineer !== 1 &&
+      options.sound &&
+      options.effects &&
+      audio.ctx
+    )
+  }
   function load() {
-    if (audio.ctx && options.sound && options.effects && !decoding)
+    if (audible() && !decoding)
       decoding = decodeClip(audio.ctx, DATA.story.radio).catch(() => {
         decoding = null
         return null
@@ -36,35 +50,78 @@ export function teamRadio(audio, options) {
   function reset(r) {
     stop()
     panel.hidden = true
-    spoken = new Set()
+    decide = engineer(options)
     lastText = ''
-    until = 0
-    if (r?.chapter) load()
+    if (r && audible()) {
+      if (!r.solo) load()
+      // Some engines populate the list asynchronously on the first call.
+      globalThis.speechSynthesis?.getVoices()
+    }
   }
-  function say(id, r) {
-    if (spoken.has(id) || (!r.finished && r.elapsed < until)) return
+  // Never use a cloud voice or send telemetry to a speech service. A local
+  // English voice can read live information absent from the recorded cues.
+  function speak(line, stamp) {
+    const synth = globalThis.speechSynthesis
+    if (
+      !synth ||
+      synth.speaking ||
+      synth.pending ||
+      !globalThis.SpeechSynthesisUtterance
+    )
+      return
+    const voices = synth
+      .getVoices()
+      .filter((v) => v.localService && /^en[-_]/i.test(v.lang))
+    const v = voices.find((v) => v.lang === 'en-GB') ?? voices[0]
+    if (!v) return
+    const speech = new SpeechSynthesisUtterance(line)
+    speech.voice = v
+    speech.lang = v.lang
+    speech.rate = 1.07
+    speech.volume = Math.min(1, options.effects / 100)
+    speech.onstart = () => {
+      if (stamp === transmission) audio.radio(true)
+    }
+    speech.onend = speech.onerror = () => {
+      if (stamp !== transmission) return
+      utterance = null
+      audio.radio(false)
+    }
+    utterance = speech
+    synth.speak(speech)
+  }
+  function say(call, r) {
     stop()
-    spoken.add(id)
-    const [start, duration, line] = radioCues[id]
-    until = r.elapsed + duration + 2
-    caption.innerHTML = '<b>MARA</b><span>' + line + '</span>'
+    const clip = radioCues[call.id]
+    const line = clip?.[2] ?? call.line
+    const duration =
+      clip?.[1] ?? Math.max(2.4, 0.86 + line.split(' ').length * 0.43)
+    const speaker = document.createElement('b')
+    speaker.textContent = r.chapter ? 'MARA' : 'PIT WALL'
+    const message = document.createElement('span')
+    message.textContent = line
+    caption.replaceChildren(speaker, message)
     caption.hidden = false
     timer = setTimeout(stop, (duration + 0.24) * 1000)
-    if (options.sound && options.effects && audio.ctx) {
-      load()
+    if (audible()) {
       const stamp = transmission
+      if (!clip) return speak(line, stamp)
+      load()
       decoding.then((buffer) => {
         if (
-          !buffer ||
           stamp !== transmission ||
           caption.hidden ||
-          !options.sound ||
+          !audible() ||
           audio.ctx.state !== 'running'
         )
           return
+        if (!buffer) return speak(line, stamp)
         const ctx = audio.ctx,
           t = ctx.currentTime,
           gain = ctx.createGain()
+        audio.radio(true)
+        clearTimeout(timer)
+        timer = setTimeout(stop, (duration + 0.12) * 1000)
         voice = ctx.createBufferSource()
         voice.buffer = buffer
         gain.gain.setValueAtTime(0, t)
@@ -78,24 +135,23 @@ export function teamRadio(audio, options) {
         )
         gain.gain.linearRampToValueAtTime(0, t + duration)
         voice.connect(gain).connect(audio.mixOut)
-        voice.start(t, start, duration)
+        voice.start(t, clip[0], duration)
       })
     }
   }
   function update(r) {
     const p = r.player,
       m = r.chapter
-    if (r.finished) {
-      panel.hidden = true
-      if (!r.qualifying)
-        say(p.retired ? 'dnf' : p.rank === 1 ? 'win' : 'finish', r)
-      else stop()
-      return
-    }
+    if (options.engineer !== 0) {
+      const call = decide(r)
+      if (call) say(call, r)
+      else if (!caption.hidden && (p.pit || p.retired || r.finished)) stop()
+    } else if (!caption.hidden) stop()
+    if (r.finished) panel.hidden = true
+    if (!m || r.finished) return
     const mate = r.cars[nico],
       rival = r.cars[park]
-    const lap = p.laps + 1,
-      left = lap * length - p.s
+    const lap = p.laps + 1
     const inWindow = m.stopLap === lap && !p.pit && !p.stops
     const lost = (m.kind === 'duel' || m.kind === 'clean') && p.strikes
     const target = r.qualifying
@@ -127,29 +183,10 @@ export function teamRadio(audio, options) {
     if (lastText !== label) panel.innerHTML = lastText = label
     panel.classList.toggle('onTarget', met)
     panel.hidden = !!p.pit
-    if (r.qualifying || p.retired || p.finish) return
-    if (r.countdown > 0) {
-      say(m.index === 0 ? 'radio' : m.index === 7 ? 'final' : 'grid', r)
-      return
-    }
-    if (p.pit || r.yellow) return
-    if (inWindow && !p.requested && left < 1250 && left > 315)
-      return say('box', r)
-    if (r.elapsed < 18 && m.weather === 2 && !spoken.has('rain'))
-      return say('rain', r)
-    if (r.laps > 1 && lap === r.laps && !spoken.has('last'))
-      return say('last', r)
-    if (
-      r.elapsed > 10 &&
-      !mate.retired &&
-      !mate.pit &&
-      mate.s > p.s &&
-      mate.s - p.s < 28 &&
-      mate.rank === p.rank - 1 &&
-      m.kind !== 'yield' &&
-      m.kind !== 'pair'
-    )
-      say('mate', r)
   }
-  return { reset, update, stop }
+  function brief(line) {
+    stop()
+    if (audible()) speak(line, transmission)
+  }
+  return { reset, update, stop, brief }
 }

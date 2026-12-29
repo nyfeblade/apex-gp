@@ -426,52 +426,42 @@ function folds(rows, seed, dest) {
   }
 }
 
-// Match indexed, area-weighted normals, including accumulation order,
-// without traversing unused capacity or dispatching per-attribute methods.
-function clothNormals(p, n, ix, length, vertices, count) {
-  n.fill(0, 0, vertices * 3)
-  for (let i = 0; i < length; i += 3) {
-    const a = ix[i] * 3,
-      b = ix[i + 1] * 3,
-      c = ix[i + 2] * 3
-    const ux = p[c] - p[b],
-      uy = p[c + 1] - p[b + 1],
-      uz = p[c + 2] - p[b + 2]
-    const vx = p[a] - p[b],
-      vy = p[a + 1] - p[b + 1],
-      vz = p[a + 2] - p[b + 2]
-    const x = uy * vz - uz * vy,
-      y = uz * vx - ux * vz,
-      z = ux * vy - uy * vx
-    n[a] += x
-    n[a + 1] += y
-    n[a + 2] += z
-    n[b] += x
-    n[b + 1] += y
-    n[b + 2] += z
-    n[c] += x
-    n[c + 1] += y
-    n[c + 2] += z
-  }
-  for (let i = 0; i < vertices * 3; i += 3) {
-    const x = n[i],
-      y = n[i + 1],
-      z = n[i + 2],
-      s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
-    n[i] = x * s
-    n[i + 1] = y * s
-    n[i + 2] = z * s
-  }
-  // Weld the duplicate UV seam after normalisation, as in the original.
-  for (let a = 0; a < vertices * 3; a += (count + 1) * 3) {
-    const b = a + 3 * count
-    const x = n[a] + n[b],
-      y = n[a + 1] + n[b + 1],
-      z = n[a + 2] + n[b + 2]
-    const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
-    n[a] = n[b] = x * s
-    n[a + 1] = n[b + 1] = y * s
-    n[a + 2] = n[b + 2] = z * s
+// Each sleeve, leg and torso is a regular grid of rings. Differentiate in
+// the two surface directions once per vertex, avoiding a second traversal
+// over both faces of every cell. Wrap the UV seam and use one-sided
+// tangents at cuffs so adjacent crew members never share normals.
+function clothNormals(p, n, vertices, count, section) {
+  const pitch = (count + 1) * 3
+  for (let start = 0; start < vertices * 3; start += section * 3) {
+    const last = start + section * 3 - pitch
+    for (let row = start; row <= last; row += pitch) {
+      const back = row === start ? 0 : pitch
+      const next = row === last ? 0 : pitch
+      const seam = row + pitch - 3
+      let a = seam - 3
+      for (let i = row; i < seam; i += 3) {
+        const b = i + 3,
+          c = i - back,
+          d = i + next
+        const ux = p[b] - p[a],
+          uy = p[b + 1] - p[a + 1],
+          uz = p[b + 2] - p[a + 2]
+        const vx = p[d] - p[c],
+          vy = p[d + 1] - p[c + 1],
+          vz = p[d + 2] - p[c + 2]
+        const x = uy * vz - uz * vy,
+          y = uz * vx - ux * vz,
+          z = ux * vy - uy * vx
+        const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+        n[i] = x * scale
+        n[i + 1] = y * scale
+        n[i + 2] = z * scale
+        a = i
+      }
+      n[seam] = n[row]
+      n[seam + 1] = n[row + 1]
+      n[seam + 2] = n[row + 2]
+    }
   }
 }
 
@@ -630,14 +620,7 @@ export function wardrobe(root, detailed) {
     for (const b of rings) {
       const indices = (b.index / section) * count * segments * 6
       b.geo.setDrawRange(0, indices)
-      clothNormals(
-        b.xyz.array,
-        b.normals.array,
-        b.geo.index.array,
-        indices,
-        b.index,
-        count,
-      )
+      clothNormals(b.xyz.array, b.normals.array, b.index, count, section)
       updateBatch(b.xyz, b.index)
       updateBatch(b.tint, b.index)
       updateBatch(b.normals, b.index)

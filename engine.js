@@ -5,10 +5,12 @@ import {
   referenceRPM,
   kerbSpeed,
   kerbStrikes,
+  voiceFor,
 } from './power.js'
 // Real-time, throttle-driven engine, air, transmission and tyre noise.
 import { stages, gap } from './race.js'
-import { clamp, length, mod } from './base.js'
+import { clamp } from './base.js'
+import { CircuitSound } from './acoustics.js'
 import { decodeClip } from './audio-source.js'
 export function revs(p, start) {
   if (p.retired) return 0
@@ -69,6 +71,16 @@ export class AudioDrive {
       this.options.effects / 100,
       this.ctx.currentTime,
       0.022,
+    )
+  }
+  // Make a little room for radio speech without hiding the driver's
+  // shift, lock-up or impact cues. This is independent of score ducking.
+  radio(active) {
+    if (!this.ctx) return
+    this.crewMix.gain.setTargetAtTime(
+      active ? 0.57 : 1,
+      this.ctx.currentTime,
+      active ? 0.028 : 0.21,
     )
   }
   // Separate the sustained engine band from short feedback sounds. Leave
@@ -208,13 +220,19 @@ export class AudioDrive {
     this.helmet.type = 'highshelf'
     this.helmet.frequency.value = 2450
     this.helmet.gain.value = 0
-    this.driveline.connect(this.helmet).connect(this.motorBed)
+    this.collector = c.createBiquadFilter()
+    this.collector.type = 'peaking'
+    this.driveline
+      .connect(this.collector)
+      .connect(this.helmet)
+      .connect(this.motorBed)
     this.carve = c.createBiquadFilter()
     this.carve.type = 'peaking'
     this.carve.frequency.value = 1440
     this.carve.Q.value = 0.72
     this.carve.gain.value = 0
-    this.motorBed.connect(this.carve).connect(this.master)
+    this.crewMix = c.createGain()
+    this.motorBed.connect(this.carve).connect(this.crewMix).connect(this.master)
     this.space = 0
     this.fx = {}
     this.impacts = {}
@@ -231,27 +249,12 @@ export class AudioDrive {
     this.intake.f.type = 'bandpass'
     this.intake.f.Q.value = 1.28
     this.pipes.f.Q.value = 0.68
-    // Short asymmetric wall reflections preserve a separate dry signal.
-    this.echo = c.createGain()
-    this.echo.gain.value = 0.04
-    this.helmet.connect(this.echo)
-    this.reflections = []
-    for (const side of [-1, 1]) {
-      const delay = c.createDelay(0.16),
-        pan = c.createStereoPanner(),
-        tone = c.createBiquadFilter()
-      delay.delayTime.value = side < 0 ? 0.058 : 0.067
-      tone.frequency.value = 3200
-      pan.pan.value = 0.86 * side
-      const gain = c.createGain()
-      this.echo
-        .connect(delay)
-        .connect(tone)
-        .connect(gain)
-        .connect(pan)
-        .connect(this.motorBed)
-      this.reflections.push({ side, delay, tone, gain })
-    }
+    const feed = c.createGain()
+    this.helmet.connect(feed)
+    this.rivalFeed = c.createGain()
+    this.rivalFeed.connect(this.motorBed)
+    this.rivalFeed.connect(feed)
+    this.circuit = new CircuitSound(c, feed, this.motorBed)
     const noise = c.createBuffer(
         1,
         Math.round(c.sampleRate * 5.41),
@@ -310,6 +313,10 @@ export class AudioDrive {
     this.rush = voice('noise', 1050, 'lowpass', 0.97, 0.62)
     this.bleed = voice('noise', 2450, 'bandpass', 2.13, 0.34)
     this.road = voice('noise', 202, 'bandpass', 1.12, -0.07)
+    this.breath = voice('noise', 930, 'bandpass', 0.88)
+    this.throat = voice('noise', 450, 'bandpass', 2.7)
+    this.shoes = voice('noise', 3440, 'bandpass', 2.15)
+    this.helmetRain = voice('noise', 2740, 'bandpass', 0.74)
     this.gearSounds = shiftImpulses(c)
     this.turbo = voice('sine', 4200, 'lowpass', 0.11, 0.1)
     this.lastPaddle = -1
@@ -356,8 +363,35 @@ export class AudioDrive {
     this.pitMusic(null)
     this.previousGear = this.prevTime = undefined
     this.blipUntil = this.surge = this.prevLift = this.spool = 0
+    this.voicing = null
     if (this.ctx)
       this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.022)
+  }
+  // The driving bus is muted during the podium. Reuse the grandstand
+  // recording on its own fader and time the swell to the trophy lift.
+  celebrate() {
+    const c = this.ctx
+    const buffer = this.fx?.crowd?.source.buffer
+    if (!this.options.sound || !c || !buffer) return
+    const crowd = c.createBufferSource()
+    const fader = c.createGain()
+    crowd.buffer = buffer
+    crowd.loop = true
+    const t = c.currentTime
+    fader.gain.setValueAtTime(0, t)
+    fader.gain.linearRampToValueAtTime(0.58, t + 0.37)
+    fader.gain.linearRampToValueAtTime(1.1, t + 2.94)
+    fader.gain.setTargetAtTime(0.43, t + 4.5, 1.15)
+    crowd.connect(fader).connect(this.trim)
+    crowd.start(t)
+    return () => {
+      const now = c.currentTime
+      const level = fader.gain.value
+      fader.gain.cancelScheduledValues(now)
+      fader.gain.setValueAtTime(level, now)
+      fader.gain.linearRampToValueAtTime(0, now + 0.22)
+      crowd.stop(now + 0.25)
+    }
   }
   pass(pan, closing, time) {
     const c = this.ctx,
@@ -580,6 +614,13 @@ export class AudioDrive {
     src.connect(amp).connect(pos).connect(this.master)
     src.start(time)
   }
+  // Reassign the collector only when selecting a car. Keep its engine
+  // running continuously through all throttle and gearbox changes.
+  colour(filter, profile, t) {
+    filter.frequency.setTargetAtTime(profile.hz, t, 0.018)
+    filter.Q.setTargetAtTime(profile.q, t, 0.018)
+    filter.gain.setTargetAtTime(profile.db, t, 0.018)
+  }
   paddle(t, down, p, rejected = false) {
     if (!p.manual || t - this.lastPaddle < 0.046) return
     this.lastPaddle = t
@@ -621,11 +662,145 @@ export class AudioDrive {
     const restore = t + (down ? 0.064 : 0.034)
     gain.setTargetAtTime(1, restore, 0.007)
     if (!down && p.throttle > 0.28) {
-      this.strike('bark', restore, scale * p.throttle * 0.43, rate * 0.94, 0.04)
+      this.strike(
+        'bark',
+        restore,
+        scale * p.throttle * 0.43 * voiceFor(p.team).overrun,
+        rate * 0.94,
+        0.04,
+      )
     }
     const jump = down ? p.v / stages[p.gear] - p.v / stages[p.gear + 1] : 0
     this.blipScale = clamp(jump * 4.6, 0, 1)
     this.blipUntil = down ? t + 0.102 : 0
+  }
+  reactions(
+    p,
+    t,
+    dt,
+    reset,
+    battle,
+    rain,
+    water,
+    roadV,
+    shoulder,
+    trackside,
+    set,
+  ) {
+    const rough = p.kerb || 0
+    const hop = p.hop || 0
+    const pressure = p.pressure || 0
+    const load = clamp(Math.abs(p.lateral || 0) / 40, 0, 1)
+    if (reset) {
+      this.effort = this.battle = this.cheer = this.lung = 0
+      this.rank = p.rank
+      this.rough = rough
+      this.hop = hop
+      this.pressure = pressure
+      this.bumpTime = this.pickupTime = -1
+    }
+    this.battle = Math.max(battle, this.battle * Math.exp(-dt * 0.94))
+    const pass =
+      p.rank && this.rank && this.rank !== p.rank && this.battle > 0.29
+    this.rank = p.rank
+    // The crowd swells at a pass or a substantial impact. Direction and
+    // brightness follow the occupied grandstands, even on other layouts.
+    const impact = t - this.lastBurst < 0.12 && this.duck > 0.24
+    this.cheer = Math.max(
+      pass || impact ? 1 : 0,
+      this.cheer * Math.exp(-dt * 0.74),
+    )
+    if (this.fx.crowd) {
+      const [l, r] = this.circuit.sides
+      const stands = Math.max(l.audience, r.audience)
+      const lift = this.cheer + 0.24 * this.battle
+      const crowd = this.fx.crowd
+      set(
+        crowd.g.gain,
+        (0.045 + 0.55 * stands + (0.13 + 0.7 * stands) * lift) *
+          (this.inside ? 0.77 : 1),
+        0.143,
+      )
+      set(crowd.tone.frequency, 1350 + 4820 * stands + 1970 * lift, 0.12)
+      set(crowd.pan.pan, (r.audience - l.audience) * 0.77, 0.13)
+    }
+    // A short intake and slower exhale, held briefly under heavy braking.
+    // Recovery lags the physical effort, so leaving a battle feels gradual.
+    const exertion = clamp(
+      0.35 * load + 0.36 * pressure + 0.71 * this.battle + 0.43 * this.cheer,
+      0,
+      1,
+    )
+    this.effort +=
+      (exertion - this.effort) *
+      (1 - Math.exp(-dt * (exertion > this.effort ? 1.22 : 0.24)))
+    const effort = this.effort
+    this.lung =
+      (this.lung + dt * (0.285 + 0.4 * effort) * (1 - pressure * 0.31)) % 1
+    const inhale = this.lung < 0.4
+    const u = inhale ? this.lung / 0.4 : (this.lung - 0.4) / 0.6
+    const envelope = Math.sin(Math.PI * u) ** 2
+    const air =
+      this.inside && this.options.breath !== 0 && !p.retired
+        ? (0.015 + 0.105 * effort) * envelope * (1 - 0.64 * pressure)
+        : 0
+    set(this.breath.g.gain, air * (inhale ? 0.71 : 0.41), 0.048)
+    set(this.breath.f.frequency, (inhale ? 1250 : 695) + 470 * envelope, 0.085)
+    set(this.throat.g.gain, air * (inhale ? 0.64 : 1.3), 0.045)
+    set(this.throat.f.frequency, (inhale ? 498 : 357) + 162 * envelope, 0.063)
+    set(
+      this.helmetRain.g.gain,
+      this.inside ? rain * (0.013 + 0.032 * roadV) : 0,
+    )
+    // The undertray kisses the road at high load and on raised shoulders.
+    // Space strikes by distance so their cadence stays independent of FPS.
+    const grounded = hop < 0.022 && !p.pit
+    const block = grounded
+      ? Math.max(
+          clamp((p.v - 68) / 24, 0, 1) ** 2,
+          rough * roadV,
+          (p.floor || 0) * roadV,
+        )
+      : 0
+    const grain = Math.max(
+      0,
+      Math.sin(p.s * 0.38) + 0.53 * Math.cos(p.s * 0.727) - 0.37,
+    )
+    const close = trackside ? trackside.level * 0.43 : this.inside ? 1 : 0.74
+    set(
+      this.shoes.g.gain,
+      close * 0.24 * block * grain * (1 - 0.42 * water),
+      0.009,
+    )
+    set(this.shoes.st.pan, shoulder * 0.62)
+    const entry = (rough - this.rough) * roadV
+    const landing = hop < 0.003 && this.hop >= 0.003
+    const brake = (pressure - this.pressure) * roadV
+    if (t > this.bumpTime && (entry > 0.085 || landing || brake > 0.12)) {
+      const scale = landing
+        ? 0.73
+        : Math.min(0.58, 0.14 + Math.max(entry, brake * 0.38))
+      this.strike('bump', t, scale * close, 0.8 + 0.39 * roadV, 0.62 * shoulder)
+      this.bumpTime = t + 0.113
+    }
+    this.rough = rough
+    this.hop = hop
+    this.pressure = pressure
+    const loose = Math.max(
+      p.marbles || 0,
+      clamp((Math.abs(p.x) - 8.4) * 0.81, 0, 1),
+    )
+    if (grounded && loose * roadV > 0.065 && t > this.pickupTime) {
+      this.strike(
+        'pickup',
+        t,
+        0.058 + 0.15 * loose,
+        0.73 + Math.random() * 0.66,
+        Math.sign(p.x) * 0.68,
+      )
+      this.pickupTime =
+        t + (0.029 + Math.random() * 0.093) / (0.22 + loose * roadV)
+    }
   }
   update(r, on, trackside = null, camera = this.options.camera) {
     if (!this.ctx) return
@@ -745,6 +920,12 @@ export class AudioDrive {
     const bite = clamp(1 - 0.9 * fraction, 0.16, 1)
     const exhaustRate = (f * 60) / referenceRPM
     const inside = this.inside
+    const profile = voiceFor(p.team ?? this.options.paint)
+    if (this.voicing !== profile) {
+      this.voicing = profile
+      this.colour(this.collector, profile, t)
+    }
+    const map = (p.engineMap ?? 1) - 1
     set(this.helmet.gain, inside ? -3.2 : 0, 0.09)
     const rate = (source, value, lag) => {
       if (!fresh) set(source.playbackRate, value, lag)
@@ -752,29 +933,27 @@ export class AudioDrive {
     }
     rate(this.pipes.src, exhaustRate, 0.016)
     rate(this.intake.src, exhaustRate, 0.016)
-    set(this.pipes.f.frequency, 660 + f * 5 + throttle * (980 + f * 10), 0.033)
+    set(
+      this.pipes.f.frequency,
+      660 + f * 5 + throttle * (980 + f * 10) * (profile.pipe + 0.09 * map),
+      0.033,
+    )
     set(this.intake.f.frequency, 110 + f * 1.12 + 72 * throttle, 0.073)
     set(
       this.pipes.g.gain,
-      ((inside ? 0.155 : 0.22) + 0.12 * bite) * load + 0.028 * running,
+      ((inside ? 0.155 : 0.22) + 0.12 * bite) * profile.pipe * load +
+        0.028 * running,
       0.026,
     )
     set(
       this.intake.g.gain,
-      ((inside ? 0.36 : 0.23) + 0.17 * bite) * load + 0.038 * running,
+      ((inside ? 0.36 : 0.23) + 0.17 * bite) * profile.intake * load +
+        0.038 * running,
     )
-    const pitStraight = Math.exp(-Math.abs(mod(p.s + 300, length) - 300) / 160)
-    set(this.echo.gain, (inside ? 0.12 : 0.16) + 0.14 * pitStraight, 0.13)
-    for (const wall of this.reflections) {
-      const offset = clamp(wall.side * p.x, -9, 9)
-      set(
-        wall.delay.delayTime,
-        (wall.side < 0 ? 0.058 : 0.067) - (2 * offset) / 343,
-        0.085,
-      )
-      set(wall.gain.gain, 0.83 + 0.074 * offset, 0.04)
-      set(wall.tone.frequency, 2300 + 110 * offset + 1100 * pitStraight, 0.08)
-    }
+    const rain = r.rain ?? Number(this.options.weather === 2)
+    const water = clamp(p.water ?? r.wetness ?? rain, 0, 1)
+    const reset = fresh || elapsed < 0 || elapsed > 0.35 || r.seek
+    this.circuit.update(t, p, inside, water, reset)
     set(
       this.pipes.pan.pan,
       0.04 * Math.sin(t * 1.47) - 0.045 * clamp(p.lateral / 22 || 0, -1, 1),
@@ -795,17 +974,6 @@ export class AudioDrive {
           ? trackside.level * 0.415 + 0.249
           : 0.68,
     )
-    if (this.fx.crowd) {
-      const s = mod(p.s, length),
-        stands = Math.min(
-          s,
-          length - s,
-          Math.abs(s - 372),
-          Math.abs(s - 1513),
-          Math.abs(s - 2206),
-        )
-      set(this.fx.crowd.g.gain, 0.065 + 0.45 * Math.exp(-stands / 104))
-    }
     const motor = this.fx.motor,
       growl = this.fx.underload,
       kerb = this.fx.rumble
@@ -843,6 +1011,7 @@ export class AudioDrive {
       set(
         a.g.gain,
         running *
+          profile.overrun *
           (0.52 * this.surge +
             0.27 * liftOff +
             0.15 * blip +
@@ -861,7 +1030,7 @@ export class AudioDrive {
     if (kerb) {
       set(
         kerb.g.gain,
-        (rough * 1.25 + (wheel > 8.45 ? 0.89 : 0)) *
+        (rough * 1.25 + (!p.pit && wheel > 8.45 ? 0.89 : 0)) *
           Math.sqrt(roadV) *
           (trackside ? 0.53 : 1),
       )
@@ -892,7 +1061,7 @@ export class AudioDrive {
     sound(
       this.turbo,
       running * (0.006 + 0.014 * this.spool + 0.028 * vent) * this.spool,
-      (810 + this.spool * 1710) * (trackside?.doppler ?? 1),
+      (810 + this.spool * 1710) * profile.turbo * (trackside?.doppler ?? 1),
     )
     // The electric drive winds up under deployment and back down on regen.
     const electric = p.firing ? 1 : (p.pressure || 0) * 0.47
@@ -917,11 +1086,9 @@ export class AudioDrive {
     )
     sound(
       this.road,
-      roadV *
-        ((this.options.weather === 2 ? 0.315 : 0.178) +
-          0.093 * (p.slipLoad || 0)),
+      roadV * (0.178 + 0.137 * water + 0.093 * (p.slipLoad || 0)),
       null,
-      (this.options.weather === 2 ? 340 : 120) + p.v * 2.23,
+      120 + 220 * water + p.v * 2.23,
     )
     sound(
       this.hiss,
@@ -943,7 +1110,6 @@ export class AudioDrive {
     sound(this.kerbs, (0.024 + rough * 0.13) * roadV, null, 129 + roadV * 82)
     // Front scrub rises before a lock-up. Wheelspin and a rear breakaway
     // excite a lower, broader band. Airborne water softens the squeal.
-    const wet = this.options.weather === 2
     const transfer = clamp((p.lateral || 0) / 30, -1, 1)
     const cornering = Math.abs(p.lateral || 0) / Math.max(10, p.grip || 0)
     const loaded = clamp((cornering - 0.61) / 0.39, 0, 1)
@@ -952,7 +1118,7 @@ export class AudioDrive {
     const spin = p.spin ? 1 : 0
     const front = Math.max(0.35 * loaded, 0.72 * slide, locked, spin)
     const rear = Math.max(p.slipRatio || 0, 0.46 * slide, p.drift || 0, spin)
-    const scrub = Math.min(1, p.v / 13) * (wet ? 0.62 : 1)
+    const scrub = Math.min(1, p.v / 13) * (1 - 0.38 * water)
     set(this.tyre.st.pan, -transfer * 0.53)
     set(this.rearTyre.st.pan, -transfer * 0.32)
     sound(
@@ -969,7 +1135,7 @@ export class AudioDrive {
     )
     sound(
       this.spray,
-      wet ? roadV * (0.061 + 0.115 * (p.dirty || 0)) : 0,
+      water * roadV * (0.061 + 0.115 * (p.dirty || 0)),
       null,
       1490 + 1830 * roadV,
     )
@@ -1019,20 +1185,33 @@ export class AudioDrive {
     }
     // Each rival keeps its own combustion phase, even across position changes.
     // Distance and radial velocity determine level, panning and Doppler shift.
+    let battle = 0
     const playing = new Set()
     let skid = 0,
       curb = 0
     for (const [j, a] of r.cars.entries()) {
-      if (a === p || r.players?.includes(a) || a.finish || a.retired) continue
+      if (a === p || a.finish || a.retired) continue
       const id = a.id ?? j,
         d = gap(a, p),
         side = a.x - p.x
       const dist = Math.hypot(d, side)
       if (dist > 86) continue
+      if (!a.pit && !p.pit && p.v > 9 && a.v > 9)
+        battle = Math.max(battle, clamp((29 - dist) / 24, 0, 1))
+      if (r.players?.includes(a)) continue
       playing.add(id)
-      if (!this.speakers.has(id))
-        this.speakers.set(id, this.bank(0, (id * 0.671) % 6))
+      if (!this.speakers.has(id)) {
+        const tone = this.ctx.createBiquadFilter()
+        tone.type = 'peaking'
+        tone.connect(this.rivalFeed)
+        this.speakers.set(id, { ...this.bank(0, (id * 0.671) % 6, tone), tone })
+      }
       const o = this.speakers.get(id)
+      const profile = voiceFor(a.team)
+      if (o.profile !== profile) {
+        this.colour(o.tone, profile, t)
+        o.profile = profile
+      }
       const radial =
         ((a.v - p.v) * d + (a.dx - p.dx || 0) * side) / Math.max(dist, 1.5)
       const doppler = clamp(343 / (343 + radial), 0.74, 1.36)
@@ -1061,7 +1240,10 @@ export class AudioDrive {
       const energy =
         (0.48 + 0.52 * a.throttle) * 0.206 * near * (a.shift > 0.03 ? 0.62 : 1)
       rate(o.src, revRate, 0.041)
-      set(o.f.frequency, 950 + rpm * 3020 + 2100 / (1 + dist * 0.22))
+      set(
+        o.f.frequency,
+        950 + rpm * 3020 * profile.pipe + 2100 / (1 + dist * 0.22),
+      )
       set(o.g.gain, energy, 0.088)
       set(o.pan.pan, pan, 0.077)
     }
@@ -1069,5 +1251,18 @@ export class AudioDrive {
     set(this.otherKerb.g.gain, curb * 0.16, 0.027)
     for (let [id, o] of this.speakers)
       if (!playing.has(id)) set(o.g.gain, 0, 0.096)
+    this.reactions(
+      p,
+      t,
+      dt,
+      reset,
+      battle,
+      rain,
+      water,
+      roadV,
+      shoulder,
+      trackside,
+      set,
+    )
   }
 }

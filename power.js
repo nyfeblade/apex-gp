@@ -2,6 +2,29 @@
 // and wall reflections share a running clock. It never restarts on a shift.
 // Generated at 10,800 rpm, then resampled in the audio thread by the browser.
 export const referenceRPM = 10800
+
+// Voicing is independent of gear ratios and combustion rate. Different
+// collector resonances, intake balance and turbine speeds colour the same
+// six-cylinder cycle for players and opponents, including replays.
+const voices = [
+  // Hz, Q, dB, exhaust, intake, turbine ratio, overrun
+  [610, 1.27, 3.6, 1.09, 0.86, 0.94, 1.16],
+  [1350, 1.18, 4.5, 0.95, 1.07, 1.18, 0.69],
+  [290, 1.35, 5.1, 0.79, 1.36, 0.89, 0.92],
+  [2180, 1.03, 5.0, 1.21, 0.68, 1.13, 1.24],
+  [835, 1.51, 4.8, 1.14, 0.74, 1.05, 0.77],
+  [422, 1.61, 4.2, 0.88, 1.22, 0.82, 1.28],
+].map(([hz, q, db, pipe, intake, turbo, overrun]) => ({
+  hz,
+  q,
+  db,
+  pipe,
+  intake,
+  turbo,
+  overrun,
+}))
+export const voiceFor = (team) => voices[team] ?? voices[0]
+
 export function combustion(ctx) {
   const hz = 44100,
     period = (hz * 120) / referenceRPM,
@@ -124,6 +147,24 @@ export function shiftImpulses(ctx) {
     return out
   }
   return {
+    // A damper hitting its bump stop excites the upright then the tub.
+    bump: strike(
+      0.172,
+      [
+        [68, 0.95, 0.044, 113],
+        [119, 0.59, 0.026, 52],
+        [373, 0.26, 0.012, 243],
+      ],
+      0.008,
+    ),
+    pickup: strike(
+      0.039,
+      [
+        [420, 0.55, 0.006, 314],
+        [978, 0.24, 0.004, 632],
+      ],
+      0.002,
+    ),
     // Combustion resumes under load. The exhaust collector rings at a
     // different pitch from the paddle and the gearbox casing.
     bark: strike(

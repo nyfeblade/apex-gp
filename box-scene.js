@@ -174,8 +174,15 @@ export function service(scene, hero, factory, detailed = true) {
       const swap = wheelTeam(rig, w, time, lift)
       if (old.unit.visible) rig.treadShadow(old.unit.position)
       if (fresh.unit.visible) rig.treadShadow(fresh.unit.position)
-      old.finish(p.oldWear ?? p.wear, p.oldTemperature ?? p.temperature, 0)
-      fresh.finish(0, 78, 0)
+      old.finish(
+        p.oldWear ?? p.wear,
+        p.oldTemperature ?? p.temperature,
+        0,
+        p.oldTyre,
+        p.water,
+        p.marbles,
+      )
+      fresh.finish(0, 78, 0, p.service ? p.compound : p.nextTyre)
       old.face.material = factory.tyre(p.team, p.oldTyre)
       fresh.face.material = factory.tyre(
         p.team,

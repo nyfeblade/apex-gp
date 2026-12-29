@@ -142,6 +142,14 @@ const boot =
   `;
 if(matchMedia('(pointer: coarse)').matches || navigator.connection?.saveData || (navigator.deviceMemory||8)<=4)
   Object.assign(DATA,${JSON.stringify(compact)});
+// Start the circuit textures while the engine is in flight. The loader
+// later requests the same URLs and reuses these responses.
+for(const file of Object.values(DATA)){
+  if(typeof file!=='string'||!file.endsWith('.webp'))continue;
+  const link=document.createElement('link');
+  link.rel='preload';link.as='image';link.href=file;link.fetchPriority='low';
+  document.head.appendChild(link)
+}
 </script><script src="${app}" fetchpriority="high" onerror="document.querySelector('#loading small').textContent='Could not load game. Check your connection and reload.'">` +
   html.slice(stop)
 const shell = boot

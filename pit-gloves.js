@@ -174,9 +174,7 @@ export function gloves(root) {
   root.add(mesh)
   const X = V(),
     Y = V(),
-    Z = V(),
-    vertex = V(),
-    surface = V()
+    Z = V()
   let k = 0
   function surfaceOf(points, across, palm = false) {
     for (let j = 0; j <= rows; j++) {
@@ -189,19 +187,25 @@ export function gloves(root) {
       X.crossVectors(Y, Z)
       const end = j < 10 ? 0 : j === 10 ? 0.12 : j === 11 ? 0.53 : 1.75
       const joint = (palm ? palmJoints : fingerJoints)[j]
-      for (const [sn, cs] of trig) {
+      const position = xyz.array,
+        normal = normals.array
+      const ratio = h / w
+      for (let i = 0; i < stride; i++, k++) {
+        const sn = trig[i][0],
+          cs = trig[i][1]
         const x = sn * w,
           z = cs * h * (1 + joint * Math.max(0, -cs))
-        vertex.copy(centre).addScaledVector(X, x).addScaledVector(Z, z)
-        surface
-          .copy(X)
-          .multiplyScalar((sn * h) / w)
-          .addScaledVector(Z, cs)
-          .addScaledVector(Y, end)
-          .normalize()
-        xyz.setXYZ(k, vertex.x, vertex.y, vertex.z)
-        normals.setXYZ(k, surface.x, surface.y, surface.z)
-        k++
+        const idx = k * 3
+        position[idx] = centre.x + X.x * x + Z.x * z
+        position[idx + 1] = centre.y + X.y * x + Z.y * z
+        position[idx + 2] = centre.z + X.z * x + Z.z * z
+        // X/Y/Z form an orthonormal basis. Normalize the coefficients
+        // directly without temporary vectors for every glove vertex.
+        const across = sn * ratio
+        const inv = 1 / Math.sqrt(across * across + cs * cs + end * end)
+        normal[idx] = (X.x * across + Z.x * cs + Y.x * end) * inv
+        normal[idx + 1] = (X.y * across + Z.y * cs + Y.y * end) * inv
+        normal[idx + 2] = (X.z * across + Z.z * cs + Y.z * end) * inv
       }
     }
   }

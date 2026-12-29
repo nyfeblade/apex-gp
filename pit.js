@@ -1,6 +1,8 @@
 // Distances are measured parallel to the main straight. The pit lane has a
 // timing line, shared fast lane and six staggered boxes. No race time is skipped.
 import { replaceWing } from './damage.js'
+import { tyreCall } from './track-evolution.js'
+import { blankets } from './thermals.js'
 import { stintPlan } from './strategy.js'
 import { length, clamp, lerp, mod } from './math.js'
 export const pitCall = 242,
@@ -13,7 +15,7 @@ export function ease(x, a, b) {
   const t = clamp((x - a) / (b - a), 0, 1)
   return t * t * (3 - 2 * t)
 }
-export const namesOfTyres = ['Soft', 'Medium', 'Hard']
+export const namesOfTyres = ['Soft', 'Medium', 'Hard', 'Intermediate', 'Wet']
 // Compare two arrival times, measured along the racing surface. Include
 // acceleration from a queue and the speed change at the end of the limiter.
 const acceleration = 10.8
@@ -67,6 +69,7 @@ export function pitLane(state, options, event) {
       penalty: 0,
       requested: 0,
       nextTyre: c.compound === 1 ? 0 : 1,
+      explicitTyre: false,
       stops: 0,
       pitTime: 0,
       pitPos: -500,
@@ -192,8 +195,10 @@ export function pitLane(state, options, event) {
       event('noStop', 'Use Free Drive or a multi-lap race', c.seat)
       return
     }
-    if (command === 2) c.nextTyre = (c.nextTyre + 1) % 3
-    else if (command === 1) {
+    if (command === 2) {
+      c.nextTyre = (c.nextTyre + 1) % (state.weather === 3 ? 5 : 3)
+      c.explicitTyre = true
+    } else if (command === 1) {
       if (
         !c.requested &&
         (c.laps >= state.laps - 1 ||
@@ -211,6 +216,11 @@ export function pitLane(state, options, event) {
       if (c.spin || c.reverse || c.laps >= state.laps - 1) return false
       const line = (c.laps + 1) * length
       const left = line - c.s
+      if (state.weather === 3 && human(c) && !c.explicitTyre) {
+        const next = tyreCall(state, c)
+        c.nextTyre =
+          next >= 3 || c.compound >= 3 ? next : c.compound === 1 ? 0 : 1
+      }
       if (!human(c) && left < 440 && !c.requested) {
         if (state.longRace) plan.get(c).choose(c, state)
         else if (
@@ -222,6 +232,15 @@ export function pitLane(state, options, event) {
           const remaining = state.laps - c.laps - 1
           c.nextTyre = remaining >= 3 ? 2 : c.compound === 0 ? 1 : 0
           c.requested = 1
+        }
+        if (state.weather === 3) {
+          const next = tyreCall(state, c)
+          if (next >= 3 || c.compound >= 3) {
+            // Crossovers can advance a stop independently of the normal
+            // wear window. A scheduled stop still gets the right tread.
+            if (next !== c.compound) c.requested = 1
+            if (c.requested) c.nextTyre = next
+          }
         }
       }
       // A driver can enter unannounced by crossing the painted splitter
@@ -261,6 +280,8 @@ export function pitLane(state, options, event) {
           c.lossRR =
             0
         c.temperature = 78
+        blankets(c)
+        c.explicitTyre = false
         c.drag = c.floor * 0.032 + 0.047 * Math.abs(c.alignment)
       }
       if (c.pitWing && c.pitTime >= 4.72) {

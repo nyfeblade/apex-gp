@@ -175,12 +175,10 @@ export function display(scene) {
       : 'Green flag  ·  Racing'
     feed -= dt
     $('#raceNews').hidden = feed <= 0 || !!p.pit || !!p.retired
-    $('#pitAsk').hidden = !!(
-      p.pit ||
-      p.retired ||
-      (r.solo && !r.free) ||
-      p.laps >= r.laps - 1 ||
-      r.countdown > 0
+    $('#pitAsk').hidden = !!(p.pit || p.retired || r.countdown > 0)
+    $('#pitAsk').classList.toggle(
+      'pitClosed',
+      !!((r.solo && !r.free) || p.laps >= r.laps - 1),
     )
     const left = (p.laps + 1) * length - p.s
     const enterable =
@@ -195,9 +193,13 @@ export function display(scene) {
       left < lastCall && p.laps === r.laps - 2 && !p.requested
     $('#callPit').classList.toggle('ordered', !!p.requested)
     $('#chooseTyre').textContent = namesOfTyres[p.nextTyre] + '  T'
-    $('#chooseTyre').style.borderColor = ['#ff2447', '#ffcd28', '#fff'][
-      p.nextTyre
-    ]
+    $('#chooseTyre').style.borderColor = [
+      '#ff2447',
+      '#ffcd28',
+      '#fff',
+      '#2ce096',
+      '#489aff',
+    ][p.nextTyre]
     $('#pitLive').hidden = !p.pit
     $('#hud').classList.toggle('film', cinema(p))
     if (p.pit) {
@@ -246,8 +248,14 @@ export function display(scene) {
           : 'MAN'
         : 'AUTO'
     $('#paddles').hidden = !p.manual || !!p.retired
-    $('#rubber').textContent = ['S', 'M', 'H'][p.compound]
-    $('#rubber').style.color = ['#ff3e55', '#ffd240', 'white'][p.compound]
+    $('#rubber').textContent = ['S', 'M', 'H', 'I', 'W'][p.compound]
+    $('#rubber').style.color = [
+      '#ff3e55',
+      '#ffd240',
+      'white',
+      '#2ce096',
+      '#489aff',
+    ][p.compound]
     $('#temp').textContent = Math.round(p.temperature) + '°C'
     $('#temp').style.color =
       p.temperature > 119

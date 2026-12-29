@@ -155,7 +155,8 @@
 .tourRail .weather1 {
   color: #ffbd80;
 }
-.tourRail .weather2 {
+.tourRail .weather2,
+.tourRail .weather3 {
   color: #7bc7ff;
 }
 .tourRail .live {
@@ -383,5 +384,367 @@ article .tourReset {
   }
   .tourBanner strong {
     font-size: 2em;
+  }
+}
+
+.tourContract,
+.contractTitle,
+.careerPair > div > div,
+.offerName {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.78em;
+}
+.tourContract {
+  padding: 0.8em 0;
+  gap: 1.45em;
+  border-bottom: 1px solid #ffffff21;
+}
+.tourContract > div:first-child {
+  flex: 1;
+}
+.tourContract small,
+.careerPair small {
+  color: #aab7ca;
+  font-size: 0.7em;
+  font-weight: 690;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.contractTitle b,
+.offerName span {
+  font:
+    1.2em/1.15 tall,
+    sans-serif;
+  letter-spacing: 0.02em;
+}
+.offerPicker button {
+  transition: none;
+}
+.contractMeter {
+  height: 0.4em;
+  background: #333947;
+  border-radius: 2px;
+  margin-top: 0.44em;
+  overflow: hidden;
+}
+.contractMeter i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #28a9c8, #76f5cf);
+}
+.contractRep {
+  border-left: 1px solid #ffffff21;
+  padding-left: 1.35em;
+  min-width: 8.05em;
+}
+.contractRep small {
+  display: block;
+}
+.contractRep b,
+.careerPair b,
+.offerName b {
+  font:
+    1.63em/1.1 cond,
+    sans-serif;
+  letter-spacing: 0.015em;
+  text-transform: uppercase;
+}
+.contractRep span {
+  margin-left: 0.65em;
+  color: #78f1cf;
+  font-size: 0.89em;
+  font-weight: 690;
+}
+.contractRep .loss {
+  color: #ff8491;
+}
+.careerPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.48em;
+}
+.careerPair > div {
+  background: linear-gradient(115deg, #1c2d34, #181f2c);
+  padding: 0.84em 1em;
+  border-radius: 0.33em;
+}
+.careerPair > div + div {
+  background: linear-gradient(115deg, #32202d, #201d2b);
+}
+.careerPair span {
+  font-size: 0.78em;
+  font-weight: 690;
+  color: #8af2d6;
+}
+.careerPair > div + div span {
+  color: #ffa0ae;
+}
+.careerPair b {
+  display: block;
+  margin-top: 0.16em;
+}
+.careerSheet .contractTerms {
+  margin-top: 1.16em;
+}
+.contractTerms :is(td, th):nth-child(2) {
+  text-align: right;
+}
+.contractTerms td:nth-child(2):before {
+  display: none;
+}
+.contractTerms td:first-child {
+  font:
+    600 0.93em/1.26 inter,
+    sans-serif;
+  padding-block: 0.56em;
+  color: inherit;
+  width: 44%;
+}
+.contractTerms td:first-child:before {
+  content: '';
+  display: inline-block;
+  margin-right: 0.68em;
+  background: var(--teamInk);
+  width: 0.28em;
+  height: 0.94em;
+  vertical-align: -0.06em;
+}
+.offerName {
+  padding: 0.74em 1em;
+  border-left: 3px solid var(--teamInk);
+  background: linear-gradient(115deg, #2b3142, #161b27);
+  border-radius: 0.3em;
+}
+.offerName b {
+  font-size: 1.33em;
+}
+.offerName span {
+  white-space: nowrap;
+  color: #d4deef;
+}
+article .offerPicker {
+  margin-top: 0.6em;
+}
+article .offerPicker .seg button {
+  min-width: 0;
+  padding-inline: 0.21em;
+}
+article .offerPicker .seg .selected {
+  background: #f5f5fa;
+  color: #12151f;
+}
+@media (max-width: 520px) {
+  .tourContract {
+    gap: 0.7em;
+  }
+  .contractRep {
+    min-width: 6.4em;
+    padding-left: 0.7em;
+  }
+  .contractTitle b {
+    font-size: 1.09em;
+  }
+  .careerPair > div {
+    padding: 0.75em;
+  }
+  .careerPair > div > div {
+    flex-wrap: wrap;
+    gap: 0.22em 0.4em;
+  }
+  .careerPair b {
+    font-size: 1.33em;
+  }
+  .tourBoard.contractTerms td:first-child {
+    font-size: 0.78em;
+  }
+  .offerName b {
+    font-size: 1.15em;
+  }
+  .offerName span {
+    font-size: 1em;
+  }
+  .tourTabs .seg button {
+    min-width: 0;
+    padding-inline: 0.33em;
+  }
+}
+
+#pitVisit {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background:
+    linear-gradient(90deg, #050b16f0, #050b16a1 29%, transparent 62%),
+    linear-gradient(
+      0deg,
+      #060d1bd6,
+      transparent 19%,
+      transparent 80%,
+      #050910b8
+    );
+  font-size: clamp(13px, min(1.28vw, 2.22vh), 23px);
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4vh var(--edge);
+  touch-action: none;
+}
+#pitVisit .pitHeader,
+#pitVisit footer {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  font-size: 0.79em;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+#pitVisit .pitHeader b {
+  border-left: 0.3em solid var(--red);
+  padding-left: 1em;
+}
+#pitVisit button {
+  background: #121a2cce;
+  border: 1px solid #8791a060;
+  min-height: 2.6em;
+  font-weight: 700;
+  border-radius: 0.38em;
+  padding: 0.64em 1em;
+}
+#pitVisit button:hover,
+#pitVisit button[aria-pressed='true'] {
+  background: #eef3fd;
+  color: #151922;
+}
+#pitVisit .pitHeader button,
+#pitVisit footer span {
+  margin-left: auto;
+}
+#pitVisit .pitBrief {
+  width: min(31vw, 24em);
+  display: grid;
+  gap: 1.08em;
+}
+#pitVisit small,
+#pitVisit .engineerNote {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #b6c4d8;
+  font-size: 0.8em;
+}
+#pitVisit .engineerNote {
+  font-size: 0.7em;
+  letter-spacing: 0.18em;
+  color: #67f8dc;
+  border-left: 0.3em solid currentColor;
+  padding-left: 0.9em;
+}
+#pitVisit strong {
+  display: block;
+  font: 3.35em/0.95 barlow;
+  text-transform: uppercase;
+  letter-spacing: -0.045em;
+  margin-bottom: 0.16em;
+}
+#pitVisit p {
+  margin: -0.36em 0 0;
+  line-height: 1.53;
+  min-height: 4.6em;
+  color: #ecf1fc;
+  text-shadow: 0 2px 4px #0008;
+  font-weight: 500;
+}
+#pitVisit nav {
+  display: flex;
+  gap: 0.5em;
+}
+#pitVisit nav button {
+  flex: 1;
+  padding: 0.63em 0.2em;
+  font-size: 0.84em;
+}
+#pitVisit [data-go] {
+  background: #ed1535;
+  color: white;
+  border: 0;
+  min-height: 2.38em;
+  font: 1.26em barlow;
+  text-transform: uppercase;
+  justify-content: space-between;
+  transform: skew(-7deg);
+}
+#pitVisit [data-go]:hover {
+  background: #ff3650;
+}
+#pitVisit.ceremony {
+  background: linear-gradient(
+    0deg,
+    #060d1bd6,
+    transparent 19%,
+    transparent 80%,
+    #050910b8
+  );
+}
+#pitVisit.ceremony footer {
+  font: 2em barlow;
+  letter-spacing: -0.02em;
+  border-left: 0.24em solid var(--red);
+  padding-left: 0.7em;
+}
+#pitVisit.boarding {
+  opacity: 0;
+  transition: opacity 0.42s;
+}
+@media (max-width: 980px) {
+  #pitVisit .pitBrief {
+    width: 37vw;
+    font-size: 0.94em;
+  }
+  #pitVisit strong {
+    font-size: 2.65em;
+  }
+}
+@media (max-height: 500px) {
+  #pitVisit {
+    padding: 2.3vh var(--edge);
+  }
+  #pitVisit .pitBrief {
+    gap: 0.56em;
+  }
+  #pitVisit p {
+    min-height: 3.95em;
+    line-height: 1.35;
+  }
+  #pitVisit footer span {
+    font-size: 0.85em;
+  }
+}
+@media (orientation: portrait) {
+  #pitVisit {
+    padding: 4dvh 6vw;
+    background: linear-gradient(
+      0deg,
+      #050b16 5%,
+      #050b16de 36%,
+      transparent 67%,
+      #080e1bb0
+    );
+  }
+  #pitVisit .pitBrief {
+    margin-top: auto;
+    width: 100%;
+    font-size: 1.05em;
+    gap: 0.8em;
+  }
+  #pitVisit p {
+    min-height: 3.2em;
+  }
+  #pitVisit footer {
+    margin-top: 2vh;
+  }
+  #pitVisit footer span {
+    display: none;
   }
 }

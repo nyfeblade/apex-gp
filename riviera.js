@@ -2,6 +2,7 @@
 // three opaque facade batches. Windows are sized in bays, not stretched to
 // fit the full building. Profile changes and openings only happen at floors.
 import { Box3 } from 'three'
+import { mapBuildings } from './acoustics.js'
 import { V, TAU, paint, rnd, tile } from './base.js'
 
 function stream(seed) {
@@ -1014,6 +1015,7 @@ export function riviera(
     }
   }
   function finish() {
+    mapBuildings(lots)
     // Keep each material in one draw. Sort plots by street and give the
     // existing per-camera culler conservative bounds for each cluster.
     for (const [id, buffer, name] of [

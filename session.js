@@ -6,6 +6,26 @@ import { race, entryList } from './race.js'
 import { noContacts, keepContact, replaceWing } from './damage.js'
 import { cornerLog } from './corner-log.js'
 import { gridCode } from './grid.js'
+import { configure, readings } from './thermals.js'
+// The optional instrument channel leaves the fixed v6 input and output
+// buffers available to existing native and replay adapters.
+export const conditions = ['weather', 'rain', 'wetness', 'dryLine', 'rubber']
+export const instruments = [
+  ...readings,
+  'weather',
+  'brakeBias',
+  'engineMap',
+  'fade',
+  'frontHot',
+  'rearHot',
+  'frontFade',
+  'rearFade',
+  'water',
+  'marbles',
+  'pickup',
+  'aeroBalance',
+  'reliability',
+]
 export const version = 6
 export const inputFields = [
   'throttle',
@@ -116,6 +136,17 @@ export function makeKernel(setup, emit, chapter) {
   }
   // Optional terminal query, independent of the v5 live packet.
   advance.finishTable = sim.finishTable
+  advance.configure = (bias, map) => configure(sim.player, bias, map)
+  const dashboard = new Float64Array(
+    conditions.length + sim.cars.length * instruments.length,
+  )
+  advance.telemetry = () => {
+    let k = 0
+    for (const key of conditions) dashboard[k++] = sim[key]
+    for (const c of sim.cars)
+      for (const key of instruments) dashboard[k++] = c[key] ?? 0
+    return dashboard
+  }
   return advance
 }
 export function session(options, emit = () => {}, make = makeKernel) {
@@ -127,6 +158,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
     options.chapter,
   )
   const persistent = options.damage !== 0
+  run.configure?.(options.bias, options.engineMap)
   const controls = new Float64Array(inputFields.length)
   const hands = driverMotion()
   const grid = entryList(options.paint)
@@ -136,6 +168,9 @@ export function session(options, emit = () => {}, make = makeKernel) {
     request = 0
   function read(frame) {
     const lastTime = r.elapsed || 0
+    const dash = run.telemetry?.()
+    let k = 0
+    if (dash) for (const key of conditions) r[key] = dash[k++]
     for (let i = 0; i < header.length; i++) r[header[i]] = frame[i]
     let offset = header.length
     for (let i = 0; i < r.count; i++) {
@@ -148,6 +183,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
       })
       const previousPit = car.pit
       for (let key of fields) car[key] = frame[offset++]
+      if (dash) for (const key of instruments) car[key] = dash[k++]
       if (car.pit === 1 && previousPit !== 1) {
         car.oldWear = car.wear
         car.oldTemperature = car.temperature
@@ -190,6 +226,7 @@ export function session(options, emit = () => {}, make = makeKernel) {
     controls[10] = options.brakeHelp ?? +(controls[6] > 0)
     controls[11] = options.energy ?? 0
     controls[12] = options.response ?? 1
+    run.configure?.(driver.brakeBias, driver.engineMap)
     read(run(n, controls))
     hands.move(r.player, n / 120, driver.boost)
     if (n && r.elapsed > 0) log.record(r.cars)
@@ -242,12 +279,14 @@ export function localSession(options = {}, emit = () => {}) {
     compound: options.compound ?? 1,
     manual: options.manual ?? 0,
     bias: options.bias ?? 56,
+    engineMap: options.engineMap ?? 1,
   }
   const second = {
     paint: paint2,
     compound: options.compound2 ?? primary.compound,
     manual: options.manual2 ?? primary.manual,
     bias: options.bias2 ?? primary.bias,
+    engineMap: options.engineMap2 ?? primary.engineMap,
     weather: primary.weather,
   }
   // Flush after the entire frame. Both views and their haptics see exactly

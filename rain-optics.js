@@ -1,5 +1,34 @@
 import * as T from 'three'
 
+// A tear-off belongs to one driver, including in split-screen. Measuring
+// deposits by distance keeps an idle car or a paused view clean.
+const films = new WeakMap()
+export function visorState(player, time) {
+  let film = films.get(player)
+  if (!film || time < film.time) {
+    film = { state: new T.Vector4(), origin: 0, peeled: -20 }
+    films.set(player, film)
+  }
+  film.time = time
+  const dirt = Math.max(0, (player.s || 0) - film.origin)
+  const leds = T.MathUtils.smoothstep(player.rpm || 0, 9200, 12300)
+  const age = time - film.peeled
+  return film.state.set(
+    age,
+    1 - Math.exp(-dirt / 6500),
+    leds,
+    1 + (age < 0.55 ? film.old : 0),
+  )
+}
+export function tearOff(player, time) {
+  if (!player || visorState(player, time).x < 0.9) return false
+  const film = films.get(player)
+  film.old = film.state.y
+  film.peeled = time
+  film.origin = player.s || 0
+  return true
+}
+
 // Render only drop footprints into one small normal map. The scene image
 // itself stays in the existing post target. The two seats can reuse the
 // same texture because each viewport is composed before drawing the next.
@@ -15,12 +44,13 @@ export function visorFilm(renderer) {
   const mesh = new T.Mesh(
     geo,
     new T.ShaderMaterial({
-      uniforms: { rain: { value: data } },
+      uniforms: { rain: { value: data }, rainRate: { value: 1 } },
       depthWrite: false,
       depthTest: false,
       vertexShader: `
       // x time, y airflow, z spray intensity, w aspect
       uniform vec4 rain;
+      uniform float rainRate;
       varying vec2 local,axis;
       varying vec3 film;
       float hash(float x){
@@ -46,8 +76,8 @@ export function visorFilm(renderer) {
         vec2 centre=origin+travel*vec2(1./rain.w,1.);
         // Leave the apex and wheel instruments legible.
         float clearLine=smoothstep(.10,.34,length(vec2(centre.x*1.52,max(0.,centre.y))));
-        float activeDrops=.17+.27*air+.49*rain.z;
-        float coverage=smoothstep(-.13,.0,activeDrops-hash(id+83.));
+        float activeDrops=(.17+.27*air)*rainRate+.49*rain.z;
+        float coverage=smoothstep(.0,.075,activeDrops-hash(id+83.));
         coverage*=mix(.14,1.,clearLine)*smoothstep(.0,.048,age)*(1.-smoothstep(.79,1.,age));
         float radius=(.0024+.0114*pow(size,5.))*(.63+.54*sqrt(age))*mix(.57,1.,clearLine);
         if(coverage<.002)radius=0.;
@@ -84,7 +114,8 @@ export function visorFilm(renderer) {
   )
   mesh.frustumCulled = false
   room.add(mesh)
-  return ({ time, speed, seat, exposure }, aspect, quality) => {
+  return ({ time, speed, seat, exposure, intensity = 1 }, aspect, quality) => {
+    mesh.material.uniforms.rainRate.value = intensity
     data.set(
       time + seat * 47.76,
       T.MathUtils.smoothstep(speed, 1, 53),
@@ -102,6 +133,51 @@ export function visorFilm(renderer) {
 // Refract the rendered world through the bead normals. Sample UVs are
 // viewport-local, including when another driver's view is on screen.
 export const wetLens = `
+ float filmCover=1.;
+ if(visorState.w>.5){
+   float age=visorState.x;
+   float remaining=1.;
+   if(age<.55) {
+     // The exposed edge bows and peels to the side, carrying the old
+     // water and grime with it. Brief refraction at the fold only.
+     float edgeUV=screenUV.x+.31*q.y+.27*q.y*q.y+.018*sin(q.y*6.+age*9.);
+     float curl=edgeUV-1.46*smoothstep(.0,.55,age)+.21;
+     remaining=smoothstep(-.012,.012,curl);
+     float fold=1.-smoothstep(.0,.026,abs(curl));
+     if(fold>.0){
+       vec3 flexed=texture2D(src,v+units*vec2(.056,.024)*fold).rgb;
+       float edge=1.-smoothstep(.0,.003,abs(curl-.007));
+       c=mix(c,flexed,.44*fold)+vec3(.133,.158,.175)*(fold*fold+1.4*edge);
+     }
+   }
+   filmCover=max(remaining*(1.-step(.55,age)),smoothstep(.48,1.81,age));
+   if(strong>.5){
+     float rim=dot(q,q);
+     c*=vec3(1.,1.,1.005)-vec3(.167,.119,.066)*rim;
+     // Broad internal reflection of the shift lights and the sky along
+     // the edge of the curved shield. Keep the apex optically clear.
+     float flank=smoothstep(.275,.49,abs(q.x));
+     float shine=max(0.,1.-abs(q.y-.39+.32*q.x*q.x)*9.);
+     float arcs=abs(q.y+.39-.86*q.x*q.x);
+     vec3 backlight=mix(vec3(.021,.56,.32),vec3(.77,.085,.037),visorState.z);
+     c+=flank*(vec3(.061,.083,.128)*shine +
+          backlight*(.043*visorState.z)*max(.0,1.-arcs*19.));
+     float build=visorState.y+(visorState.w-1.)*remaining;
+     if(build>.005){
+        vec2 cell=q/units*32.;
+        vec2 site=floor(cell);
+        float seed=hash(site);
+        float stray=smoothstep(seed,seed+.06,build*.19);
+        vec2 centre=.25+.5*vec2(hash(site+8.),hash(site+12.));
+        vec2 offset=fract(cell)-centre;
+        offset.y+=offset.x*.49;
+        float radius=length(offset*vec2(1.,1.52));
+        float stain=1.-smoothstep(.0,.09+.07*hash(site+3.),radius);
+        float area=smoothstep(.12,.39,length(q));
+        c=mix(c,vec3(.056,.045,.039),stray*stain*area*.53);
+     }
+   }
+ }
  if(wet>.5){
    vec4 bead=texture2D(waterFilm,screenUV);
    if(bead.b>.025){
@@ -110,6 +186,6 @@ export const wetLens = `
      vec3 shifted=.5*(texture2D(src,v-offset).rgb+texture2D(src,v-offset*.78).rgb);
      vec3 glint=vec3(.49,.59,.68)*(1.-bead.a);
      vec3 colour=mix(shifted*.72,vec3(.23,.264,.31),.13+.12*slope.y)+glint;
-     c=mix(c,colour,bead.b*.82);
+     c=mix(c,colour,bead.b*.82*filmCover);
    }
  }`

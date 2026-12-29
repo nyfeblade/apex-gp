@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { colors } from './car.js'
 import { fresh } from './damage.js'
+import { tearOff, visorState } from './rain-optics.js'
 
 // Exercise both the original rig and its batched distance models. Time
 // and distance can move backwards during replay, even across a repair.
@@ -144,4 +145,61 @@ export function checkRain(factory) {
     assert.equal(film(actor).damp.value, 0)
     assert.ok(!actor.car.getObjectByName('Rain lamp scatter').visible)
   }
+  // Changing weather can leave one runner on intermediate tyres and
+  // another on slicks. A spare in the pit still carries its own tread.
+  factory.wet(true, true)
+  const p = { ...driver, id: 0, s: 8300, water: 0.31, compound: 3 }
+  const q = { ...driver, id: 1, s: 8300, water: 0.34, compound: 0 }
+  player.move(0, 0, 0, 0, p, 150)
+  rival.move(0, 0, 0, 0, q, 150)
+  install(0, 59, 0, 4)
+  assert.equal(model.wetFilm.value, 0)
+  assert.equal(model.casing.value.y, p.water)
+  assert.equal(model.casing.value.x, 1)
+  assert.equal(rubber(rival.wheels.FrontL).casing.value.x, 0)
+  assert.notEqual(model.treadMap.value, sheet)
+  assert.equal(rubber(spare).treadMap.value, sheet)
+  assert.notEqual(factory.tyre(0, 3).map, factory.tyre(0, 4).map)
+  const channelsOnInter = model.treadMap.value.image.data
+  let continuous = 0
+  for (let i = 3; i < width * 4; i += 4)
+    if (channelsOnInter[i] > 233 && channelsOnInter[i - 4] <= 233) continuous++
+  assert.equal(continuous, 2)
+
+  // The image reflected in the lacquer follows the actual passing car,
+  // not its grid position. A tear-off affects only the requesting driver.
+  const race = { player: p, cars: [p, q] }
+  const actors = [player, rival]
+  let coat
+  player.car.traverse((o) => {
+    if (
+      coat ||
+      !o.isMesh ||
+      !o.material.map ||
+      o.material.customProgramCacheKey() !== 'live-body'
+    )
+      return
+    coat = read(o)
+  })
+  assert(coat.fouling.value > 0)
+  rival.root.position.x = 3.1
+  factory.reflections(race, actors, true)
+  assert.equal(coat.onCircuit.value, 1)
+  assert.equal(coat.closeCars.value[0].x, 3.1)
+  rival.root.position.x = -4.2
+  factory.reflections(race, actors, true)
+  assert.equal(coat.closeCars.value[0].x, -4.2)
+  factory.reflections(race, actors, false)
+  assert.equal(coat.onCircuit.value, 0)
+  assert(visorState(p, 150).y > 0.5)
+  assert(tearOff(p, 150))
+  assert(!tearOff(p, 150.2))
+  assert.equal(visorState(p, 150.6).y, 0)
+  assert(visorState(q, 150.6).y > 0.5)
+  player.move(0, 0, 0)
+  assert.equal(coat.fouling.value, 0)
+  factory.wet(false)
+  console.log(
+    'Independent compounds, passing reflections and tear-offs verified',
+  )
 }

@@ -1,10 +1,11 @@
+import { length } from './course-data.js'
 import { fitBackdrop, followSun } from './sunlight.js'
 import * as T from 'three'
 import { V, sun, road, paint, tile } from './base.js'
 
 // Keep the original day materials intact. Weather shaders are only allocated
 // when requested, including a local plane for reflections in standing water.
-function wetTrack(dry, projection, texture, shimmer, reflection) {
+function wetTrack(dry, projection, texture, shimmer, reflection, moisture) {
   const mat = dry.clone()
   mat.normalScale.multiplyScalar(0.55)
   mat.envMapIntensity = 0.42
@@ -15,6 +16,7 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
       rainMatrix: { value: projection },
       wetImage: texture,
       rainTime: shimmer,
+      moisture,
       reflectionAmount: reflection,
     })
     s.vertexShader =
@@ -29,6 +31,7 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
       `
       varying vec3 worldRoad;
       uniform float rainTime,reflectionAmount;
+      uniform vec3 moisture;
       uniform mat4 rainMatrix;
       uniform sampler2D wetImage;
       float rainSeed(vec2 p){
@@ -58,9 +61,17 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
       float filmNoise=.75*waterNoise(worldRoad.xz*.41)+.25*waterNoise(worldRoad.xz*2.34);
       float pool=smoothstep(.27,.81,filmNoise)*(1.-.66*build);
       float depthRain=distance(worldRoad,cameraPosition);
-      diffuseColor.rgb*=vec3(.42,.45,.48)*(1.-pool*.43);
-      roughnessFactor=mix(.44,.195,pool);
-      metalnessFactor=.055;
+      float swept=1.-smoothstep(1.,3.35,abs(racepath));
+      // The same low spots used by the simulation in footprint().
+      float phaseM=trackM*${((2 * Math.PI) / length).toFixed(11)};
+      float drainage=smoothstep(.45,1.,sin(phaseM*37.+x*.41)*cos(phaseM*19.));
+      float standing=clamp(moisture.x*(.96+.28*drainage-moisture.y*swept),0.,1.);
+      pool=mix(pool,1.,drainage*.62);
+      float damp=clamp(standing*(1.2+pool*.31),.0,1.);
+      pool*=smoothstep(.12,.67,standing);
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.42,.45,.49)*(1.-pool*.43),damp);
+      roughnessFactor=mix(roughnessFactor,mix(.44,.195,pool),damp);
+      metalnessFactor=mix(metalnessFactor,.055,damp);
     `,
       )
       .replace(
@@ -73,9 +84,9 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
       float border=min(min(uvWater.x,uvWater.y),min(1.-uvWater.x,1.-uvWater.y));
       vec2 chop=texture2D(raceN,vMapUv*.47).xy-.5;
       vec2 speck=vec2(0.);
-      if(depthRain<12.){
+      if(depthRain<12. && moisture.z>.02){
         vec2 rainUV=mat2(.866,.5,-.5,.866)*worldRoad.xz;
-        speck=(drops(rainUV*4.75)+drops(worldRoad.xz*6.)*.62)*(1.-smoothstep(3.,12.,depthRain));
+        speck=moisture.z*(drops(rainUV*4.75)+drops(worldRoad.xz*6.)*.62)*(1.-smoothstep(3.,12.,depthRain));
       }
       vec2 wiggle=(chop+speck*.11)*vec2(.027,.089);
       uvWater=clamp(uvWater+wiggle*(1.45-pool),.002,.998);
@@ -87,7 +98,7 @@ function wetTrack(dry, projection, texture, shimmer, reflection) {
       vec3 waterSky=vec3(.245,.31,.375);
       vec3 mirrorColour=mix(waterSky,colourWet,valid);
       float film=clamp((.08+.48*fresnel)*(.58+pool*.68),.04,.61);
-      outgoingLight=mix(outgoingLight,mirrorColour,film)+length(speck)*.021;
+      outgoingLight=mix(outgoingLight,mirrorColour,film*damp)+length(speck)*.021;
       #include <opaque_fragment>
     `,
       )
@@ -125,7 +136,8 @@ function glass(scene, renderer, hidden) {
     const { target, projection } = view
     texture.value = target.texture
     if (
-      Math.abs(time - view.last) < 0.038 &&
+      Math.abs(time - view.last) <
+        (scene.userData.renderScale < 0.91 ? 0.068 : 0.038) &&
       amount.value &&
       Math.abs(view.fov - source.fov) < 1.5 &&
       view.aspect === source.aspect
@@ -474,7 +486,7 @@ function showers(scene) {
   const tangent = V()
   const motion = [0, 1].map(() => ({ prior: V(), velocity: V(), time: -1 }))
   const speed = V()
-  function animate(cam, r, time, dt, quality) {
+  function animate(cam, r, time, dt, quality, intensity, water) {
     const state = motion[r?.local && r.player.seat === 1 ? 1 : 0]
     const { prior } = state
     if (time !== state.time) {
@@ -488,7 +500,12 @@ function showers(scene) {
     uniforms.motion.value.copy(state.velocity)
     uniforms.clock.value = time
     uniforms.ground.value = road(r?.player?.s ?? 0).p.y
-    cloud.setDrawRange(0, [6000, 10500, count][quality] * 2)
+    cloud.setDrawRange(
+      0,
+      Math.round([6000, 10500, count][quality] * intensity) * 2,
+    )
+    lines.visible = intensity > 0.003
+    spray.visible = water > 0.035
     const particles = [34, 50, 70][quality]
     let n = 0,
       close = 0,
@@ -503,8 +520,10 @@ function showers(scene) {
         u,
         -(c.angle || 0) - (c.slip || 0) - (c.rotation || 0),
       )
+      const filmSpeed = c.v * Math.min(1, Math.sqrt((c.water ?? water) * 1.28))
+      if (filmSpeed < 4) continue
       if (distance < 61 * 61 && close < 32)
-        fans.car(close++, p, f, c.v, c.id ?? 0)
+        fans.car(close++, p, f, filmSpeed, c.id ?? 0)
       if (c !== r.player && distance < 38 * 38) {
         const dx = p.x - cam.position.x,
           dz = p.z - cam.position.z
@@ -530,7 +549,7 @@ function showers(scene) {
       // Wake sign selects the tyre. Its magnitude normalizes the spray
       // density across particle budgets.
       for (let j = 0; j < particles; j++) {
-        positions.setXYZW(n, p.x, p.y, p.z, c.v)
+        positions.setXYZW(n, p.x, p.y, p.z, filmSpeed)
         tangent.lerpVectors(
           f,
           behind,
@@ -550,7 +569,9 @@ function showers(scene) {
     lens.speed = r?.player?.v || 0
     lens.seat = r?.player?.seat || 0
     lens.exposure = exposure
-    scene.userData.rainLens = lens
+    lens.intensity = intensity
+    scene.userData.rainLens =
+      intensity > 0.02 || exposure * water > 0.09 ? lens : null
     geo.instanceCount = n
     if (n) {
       for (const attribute of [identities, positions, wakes]) {
@@ -562,11 +583,12 @@ function showers(scene) {
   }
   return { lines, spray, animate }
 }
-function atmosphere(day, storm) {
+function atmosphere(day, storm, cover) {
   const m = day.clone()
   m.uniforms = day.uniforms
   const grade = storm
     ? `
+    vec3 brightDay=col;
     float haze=smoothstep(.025,.33,angle);
     float grey=dot(field,vec3(.28,.57,.15));
     float deck=dot(cloud,vec3(.28,.57,.15));
@@ -574,6 +596,10 @@ function atmosphere(day, storm) {
     float layering=clamp(.48+.94*(grey-.5)+.86*(deck-.6),.08,.91);
     col=mix(vec3(.29,.34,.392),front*(.65+.84*layering),haze);
     col=mix(col,field*vec3(.53,.59,.69),.32*(1.-haze));
+    // The leading edge of the cloud bank advances across the circuit
+    // before the first shower and recedes while the surface dries.
+    float boundary=.36+.21*d.x-.19*d.z+.21*deck;
+    col=mix(brightDay,col,smoothstep(boundary-.25,boundary+.25,stormCover));
   `
     : `
     // Set through the lower pass beside the summit. Sample below the
@@ -591,6 +617,10 @@ function atmosphere(day, storm) {
     'gl_FragColor=vec4(col,1.);',
     grade + '\n gl_FragColor=vec4(col,1.);',
   )
+  if (storm) {
+    m.uniforms.stormCover = cover
+    m.fragmentShader = 'uniform float stormCover;\n' + m.fragmentShader
+  }
   return m
 }
 
@@ -627,7 +657,11 @@ export function weather(
   let active = 0,
     water = null,
     rain = null
-  const pulse = { value: 0 }
+  const pulse = { value: 0 },
+    cover = { value: 1 },
+    moisture = { value: V(1, 0, 1) }
+  const rainColour = new T.Color(0x969fae),
+    overcast = new T.Color(0xbad8ff)
   // Clear coats, visor and metal should reflect the selected sky. Reuse
   // one cubemap and rebuild only on a weather change. The static shadow
   // map must also be captured without cars, rain or the pit crews.
@@ -660,7 +694,8 @@ export function weather(
   }
   capture()
   function configure(mode) {
-    const storm = mode === 2
+    const storm = mode >= 2
+    cover.value = mode === 3 ? 0.19 : 1
     active = mode
     if (storm && !water) {
       rain = showers(scene)
@@ -677,6 +712,7 @@ export function weather(
           water.texture,
           pulse,
           water.amount,
+          moisture,
         )
       for (const record of stripes) {
         const m = (record[2] = record[1].clone())
@@ -691,7 +727,7 @@ export function weather(
     for (const record of [...roads, ...stripes])
       record[0].material = record[storm ? 2 : 1]
     for (const record of sky) {
-      record[1 + mode] ??= atmosphere(record[1], storm)
+      record[1 + mode] ??= atmosphere(record[1], storm, cover)
       record[0].material = record[1 + mode]
     }
     for (const record of ocean) {
@@ -708,6 +744,11 @@ export function weather(
       }
       record[0].material = record[1 + mode]
     }
+    if (mode === 2)
+      for (const [, dry, wet] of stripes) {
+        wet.roughness = 0.32
+        wet.color.copy(dry.color).multiplyScalar(0.75)
+      }
     if (!mode) {
       sun.copy(day.source)
       fill.groundColor.copy(day.ground)
@@ -721,7 +762,8 @@ export function weather(
       }
     } else {
       // Shorten the rain sun vector so the clear-day lens flare stays off.
-      if (storm) sun.set(0.16, 0.49, 0.19)
+      if (mode === 3) sun.copy(day.source)
+      else if (storm) sun.set(0.16, 0.49, 0.19)
       else sun.set(-0.292, 0.174, -1).normalize()
       const lamps = storm
         ? [
@@ -750,12 +792,47 @@ export function weather(
     capture()
   }
   function update(mode, cam, r, time, dt, quality = 2) {
-    mode = mode === 2 || mode === 1 ? mode : 0
+    mode = mode === 3 || mode === 2 || mode === 1 ? mode : 0
     if (mode !== active) configure(mode)
-    if (mode !== 2) return
+    scene.userData.shotFrame = r
+    const variable = mode === 3
+    const waterLevel = variable ? r?.wetness || 0 : +(mode === 2)
+    const intensity = variable ? r?.rain || 0 : +(mode === 2)
+    const deposit = (r?.rubber || 0) * (1 - 0.78 * waterLevel)
+    for (const [, mat] of roads)
+      if (mat.userData.rubber) mat.userData.rubber.value = deposit
+    scene.userData.sunPower = mode === 2 ? 0 : 1
+    if (mode < 2) return
     pulse.value = time
-    rain.animate(cam, r, time, dt, quality)
-    water.render(cam, r, time, quality)
+    moisture.value.set(waterLevel, variable ? r?.dryLine || 0 : 0, intensity)
+    if (variable) {
+      const t = (((r?.elapsed || 0) % 386) + 386) % 386
+      const front =
+        T.MathUtils.smoothstep(t, 6, 64) *
+        (1 - T.MathUtils.smoothstep(t, 115, 182))
+      const cloud = (cover.value = 0.18 + 0.82 * front)
+      scene.userData.sunPower = 1 - front
+      for (let i = 0; i < 4; i++) {
+        const l = lights[i],
+          saved = day.light[i]
+        l.intensity = T.MathUtils.lerp(
+          saved[1],
+          [0.54, 0.66, 1.46, 0.32][i],
+          cloud,
+        )
+        l.color.copy(saved[0]).lerp(overcast, cloud)
+      }
+      scene.environmentIntensity = day.probe - 0.18 * cloud
+      scene.fog.color.copy(day.fog).lerp(rainColour, cloud)
+      scene.fog.density =
+        day.density + 0.0037 * (0.21 * cloud + 0.79 * intensity)
+      for (const [, dry, wet] of stripes) {
+        wet.roughness = T.MathUtils.lerp(dry.roughness, 0.32, waterLevel)
+        wet.color.copy(dry.color).multiplyScalar(1 - 0.25 * waterLevel)
+      }
+    }
+    rain.animate(cam, r, time, dt, quality, intensity, waterLevel)
+    water.render(cam, r, time, waterLevel > 0.045 ? quality : 0)
   }
   return { update }
 }

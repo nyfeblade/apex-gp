@@ -124,3 +124,111 @@ assert.equal(api.seasonRound().laps, 12)
 console.log(
   'Countback, corrupt save recovery and 12-lap championship verified.',
 )
+
+// Restore the original v1 save shape. Changed tabs and repeated imports
+// must never award another qualifying bonus or consume an offer.
+store.clear()
+api = await load('career')
+assert.equal(api.careerProfile(), null)
+assert(api.startSeason(3, 5, 1))
+const signing = api.careerProfile()
+assert.equal(signing.season, 1)
+assert.equal(signing.target, 36)
+assert.equal(signing.points, 0)
+assert(!api.acceptOffer(3))
+const pole = [playerId, ...ids.filter((id) => id !== playerId)]
+assert(api.saveGrid(pole))
+const qualified = api.careerProfile()
+assert(qualified.reputation > signing.reputation)
+api = await load('qualifying')
+assert.deepEqual(api.careerProfile(), qualified)
+assert.equal(qualified.poles, 1)
+assert(api.saveRound(result([playerId, mate])))
+const finished = api.careerProfile()
+assert(finished.reputation > qualified.reputation)
+assert(finished.relationship > signing.relationship)
+assert.equal(finished.shared, 1)
+assert.equal(finished.poles, 1)
+const previous = JSON.parse(store.get(key))
+delete previous.rounds[0].contacts
+store.set(key, JSON.stringify(previous))
+api = await load('v1')
+assert.deepEqual(api.careerProfile(), finished)
+assert(!api.acceptOffer(1))
+
+const other = ids.find((id) => id !== mate && id !== playerId)
+const hit = result([playerId, other, mate])
+hit.incidents = [
+  { ids: [playerId, mate], force: 9 },
+  { ids: [other, playerId], force: 6 },
+  { ids: [playerId], wall: true, force: 11 },
+  { ids: [other, mate], force: 6 },
+  { ids: [playerId, other], force: 0.7 },
+]
+assert(api.saveGrid(pole))
+assert(api.saveRound(hit))
+const contest = api.careerProfile()
+assert.equal(contest.contacts, 2)
+assert(contest.relationship < finished.relationship)
+assert.equal(contest.rival, roster[other][0])
+assert(contest.rivalry > 20)
+assert(contest.met)
+assert(!contest.offers.length)
+for (let i = 2; i < 6; i++) {
+  assert(api.saveGrid(pole))
+  assert(api.saveRound(result([playerId, mate])))
+}
+const firstSeason = api.careerProfile()
+assert.equal(firstSeason.points, 150)
+assert.equal(firstSeason.wins, 6)
+assert.equal(firstSeason.offers.length, 6)
+assert(firstSeason.offers.includes(3))
+assert(!api.acceptOffer(6))
+assert.deepEqual(api.careerProfile(), firstSeason)
+const alternate = firstSeason.offers.find((t) => t !== 3)
+const terms = firstSeason.terms.find((t) => t.team === alternate)
+assert(api.acceptOffer(alternate))
+assert(!api.acceptOffer(alternate))
+api = await load('transfer')
+const next = api.careerProfile()
+assert.equal(next.season, 2)
+assert.equal(next.reputation, firstSeason.reputation)
+assert.equal(next.target, terms.target)
+assert.equal(next.history[0].points, 150)
+assert.equal(next.team, alternate)
+assert.equal(next.points, 0)
+assert.equal(api.seasonRound().round, 1)
+assert.equal(api.seasonRound().paint, alternate)
+assert.equal(api.seasonRound().grid, undefined)
+assert.equal(api.seasonRound().laps, 5)
+assert.equal(api.seasonRound().difficulty, 1)
+assert(!api.saveRound(result([playerId])))
+for (let i = 0; i < 2; i++) {
+  const run = result([playerId])
+  const field = entryList(alternate)
+  for (const row of run.order) row.team = field[row.id][3]
+  assert(api.saveGrid(pole))
+  assert(api.saveRound(run))
+}
+assert.equal(api.seasonRound().weather, 3)
+assert.equal(api.careerProfile().points, 50)
+
+// Even an entire season of retirements leaves a drive. No forced reset
+// and no silent renewal of a missed contract.
+store.clear()
+assert(api.startSeason(3, 5, 2))
+const back = [...ids.filter((id) => id !== playerId), playerId]
+for (let i = 0; i < 6; i++) {
+  assert(api.saveGrid(back))
+  assert(api.saveRound(result(back, [playerId])))
+}
+const expired = api.careerProfile()
+assert(!expired.met)
+assert(!expired.offers.includes(3))
+assert(expired.offers.length > 0 && expired.offers.length < 5)
+assert(!api.acceptOffer(3))
+assert(api.acceptOffer(expired.offers[0]))
+assert.equal(api.careerProfile().season, 2)
+console.log(
+  'Career persistence, legacy grids, rivalry, team trust, transfers and missed targets verified.',
+)
