@@ -564,7 +564,7 @@ function staff(scene, stationList) {
   }
 }
 
-export function pitWall(scene, { Buff, cube, pole }) {
+export function pitWall(scene, { Buff, cube, pole, trimStrip }) {
   const clock = { value: 0 }
   const frameMat = new T.MeshStandardMaterial({
     metalness: 0.24,
@@ -836,6 +836,7 @@ export function pitWall(scene, { Buff, cube, pole }) {
   shade.finish(scene).name = 'Pit wall occlusion'
   const building = panel.finish(scene)
   building.name = 'Pit wall stations'
+  trimStrip(building)
   const displays = screens.finish(scene)
   displays.name = 'Pit wall timing'
   const move = staff(scene, stations)

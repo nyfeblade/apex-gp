@@ -192,6 +192,7 @@ function glass(scene, renderer, hidden) {
       renderer.shadowMap.autoUpdate = false
       renderer.setRenderTarget(target)
       renderer.render(scene, cam)
+      scene.userData.wetPass = true
       amount.value = 1
       view.last = time
       view.fov = source.fov
@@ -466,6 +467,10 @@ function showers(scene) {
         cloudUV=position.xy*.54+spray.zw*2.+vec2(.093*age,.31*age);
         strength=.12*abs(wake.w)*flow*smoothstep(.0,.019,age)
           *(1.-smoothstep(.35,1.,age))*smoothstep(.92,3.8,-projected.z);
+        // A plume can fill the viewport as the driver passes through it.
+        // All four vertices share depth and fade. Cull zero-alpha quads
+        // before they can shade or blend any samples.
+        if(strength==0.) gl_Position=vec4(2.,2.,2.,1.);
         sourceGlow=exp(-.65*trail)*max(0.,1.-abs(width)*.68);
       }`,
       fragmentShader: `
@@ -804,6 +809,7 @@ export function weather(
   function update(mode, cam, r, time, dt, quality = 2) {
     mode = mode === 3 || mode === 2 || mode === 1 ? mode : 0
     if (mode !== active) configure(mode)
+    scene.userData.wetPass = false
     scene.userData.shotFrame = r
     const variable = mode === 3
     const waterLevel = variable ? r?.wetness || 0 : +(mode === 2)

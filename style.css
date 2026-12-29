@@ -17,6 +17,20 @@ body {
 [hidden] {
   display: none !important;
 }
+#frameMeter {
+  position: absolute;
+  bottom: max(5px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  background: rgba(9, 13, 23, 0.86);
+  padding: 0.38em 0.75em;
+  border-radius: 4px;
+  font: 600 clamp(10px, 0.79vw, 14px) inter, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 #screen {
   display: block;
   width: 100vw;

@@ -3,9 +3,44 @@ import { station as markerAt } from './course-data.js'
 import * as T from 'three'
 import { V, clamp, lerp, at, road, mod, bend, length } from './base.js'
 
+// The curved glass only samples part of the original sensor. Keep precisely
+// the same pixel grid, including the bilinear footprint at the rim. Cropping
+// the projection also lets the frustum reject cars outside the glass.
+export function mirrorTarget(glass) {
+  const view = glass.getObjectByName('Reflection')
+  const { uv } = glass.geometry.attributes
+  const w = 480,
+    h = 146
+  let left = w,
+    right = 0,
+    bottom = h,
+    top = 0
+  for (let i = 0; i < uv.count; i++) {
+    const x = w * uv.getX(i),
+      y = h * uv.getY(i)
+    left = Math.min(left, Math.floor(x - 1))
+    right = Math.max(right, Math.ceil(x + 1))
+    bottom = Math.min(bottom, Math.floor(y - 1))
+    top = Math.max(top, Math.ceil(y + 1))
+  }
+  const width = right - left,
+    height = top - bottom
+  const aspect = view.aspect
+  view.setViewOffset(w, h, left, h - top, width, height)
+  view.aspect = aspect
+  view.updateProjectionMatrix()
+  const texture = new T.WebGLRenderTarget(width, height, {
+    type: T.HalfFloatType,
+  })
+  texture.texture.repeat.set(w / width, h / height)
+  texture.texture.offset.set(-left / width, -bottom / height)
+  glass.material.map = texture.texture
+  return { glass, view, texture }
+}
+
 // The camera is mounted above the rear crash structure. Use a real second
 // view and flip the horizontal axis, as a physical mirror does.
-export function rearView(renderer, scene, hero) {
+export function rearView(renderer, scene, hero, seat = 0) {
   const node = document.getElementById('mirror')
   const camera = new T.PerspectiveCamera(24, 4.8, 0.08, 2300)
   const rt = new T.WebGLRenderTarget(768, 160, { type: T.HalfFloatType })
@@ -22,12 +57,9 @@ export function rearView(renderer, scene, hero) {
   )
   quad.scale.x = -1
   pass.add(quad)
-  const sides = hero.mirrors.map((glass) => {
-    const texture = new T.WebGLRenderTarget(480, 146, { type: T.HalfFloatType })
-    glass.material.map = texture.texture
-    return { glass, view: glass.getObjectByName('Reflection'), texture }
-  })
-  let tick = 0
+  const sides = hero.mirrors.map(mirrorTarget)
+  let tick = 0,
+    pending = 0
   return function draw(active, c, onboard = false, reversing = active) {
     node.hidden = !reversing
     // Both cameras belong to the chassis. Refresh both on entry, then
@@ -38,20 +70,32 @@ export function rearView(renderer, scene, hero) {
         tick = 0
         return
       }
-      const old = renderer.shadowMap.autoUpdate
-      renderer.shadowMap.autoUpdate = false
-      for (const [i, { view, texture }] of sides.entries()) {
-        // Back off secondary views before reducing racing detail.
-        const cadence = scene.userData.renderScale < 0.91 ? 5 : 3
-        if (tick && tick % cadence !== i) continue
-        view.updateWorldMatrix(true, false)
-        renderer.setRenderTarget(texture)
-        renderer.render(scene, view)
-      }
-      renderer.setRenderTarget(null)
-      renderer.shadowMap.autoUpdate = old
-      for (const { glass } of sides) glass.visible = true
+      // Space the two mirrors across the interval. Give a wet road
+      // pass the slot when possible, without starving either mirror.
+      const cadence = scene.userData.renderScale < 0.91 ? 5 : 3
+      const phase = (tick + seat) % cadence
+      const due = phase === 0 ? 1 : phase === cadence >> 1 ? 2 : 0
+      const refresh = !tick ? 3 : pending || (scene.userData.wetPass ? 0 : due)
+      // A deferred side always goes first next frame, even in heavy rain.
+      pending = due & ~refresh
       tick++
+      if (refresh) {
+        const old = renderer.shadowMap.autoUpdate
+        const target = renderer.getRenderTarget()
+        renderer.shadowMap.autoUpdate = false
+        try {
+          for (const [i, { view, texture }] of sides.entries()) {
+            if (!(refresh & (1 << i))) continue
+            view.updateWorldMatrix(true, false)
+            renderer.setRenderTarget(texture)
+            renderer.render(scene, view)
+          }
+        } finally {
+          renderer.setRenderTarget(target)
+          renderer.shadowMap.autoUpdate = old
+        }
+      }
+      for (const { glass } of sides) glass.visible = true
       return
     }
     const t = road(c.s, c.x, 1.01)

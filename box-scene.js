@@ -24,7 +24,8 @@ const identity = new T.Quaternion()
 const sides = [-1, 1]
 export function service(scene, hero, factory, detailed = true) {
   const root = new T.Group()
-  scene.add(root)
+  // A hidden crew still incurs a full matrix walk on every camera pass.
+  // Keep idle rigs assembled, outside the circuit's scene graph.
   root.visible = false
   const rig = teamRig(root, factory.badges, detailed)
   const { box } = rig
@@ -87,6 +88,7 @@ export function service(scene, hero, factory, detailed = true) {
     }),
   )
   function clear() {
+    root.removeFromParent()
     root.visible = false
     for (const w of wheels) w.real.visible = true
   }
@@ -95,6 +97,7 @@ export function service(scene, hero, factory, detailed = true) {
       if (root.visible) clear()
       return
     }
+    if (!root.parent) scene.add(root)
     root.visible = true
     const t = road(bay(p.team), pitX, 0.008)
     root.position.copy(t.p)
@@ -305,6 +308,7 @@ export function service(scene, hero, factory, detailed = true) {
       root.visible = false
       post.prepare(root)
     } finally {
+      root.removeFromParent()
       root.visible = false
       wheels.forEach((w, i) => (w.real.visible = visibility[i]))
     }

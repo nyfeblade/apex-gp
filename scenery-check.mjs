@@ -40,7 +40,16 @@ if (!process.argv[2]) {
     return light.shadow.matrix
   }
   const volume = new T.Box3(V(0, 0, 0), V(1, 1, 1))
-  circuitSun()
+  circuitSun(key, far)
+  const maps = T.UniformsUtils.clone(T.ShaderLib.standard.uniforms).circuitDepth
+    .value
+  for (const [i, { shadow }] of [key, far].entries()) {
+    assert.equal(maps[i], shadow.map.depthTexture)
+    assert.equal(maps[i].compareFunction, T.LessEqualCompare)
+    assert.equal(maps[i].magFilter, T.LinearFilter)
+    assert.equal(maps[i].minFilter, T.LinearFilter)
+    assert.equal(shadow.map.width, shadow.mapSize.x)
+  }
   for (const source of [day, V(-0.292, 0.174, -1), V(0.16, 0.49, 0.19)]) {
     sun.copy(source)
     fitBackdrop(far)

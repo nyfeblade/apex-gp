@@ -60,6 +60,7 @@ export const options = {
   quality: mobile ? 1 : 2,
   resolution: 0,
   frameTarget: 60,
+  frameMeter: 0,
   fixedPixels: 0,
   sound: 1,
   camera: 1,
@@ -946,6 +947,7 @@ export function controls(api) {
       if (options.quality === 2 && !mobile)
         row('Pixel budget', 'resolution', ['Auto', '1440p', '4K'])
       row('Frame target', 'frameTarget', ['60', '90', '120'], [60, 90, 120])
+      row('Frame meter', 'frameMeter', ['Off', 'On'])
       para(
         'Targets adapt to the display. The pixel budget sets an upper limit within the native screen size.',
       )

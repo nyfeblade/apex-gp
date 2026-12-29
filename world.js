@@ -190,6 +190,25 @@ function trimRuns(object, runs) {
   object.onAfterShadow = object.onAfterRender = () =>
     geometry.setDrawRange(0, Infinity)
 }
+// Keep the ordering of transparent surfaces and the pit equipment intact.
+// Both are emitted along the road, so consecutive blocks have tight bounds.
+function trimStrip(object) {
+  const {
+    index,
+    attributes: { position },
+  } = object.geometry
+  const runs = [],
+    point = V()
+  for (let first = 0; first < index.count; first += 384) {
+    const bounds = new T.Box3()
+    const end = Math.min(index.count, first + 384)
+    for (let i = first; i < end; i++)
+      bounds.expandByPoint(point.fromBufferAttribute(position, index.getX(i)))
+    runs.push({ first, end, bounds })
+  }
+  trimRuns(object, runs)
+}
+
 // Interleave the low four bits of X and Z for Morton order. The resulting
 // 16×16 grid keeps nearby triangles together in each static index buffer.
 const spread = (n) => (n & 1) | ((n & 2) << 1) | ((n & 4) << 2) | ((n & 8) << 3)
@@ -1250,6 +1269,8 @@ function circuit(scene, tex) {
     grassStart,
     paintStart,
   )
+  trimStrip(asphalt)
+  trimStrip(runoff)
   paintMesh.receiveShadow = true
   paintMesh.name = 'Kerbs and markings'
   paintMesh.geometry.setAttribute(
@@ -1267,7 +1288,9 @@ function circuit(scene, tex) {
   panelMesh(signs, panels, 'Barrier panels')
   panelMesh(beams, laps, 'Armco barriers')
   panelMesh(retaining, caps, 'Barrier concrete')
-  fence.finish(scene).name = 'Catch fencing'
+  const fencing = fence.finish(scene)
+  fencing.name = 'Catch fencing'
+  trimStrip(fencing)
   turf.finish(scene)
   // The stadium and scenery use the same opaque materials. Finish the
   // structural buffers once, after all three builders have contributed.
@@ -3345,7 +3368,7 @@ export function environment(scene, tex) {
     footprints = [],
     lights = stadium(scene, mats, tex, footprints)
   mapStands(footprints)
-  const desks = pitWall(scene, { Buff, cube, pole }),
+  const desks = pitWall(scene, { Buff, cube, pole, trimStrip }),
     wheel = surroundings(scene, mats, tex, footprints)
   scene.fog = new T.FogExp2(0xb8cddd, 0.00168)
   return {

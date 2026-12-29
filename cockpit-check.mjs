@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import * as T from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 
+import { mirrorTarget } from './broadcast.js'
 import { driverDisplay } from './wheel-display.js'
 
 // Exercise the same dynamic glyph buffers and indicators as the assembled
@@ -173,6 +174,27 @@ export function checkCockpit(player) {
     assert(Math.abs(across.x) > 1, 'incorrect mirror direction')
     const mid = Math.floor(uv.count / 2)
     assert(uv.getX(mid - 1) > uv.getX(mid + 1), 'reflection not reversed')
+    // Project every original glass coordinate through the cropped camera.
+    // Its new UV must address the very same texel, with room for filtering.
+    const inverse = view.projectionMatrixInverse.clone()
+    const { texture: target } = mirrorTarget(glass)
+    const map = target.texture
+    assert(target.width * target.height < 0.7 * 480 * 146)
+    map.updateMatrix()
+    for (let i = 0; i < uv.count; i++) {
+      const v = new T.Vector2().fromBufferAttribute(uv, i)
+      p.set(2 * v.x - 1, 2 * v.y - 1, 0)
+        .applyMatrix4(inverse)
+        .applyMatrix4(view.projectionMatrix)
+      v.applyMatrix3(map.matrix)
+      assert(
+        Math.abs(p.x - (2 * v.x - 1)) < 1e-6 &&
+          Math.abs(p.y - (2 * v.y - 1)) < 1e-6,
+      )
+      assert(Math.min(v.x, 1 - v.x) * target.width >= 1)
+      assert(Math.min(v.y, 1 - v.y) * target.height >= 1)
+    }
+    target.dispose()
   }
 
   const fixed = [

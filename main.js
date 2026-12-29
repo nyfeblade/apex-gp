@@ -1,5 +1,5 @@
 import { weekendStage } from './garage-tour.js'
-import { frameBudget } from './frame-budget.js'
+import { frameBudget, frameMeter } from './frame-budget.js'
 import { rainTexture } from './rain-skin.js'
 import { rainTread } from './rain-tread.js'
 import { visorState } from './rain-optics.js'
@@ -78,6 +78,8 @@ let scale = 1,
   nativeRatio = 1,
   redraw = true
 const pacer = frameBudget()
+const meterNode = $('#frameMeter')
+const meter = frameMeter(meterNode, renderer.domElement)
 function sizes() {
   cam.aspect = innerWidth / Math.max(1, innerHeight)
   cam.updateProjectionMatrix()
@@ -164,7 +166,6 @@ async function init() {
   await new Promise((resolve) =>
     requestAnimationFrame(() => setTimeout(resolve, 0)),
   )
-  circuitSun()
   const env = environment(scene, tex)
   let key = new T.DirectionalLight(0xffebce, 3.05),
     fill = new T.HemisphereLight(0xc1d9ff, 0xe1d2c1, 0.9)
@@ -195,6 +196,7 @@ async function init() {
   key.shadow.bias = -0.00009
   key.shadow.normalBias = 0.009
   key.shadow.radius = 2
+  circuitSun(key, farSun)
   function shadow(p) {
     followSun(key, p)
   }
@@ -471,7 +473,7 @@ async function init() {
         factory2 = garage(tex, env.roadY)
         hero2 = factory2.create()
         scene.add(hero2.root)
-        mirror2 = rearView(renderer, scene, hero2)
+        mirror2 = rearView(renderer, scene, hero2, 1)
       }
       factory.livery(colors[setup.paint])
       factory2.livery(colors[setup.paint2])
@@ -1141,8 +1143,22 @@ async function init() {
     let dt = last ? clamp((now - last) * 0.001, 0, 0.1) : 0
     last = now
     film.tick(dt)
-    if (weekend.active()) return weekend.draw(dt)
     const inStory = input.storyVisible()
+    if (options.frameMeter || !meterNode.hidden)
+      meter(
+        now,
+        !!options.frameMeter &&
+          playing &&
+          !paused &&
+          !film.active() &&
+          !screening &&
+          !inStory &&
+          !weekend.active() &&
+          !document.hidden,
+        scale,
+        split.onTrack(),
+      )
+    if (weekend.active()) return weekend.draw(dt)
     if (!inStory && !playing && input.orbit.active && input.orbit.studio) {
       factory.wet(false)
       studio ??= lightStage(renderer, tex, hero, compactGPU)
